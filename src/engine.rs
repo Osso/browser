@@ -63,6 +63,13 @@ pub type TabId = u64;
 pub struct InlineLogin {
     document: String,
     pub username_only: bool,
+    conditional_id: Option<String>,
+}
+
+impl InlineLogin {
+    pub fn offers_passkey(&self) -> bool {
+        self.conditional_id.is_some()
+    }
 }
 
 #[derive(Debug)]
@@ -141,6 +148,10 @@ pub enum Command {
         tab: TabId,
         query: u64,
         inline: Option<InlineLogin>,
+    },
+    UsePasskey {
+        tab: TabId,
+        query: u64,
     },
     FillLogin {
         tab: TabId,
@@ -630,11 +641,17 @@ enum PasskeyMessage {
     OpenLogins {
         document_origin: String,
         username_only: bool,
+        #[serde(default)]
+        webauthn: bool,
     },
-    Get {
+    Capabilities {
+        document_origin: String,
+    },
+    Passkey {
         id: String,
-        #[serde(flatten)]
-        page: enpass::PageRequest,
+        #[serde(default)]
+        conditional: bool,
+        page: Box<enpass::PageRequest>,
     },
     Cancel {
         id: String,
@@ -665,6 +682,12 @@ impl Drop for PasskeySlot {
 }
 
 type PasskeyResponder = Box<dyn FnOnce(serde_json::Value)>;
+
+struct WaitingPasskey {
+    id: String,
+    page: enpass::PageRequest,
+    respond: PasskeyResponder,
+}
 
 struct PendingPasskey {
     id: String,
@@ -719,6 +742,7 @@ struct ViewPasskeys {
     committed_origin: Option<String>,
     document_id: Option<String>,
     pending: Option<PendingPasskey>,
+    conditional: Option<WaitingPasskey>,
     logins: Option<LoginOperation>,
     agent_fill: Option<cli_page::AgentFillOperation>,
 }
@@ -737,6 +761,9 @@ impl ViewPasskeys {
     }
 
     fn cancel(&mut self) {
+        if let Some(waiting) = self.conditional.take() {
+            (waiting.respond)(serde_json::json!({"type":"cancelled"}));
+        }
         if let Some(pending) = self.pending.take() {
             pending.task.abort();
             (pending.respond)(serde_json::json!({"type": "cancelled"}));
@@ -916,27 +943,51 @@ fn route_passkey_message(
         return;
     };
     match message.message {
+        PasskeyMessage::Capabilities { document_origin } => {
+            let eligible = matches_document(&state, &view, &document_origin);
+            glib::MainContext::default().spawn_local(async move {
+                let platform = eligible && enpass::platform_available().await;
+                respond(serde_json::json!({"type":"capabilities", "platform":platform}));
+            });
+        }
         PasskeyMessage::OpenLogins {
             document_origin,
             username_only,
+            webauthn,
         } => {
-            let origin = state
-                .borrow()
-                .committed_uri(&view)
-                .and_then(|uri| enpass::origin_of(&uri));
-            if origin.as_deref() != Some(&document_origin) {
+            if !matches_document(&state, &view, &document_origin) {
                 respond(serde_json::json!({"type":"not_allowed"}));
                 return;
             }
+            let conditional_id = state
+                .borrow()
+                .conditional
+                .as_ref()
+                .filter(|_| webauthn)
+                .map(|request| request.id.clone());
             let target = InlineLogin {
                 document: message.document_id,
                 username_only,
+                conditional_id,
             };
             send_event(events, Event::OpenInlineLogins { tab, target });
             respond(serde_json::json!({}));
         }
-        PasskeyMessage::Get { id, page } => {
-            start_passkey_request(tab, &state, &view, id, page, respond);
+        PasskeyMessage::Passkey {
+            id,
+            page,
+            conditional,
+        } => {
+            let request = WaitingPasskey {
+                id,
+                page: *page,
+                respond,
+            };
+            if conditional {
+                state.borrow_mut().defer_passkey(request, &view);
+            } else {
+                start_passkey_request(tab, &state, &view, request);
+            }
         }
         PasskeyMessage::Cancel { id } => {
             let mut state = state.borrow_mut();
@@ -944,6 +995,10 @@ fn route_passkey_message(
                 .pending
                 .as_ref()
                 .is_some_and(|pending| pending.id == id)
+                || state
+                    .conditional
+                    .as_ref()
+                    .is_some_and(|waiting| waiting.id == id)
             {
                 state.cancel();
             }
@@ -952,16 +1007,53 @@ fn route_passkey_message(
     }
 }
 
+fn matches_document(state: &ViewPasskeyState, view: &WebView, origin: &str) -> bool {
+    state
+        .borrow()
+        .committed_uri(view)
+        .and_then(|uri| enpass::origin_of(&uri))
+        .as_deref()
+        == Some(origin)
+}
+
+impl ViewPasskeys {
+    fn defer_passkey(&mut self, waiting: WaitingPasskey, view: &WebView) {
+        let origin = self
+            .committed_uri(view)
+            .and_then(|uri| enpass::origin_of(&uri));
+        if self.pending.is_some()
+            || self.conditional.is_some()
+            || self.agent_fill.is_some()
+            || !matches!(waiting.page.ceremony, enpass::Ceremony::Get { .. })
+            || origin.as_deref() != Some(&waiting.page.document_origin)
+        {
+            (waiting.respond)(serde_json::json!({"type":"not_allowed"}));
+            return;
+        }
+        self.conditional = Some(waiting);
+    }
+
+    fn take_conditional(&mut self, query: u64, binding: &LoginBinding) -> Option<WaitingPasskey> {
+        let login = self.logins.as_ref()?;
+        let id = login.inline.as_ref()?.conditional_id.as_ref()?;
+        if login.query != query || &login.binding != binding || &self.conditional.as_ref()?.id != id
+        {
+            return None;
+        }
+        self.conditional.take()
+    }
+}
+
 fn start_passkey_request(
     tab: TabId,
     state: &ViewPasskeyState,
     view: &WebView,
-    id: String,
-    page: enpass::PageRequest,
-    respond: PasskeyResponder,
+    waiting: WaitingPasskey,
 ) {
+    let WaitingPasskey { id, page, respond } = waiting;
     let mut passkeys = state.borrow_mut();
-    if passkeys.pending.is_some() || passkeys.agent_fill.is_some() {
+    if passkeys.pending.is_some() || passkeys.conditional.is_some() || passkeys.agent_fill.is_some()
+    {
         respond(serde_json::json!({"type": "not_allowed"}));
         return;
     }
@@ -983,7 +1075,7 @@ fn start_passkey_request(
     };
     let weak_state = Rc::downgrade(state);
     let task = glib::MainContext::default().spawn_local(async move {
-        let result = crate::security_key::choose_and_request_assertion(tab, &request).await;
+        let result = crate::security_key::request_passkey(tab, &request).await;
         if let Some(state) = weak_state.upgrade() {
             let pending = state.borrow_mut().pending.take();
             if let Some(pending) = pending {
@@ -999,29 +1091,31 @@ fn start_passkey_request(
     });
 }
 
-fn passkey_reply(result: anyhow::Result<enpass::Reply>, client_data: &str) -> serde_json::Value {
-    match result {
-        Ok(enpass::Reply::Assertion {
-            credential_id,
-            authenticator_data,
-            signature,
-            user_handle,
-        }) => {
-            serde_json::json!({
-                "type": "assertion",
-                "credential_id": credential_id,
-                "authenticator_data": authenticator_data,
-                "signature": signature,
-                "user_handle": user_handle,
-                "client_data_json": URL_SAFE_NO_PAD.encode(client_data),
-            })
-        }
-        Ok(reply) => serde_json::json!(reply),
+fn passkey_reply(
+    result: anyhow::Result<(enpass::Reply, Option<enpass::Attachment>)>,
+    client_data: &str,
+) -> serde_json::Value {
+    let (reply, attachment) = match result {
+        Ok(result) => result,
         Err(error) => {
-            log::warn!("Enpass assertion request: {error:#}");
-            serde_json::json!({"type": "error"})
+            log::warn!("passkey request: {error:#}");
+            return serde_json::json!({"type":"error"});
         }
+    };
+    let mut value = serde_json::json!(reply);
+    if matches!(
+        reply,
+        enpass::Reply::Assertion { .. } | enpass::Reply::Attestation { .. }
+    ) {
+        value["client_data_json"] = URL_SAFE_NO_PAD.encode(client_data).into();
+        value["authenticator_attachment"] = serde_json::json!(attachment);
     }
+    if matches!(reply, enpass::Reply::Attestation { .. })
+        && attachment == Some(enpass::Attachment::Platform)
+    {
+        value["resident_key"] = true.into();
+    }
+    value
 }
 
 const LOGIN_FILL_BODY: &str = concat!(
@@ -1287,6 +1381,19 @@ impl EngineTab {
                 },
             );
         });
+    }
+
+    fn use_passkey(&self, tab: TabId, query: u64) {
+        let mut state = self.passkeys.borrow_mut();
+        let Some(binding) = state.login_binding(&self.web_view) else {
+            return;
+        };
+        let Some(waiting) = state.take_conditional(query, &binding) else {
+            return;
+        };
+        state.cancel_logins();
+        drop(state);
+        start_passkey_request(tab, &self.passkeys, &self.web_view, waiting);
     }
 
     fn cancel_logins(&self, query: u64) {
@@ -1676,6 +1783,11 @@ impl EngineState {
                 self.with_tab(tab, |t| {
                     t.query_logins(tab, query, inline, self.events.clone())
                 });
+            }
+            Command::UsePasskey { tab, query } => {
+                if let Some(engine_tab) = self.tabs.get(&tab) {
+                    engine_tab.use_passkey(tab, query);
+                }
             }
             Command::FillLogin {
                 tab,
@@ -2968,6 +3080,50 @@ mod tests {
         assert!(!opens_in_background(1, 0));
         assert!(!opens_in_background(1, shift));
         assert!(!opens_in_background(3, 0));
+    }
+
+    #[test]
+    fn conditional_passkey_is_bound_to_the_selected_query_document_and_request() {
+        let context = glib::MainContext::new();
+        let binding = LoginBinding {
+            origin: "https://example.com".into(),
+            document: "doc".into(),
+        };
+        let mut operation = fixture_login_operation(&context, binding.clone(), None);
+        operation.inline = Some(InlineLogin {
+            document: binding.document.clone(),
+            username_only: true,
+            conditional_id: Some("first".into()),
+        });
+        let message: BoundPasskeyMessage = serde_json::from_value(serde_json::json!({
+            "type":"passkey", "document_id":"doc", "id":"second", "conditional":true,
+            "page":{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw"}
+        })).unwrap();
+        let PasskeyMessage::Passkey {
+            id,
+            page,
+            conditional: true,
+        } = message.message
+        else {
+            panic!("expected conditional get")
+        };
+        let mut state = ViewPasskeys {
+            logins: Some(operation),
+            conditional: Some(WaitingPasskey {
+                id,
+                page: *page,
+                respond: Box::new(|_| {}),
+            }),
+            ..Default::default()
+        };
+        assert!(state.take_conditional(7, &binding).is_none());
+        state.conditional.as_mut().unwrap().id = "first".into();
+        assert!(state.take_conditional(8, &binding).is_none());
+        let mut stale = binding.clone();
+        stale.document = "other".into();
+        assert!(state.take_conditional(7, &stale).is_none());
+        assert!(state.take_conditional(7, &binding).is_some());
+        assert!(state.take_conditional(7, &binding).is_none());
     }
 
     #[test]

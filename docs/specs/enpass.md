@@ -11,8 +11,11 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
-- [x] For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. This is sign-in with an enrolled credential, not key registration.
-- [x] USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. For required verification on a key with a configured PIN and no built-in verification, request the PIN before the first assertion. Require the signed user verification flag even with a PIN. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID, conditional mediation, and Google acceptance are not covered.
+- [x] For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. For registration, offer the same choice unless the site requires one attachment.
+- [ ] Register ES256 passkeys in Enpass (`platform`) or on a compatible USB key (`cross-platform`). Bind the creation challenge to the committed origin, honor excluded credentials, resident key and user verification requirements, and report the selected attachment and transport. Enpass retains its own unlock and Save approval.
+- [ ] Report a user-verifying platform authenticator only when the local Enpass listener is reachable from an eligible document. Probing must not request any account or open a prompt.
+- [ ] For conditional sign-in, wait without opening a dialog or consuming an approval slot. On fields with a final `webauthn` autocomplete token, expose **Use a passkey** in the native field picker. Only a selection for the current document, query and pending request starts the provider chooser. An explicit request can replace a pending conditional request.
+- [x] USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. For required verification on a key with a configured PIN and no built-in verification, request the PIN before the first assertion. Require the signed user verification flag even with a PIN. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID and Google acceptance are not covered.
 - [x] A locked Enpass vault requires unlock before approval. An approved request succeeds at the relying party; denying a request returns `NotAllowedError` and produces no additional successful verification (`enpass_check.py`: `enpass-login`, `locked-request`, `approve-prompt`, `approve-verified`, `deny-prompt`, `denied`).
 - [x] When the user selects Enpass and it is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
 
@@ -89,4 +92,4 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ## Out of scope
 
-- Passkey creation (`navigator.credentials.create`) and saving or editing Enpass logins.
+- Saving or editing passwords. The passkey provider retains all private keys.

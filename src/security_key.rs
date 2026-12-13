@@ -1,5 +1,5 @@
-//! Trusted provider selection for the document-bound WebAuthn get ceremony.
-use crate::enpass::{self, Reply, Request};
+//! Trusted provider selection for document-bound WebAuthn ceremonies.
+use crate::enpass::{self, Attachment, Ceremony, Reply, Request};
 use anyhow::{Context, Result, ensure};
 use gio::{SubprocessFlags, SubprocessLauncher};
 use serde::Deserialize;
@@ -47,32 +47,44 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
     )?)
 }
 
-pub async fn choose_and_request_assertion(
+async fn choose_provider(request: &Request) -> Result<Provider> {
+    let create = match &request.ceremony {
+        Ceremony::Get { .. } => false,
+        Ceremony::Create(registration) => match registration.attachment {
+            Some(Attachment::Platform) => return Ok(Provider::Enpass),
+            Some(Attachment::CrossPlatform) => return Ok(Provider::Usb),
+            None => true,
+        },
+    };
+    let prompt = serde_json::json!({"origin": request.origin, "create": create});
+    run_helper("choose", &prompt).await
+}
+
+pub async fn request_passkey(
     tab: crate::engine::TabId,
     request: &Request,
-) -> Result<Reply> {
-    let prompt = serde_json::json!({"origin": request.origin});
-    match run_helper("choose", &prompt).await? {
+) -> Result<(Reply, Option<Attachment>)> {
+    let create = matches!(request.ceremony, Ceremony::Create(_));
+    let (reply, attachment) = match choose_provider(request).await? {
         Provider::Enpass => {
-            let reply = enpass::request_assertion(request).await?;
+            let reply = enpass::request_passkey(request).await?;
             if matches!(reply, Reply::Assertion { .. }) {
                 log::debug!(target: "browser::passkey_receipt", "tab {tab}: Enpass assertion for {}", request.origin);
             }
-            Ok(reply)
+            (reply, Attachment::Platform)
         }
         Provider::Usb => {
-            run_helper(
-                "usb",
-                &serde_json::json!({
-                    "origin": request.origin,
-                    "rp_id": request.rp_id,
-                    "client_data_hash": request.client_data_hash,
-                    "allow_credentials": request.allow_credentials,
-                    "user_verification": request.user_verification,
-                }),
-            )
-            .await
+            let mode = if create { "create" } else { "usb" };
+            (run_helper(mode, request).await?, Attachment::CrossPlatform)
         }
-        Provider::Denied => Ok(Reply::Denied),
+        Provider::Denied => return Ok((Reply::Denied, None)),
+    };
+    match &reply {
+        Reply::Assertion { .. } => ensure!(!create, "unexpected assertion during registration"),
+        Reply::Attestation { .. } | Reply::Excluded => {
+            ensure!(create, "unexpected registration during sign-in")
+        }
+        _ => (),
     }
+    Ok((reply, Some(attachment)))
 }

@@ -93,6 +93,17 @@ Element.prototype.addEventListener = function (name, fn, options) {
   return addEventListener.call(this, name, fn, options);
 };
 
+test("only a trailing webauthn token offers a conditional passkey", () => {
+  for (const [value, expected] of [["username WEBAUTHN ", true], ["webauthn username", false]]) {
+    const env = setup();
+    const input = new Input("text");
+    input.setAttribute("autocomplete", value);
+    focus(env, input);
+    activate(env);
+    assert.equal(env.messages[0].webauthn, expected);
+  }
+});
+
 test("trusted activation sends only the origin-bound open request and captures its actual field", () => {
   const env = setup();
   const input = new Input("email", { name: "email" });
@@ -103,7 +114,7 @@ test("trusted activation sends only the origin-bound open request and captures i
   assert.equal(env.context.__enpassFillTarget, undefined);
   activate(env);
   assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{
-    type: "open_logins", document_id: "doc-1", document_origin: "https://example.test", username_only: true,
+    type: "open_logins", document_id: "doc-1", document_origin: "https://example.test", username_only: true, webauthn: false,
   }]);
   assert.equal(env.context.__enpassFillTarget, input);
   assert.equal(env.context.__enpassFillTargetType, "email");

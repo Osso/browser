@@ -22,7 +22,8 @@ function request(id) {
 }
 
 function nativeRequest(id, overrides = {}) {
-  return { ...request(id), document_origin: ORIGIN, ...overrides };
+  const { id: requestId, ...fields } = request(id);
+  return { type: "passkey", id: requestId, conditional: false, page: { ...fields, document_origin: ORIGIN, ...overrides } };
 }
 
 function browser({ hasHandler = true, origin = ORIGIN } = {}) {
@@ -214,6 +215,32 @@ for (const type of ["not_allowed", "cancelled"]) {
   });
 }
 
+test("a platform probe runs independently of a conditional request", async () => {
+  const page = browser();
+  page.dispatch(REQUEST, { ...request("login"), conditional: true });
+  page.dispatch(REQUEST, { type: "capabilities", id: "probe", document_origin: "https://wrong.test" });
+  assert.deepEqual(page.sent, [{ ...nativeRequest("login"), conditional: true },
+    { type: "capabilities", document_origin: ORIGIN }]);
+  page.reply(undefined, { type: "capabilities", platform: true });
+  await flush();
+  assert.deepEqual(page.replies, [{ id: "probe", reply: { type: "capabilities", platform: true } }]);
+  page.dispatch(CANCEL, { type: "cancel", id: "login" });
+  assert.deepEqual(page.sent.at(-1), { type: "cancel", id: "login" });
+});
+
+test("registration bounds the user and exclusions and uses the isolated origin", () => {
+  const page = browser();
+  const create = { type: "create", challenge: base64url(16), rp_id: "example.com", rp_name: "Example",
+    user_name: "person", user_display_name: "Person", user_id: "AQID", user_verification: "required",
+    attachment: "platform", resident_key: "required", exclude_credentials: ["AQID"] };
+  for (const bad of [{ user_id: "" }, { user_id: base64url(65) }, { exclude_credentials: [base64url(1025)] }]) {
+    page.dispatch(REQUEST, { id: "bad", ...create, ...bad });
+    assert.equal(page.replies.at(-1).reply.type, "not_allowed");
+  }
+  page.dispatch(REQUEST, { ...create, id: "save", document_origin: "https://wrong.test" });
+  assert.deepEqual(page.sent, [{ type: "passkey", id: "save", conditional: false, page: { ...create, document_origin: ORIGIN } }]);
+});
+
 test("an absent isolated-world handler replies unavailable", async () => {
   const page = browser({ hasHandler: false });
   page.dispatch(REQUEST, request("first"));
@@ -234,7 +261,7 @@ test("both injected scripts complete a request across their separate worlds", as
   const options = { publicKey: { challenge: new Uint8Array(16).fill(42) } };
   const pending = navigator.credentials.get(options);
   assert.equal(window.webkit, undefined);
-  assert.equal(page.sent[0].challenge, base64url(16));
+  assert.equal(page.sent[0].page.challenge, base64url(16));
   const assertion = {
     type: "assertion", credential_id: "AQ", client_data_json: "Ag",
     authenticator_data: "Aw", signature: "BA", user_handle: null,

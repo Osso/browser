@@ -15,15 +15,19 @@
       let markedInput = null;
       let visible = false;
 
+      function autocompleteTokens(input) {
+        return (input.getAttribute("autocomplete") ?? input.autocomplete).trim().toLowerCase().split(/\s+/);
+      }
+
       function isLoginField(input) {
         if (!(input instanceof HTMLInputElement) || input.type === "hidden") return false;
-        const autocomplete = input.autocomplete.toLowerCase().split(/\s+/);
+        const autocomplete = autocompleteTokens(input);
         if (autocomplete.includes("one-time-code")) return false;
         if (input.type === "password") return true;
         if (input.type !== "text" && input.type !== "email") return false;
         const identity = `${input.name} ${input.id} ${input.getAttribute("aria-label") ?? ""} ${input.placeholder ?? ""}`.toLowerCase();
         if (/search|otp|one.?time|verification.?code|auth.?code|pin/.test(identity)) return false;
-        return input.type === "email" || autocomplete.includes("username")
+        return input.type === "email" || autocomplete.includes("username") || autocomplete.at(-1) === "webauthn"
           || /user.?name|e-?mail|login|account/.test(identity);
       }
 
@@ -88,6 +92,7 @@
             document_id: globalThis.__enpassDocument,
             document_origin: self.origin,
             username_only: markedInput.type !== "password",
+            webauthn: autocompleteTokens(markedInput).at(-1) === "webauthn",
           });
         });
         return true;

@@ -24,6 +24,7 @@ struct Popup {
     tab: TabId,
     query: u64,
     password_picker: bool,
+    offers_passkey: bool,
     content: Content,
 }
 
@@ -137,6 +138,7 @@ impl Browser {
         self.logins.popup = Some(Popup {
             tab,
             query,
+            offers_passkey: inline.as_ref().is_some_and(InlineLogin::offers_passkey),
             password_picker: !inline.as_ref().is_some_and(|target| target.username_only),
             content: Content::Loading,
         });
@@ -237,6 +239,10 @@ impl Browser {
                     .shadow_lg()
                     .occlude()
                     .child(render_header(popup))
+                    .when(
+                        popup.offers_passkey && !matches!(popup.content, Content::Filling),
+                        |panel| panel.child(render_passkey(popup.query, cx)),
+                    )
                     .child(render_content(popup, cx)),
             ),
         ))
@@ -286,6 +292,32 @@ fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
         .text_color(rgb(style::ADDRESS_DETAIL_FG))
         .child(message)
         .into_any_element()
+}
+
+fn render_passkey(query: u64, cx: &mut Context<Browser>) -> Button {
+    Button::new("enpass-passkey")
+        .ghost()
+        .accessibility_label("Use a passkey")
+        .w_full()
+        .h(scaled_px(ACCOUNT_ROW_HEIGHT))
+        .cursor_pointer()
+        .child("Use a passkey")
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let Some(popup) = this
+                .logins
+                .popup
+                .as_ref()
+                .filter(|p| p.query == query && p.offers_passkey)
+            else {
+                return;
+            };
+            this.engine.send(Command::UsePasskey {
+                tab: popup.tab,
+                query,
+            });
+            this.close_logins(cx);
+            this.focus_content(window, cx);
+        }))
 }
 
 fn render_account(
@@ -341,6 +373,7 @@ mod tests {
             tab: 7,
             query: 3,
             password_picker: false,
+            offers_passkey: false,
             content: Content::Loading,
         }
     }
@@ -383,6 +416,9 @@ mod tests {
             reply(LoginList::CannotConnect),
             Some("Cannot connect to Enpass")
         );
-        assert_eq!(reply(LoginList::LoadFailed), Some("Cannot load Enpass logins"));
+        assert_eq!(
+            reply(LoginList::LoadFailed),
+            Some("Cannot load Enpass logins")
+        );
     }
 }

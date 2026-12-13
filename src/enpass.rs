@@ -46,9 +46,9 @@ struct ClientData<'a> {
     cross_origin: bool,
 }
 
-pub fn client_data_json(challenge_b64url: &str, origin: &str) -> String {
+fn client_data_json(kind: &'static str, challenge_b64url: &str, origin: &str) -> String {
     serde_json::to_string(&ClientData {
-        kind: "webauthn.get",
+        kind,
         challenge: challenge_b64url,
         origin,
         cross_origin: false,
@@ -104,20 +104,85 @@ pub struct PageRequest {
     pub challenge: String,
     #[serde(default)]
     pub rp_id: Option<String>,
-    #[serde(default)]
-    pub allow_credentials: Vec<String>,
+    #[serde(flatten)]
+    pub ceremony: Ceremony,
     #[serde(default)]
     pub user_verification: UserVerification,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename = "get")]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Ceremony {
+    Get {
+        #[serde(default)]
+        allow_credentials: Vec<String>,
+    },
+    Create(Registration),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registration {
+    pub rp_name: String,
+    pub user_id: String,
+    pub user_name: String,
+    pub user_display_name: String,
+    pub exclude_credentials: Vec<String>,
+    pub resident_key: ResidentKey,
+    pub attachment: Option<Attachment>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResidentKey {
+    Required,
+    Preferred,
+    Discouraged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Attachment {
+    Platform,
+    CrossPlatform,
+}
+
+impl Ceremony {
+    fn validate(&self, rp_id: &str, challenge: &str) -> Result<&'static str> {
+        let (kind, ids) = match self {
+            Self::Get { allow_credentials } => ("webauthn.get", allow_credentials),
+            Self::Create(registration) => {
+                let id = URL_SAFE_NO_PAD
+                    .decode(&registration.user_id)
+                    .context("invalid user ID")?;
+                ensure!((1..=64).contains(&id.len()), "invalid user ID length");
+                for name in [
+                    &registration.rp_name,
+                    &registration.user_name,
+                    &registration.user_display_name,
+                ] {
+                    ensure!(name.chars().count() <= 256, "passkey name too long");
+                }
+                ("webauthn.create", &registration.exclude_credentials)
+            }
+        };
+        validate_page_bounds(rp_id, challenge, ids)?;
+        ensure!(is_base64url(challenge), "invalid passkey challenge");
+        ensure!(
+            ids.iter().all(|id| is_base64url(id)),
+            "invalid passkey credential ID"
+        );
+        Ok(kind)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub request_id: String,
     pub origin: String,
     pub rp_id: String,
     pub client_data_hash: String,
-    pub allow_credentials: Vec<String>,
+    #[serde(flatten)]
+    pub ceremony: Ceremony,
     pub user_verification: UserVerification,
 }
 
@@ -134,20 +199,15 @@ impl Request {
         let url = Url::parse(&origin)?;
         let host = url.host_str().context("passkey origin has no host")?;
         let rp_id = page.rp_id.unwrap_or_else(|| host.to_owned());
-        validate_page_bounds(&rp_id, &page.challenge, &page.allow_credentials)?;
+        let kind = page.ceremony.validate(&rp_id, &page.challenge)?;
         ensure!(valid_rp_id(&rp_id, host), "invalid passkey RP ID");
-        ensure!(is_base64url(&page.challenge), "invalid passkey challenge");
-        ensure!(
-            page.allow_credentials.iter().all(|id| is_base64url(id)),
-            "invalid passkey credential ID"
-        );
-        let client_data = client_data_json(&page.challenge, &origin);
+        let client_data = client_data_json(kind, &page.challenge, &origin);
         let request = Self {
             request_id,
             origin,
             rp_id,
             client_data_hash: client_data_hash(&client_data),
-            allow_credentials: page.allow_credentials,
+            ceremony: page.ceremony,
             user_verification: page.user_verification,
         };
         Ok((request, client_data))
@@ -190,6 +250,15 @@ pub enum Reply {
         signature: String,
         user_handle: Option<String>,
     },
+    Attestation {
+        credential_id: String,
+        authenticator_data: String,
+        attestation_object: String,
+        public_key: String,
+        #[serde(default)]
+        resident_key: Option<bool>,
+    },
+    Excluded,
     NoCredential,
     Denied,
     Error {
@@ -494,8 +563,8 @@ impl Drop for CloseOnDrop {
 
 /// Run on the engine's GLib main context. Dropping this future cancels the
 /// request (including an outstanding approval prompt).
-pub async fn request_assertion(assertion: &Request) -> Result<Reply> {
-    Ok(request(assertion).await?.unwrap_or(Reply::NoCredential))
+pub async fn request_passkey(passkey: &Request) -> Result<Reply> {
+    Ok(request(passkey).await?.unwrap_or(Reply::NoCredential))
 }
 
 async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Result<Option<T>> {
@@ -517,18 +586,33 @@ async fn request_at<T: serde::de::DeserializeOwned>(
     request: &impl Serialize,
 ) -> Result<Option<T>> {
     let frame = encode_frame(request)?;
-    let client = gio::SocketClient::new();
-    client.set_enable_proxy(false);
-    let address = gio::UnixSocketAddress::new(path);
-    let connection = match client.connect_future(&address).await {
-        Ok(connection) => CloseOnDrop(connection),
-        Err(error) => {
-            log::debug!("Enpass socket {} unavailable: {error}", path.display());
-            return Ok(None);
-        }
+    let Some(connection) = connect_provider(path).await else {
+        return Ok(None);
     };
     write_frame(&connection.0.output_stream(), frame).await?;
     read_reply(&connection.0.input_stream()).await.map(Some)
+}
+
+/// Open and close the app listener without sending site or account data.
+pub async fn platform_available() -> bool {
+    let Some(path) = socket_path(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+    else {
+        return false;
+    };
+    connect_provider(&path).await.is_some()
+}
+
+async fn connect_provider(path: &Path) -> Option<CloseOnDrop> {
+    let client = gio::SocketClient::new();
+    client.set_enable_proxy(false);
+    let address = gio::UnixSocketAddress::new(path);
+    match client.connect_future(&address).await {
+        Ok(connection) => Some(CloseOnDrop(connection)),
+        Err(error) => {
+            log::debug!("Enpass socket {} unavailable: {error}", path.display());
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -578,7 +662,7 @@ mod tests {
 
     #[test]
     fn client_data_bytes_and_hash() {
-        let json = client_data_json("AAECAw", "https://example.com");
+        let json = client_data_json("webauthn.get", "AAECAw", "https://example.com");
         assert_eq!(
             json,
             r#"{"type":"webauthn.get","challenge":"AAECAw","origin":"https://example.com","crossOrigin":false}"#
@@ -637,7 +721,7 @@ mod tests {
 
     fn fixture_request() -> Request {
         let page = serde_json::from_str(
-            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"example.com","allow_credentials":["AQID"]}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"example.com","allow_credentials":["AQID"]}"#,
         )
         .unwrap();
         Request::from_page("test-id".into(), "https://example.com/path", page)
@@ -648,28 +732,33 @@ mod tests {
     #[test]
     fn validates_page_request_and_uses_browser_origin() {
         let page = serde_json::from_str(
-            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://untrusted.example"}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://untrusted.example"}"#,
         ).unwrap();
         let (request, json) =
             Request::from_page("test-id".into(), "https://example.com/path", page).unwrap();
         assert_eq!(request.rp_id, "example.com");
         assert_eq!(request.origin, "https://example.com");
-        assert!(request.allow_credentials.is_empty());
+        assert_eq!(
+            request.ceremony,
+            Ceremony::Get {
+                allow_credentials: vec![]
+            }
+        );
         assert_eq!(request.user_verification, UserVerification::Preferred);
         assert_eq!(request.client_data_hash, client_data_hash(&json));
 
         for page in [
-            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"other.com"}"#,
-            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":["AQ=="]}"#,
-            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":[""]}"#,
-            r#"{"document_origin":"https://example.com","challenge":"not+base64+not+base64+not"}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"other.com"}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":["AQ=="]}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":[""]}"#,
+            r#"{"type":"get","document_origin":"https://example.com","challenge":"not+base64+not+base64+not"}"#,
         ] {
             let page = serde_json::from_str(page).unwrap();
             assert!(Request::from_page("id".into(), "https://example.com", page).is_err());
         }
         assert!(
             serde_json::from_str::<PageRequest>(
-                r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","user_verification":"invalid"}"#
+                r#"{"type":"get","document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","user_verification":"invalid"}"#
             )
             .is_err()
         );
@@ -680,9 +769,54 @@ mod tests {
             document_origin: "https://example.com".into(),
             challenge: URL_SAFE_NO_PAD.encode([0; 16]),
             rp_id: None,
-            allow_credentials: vec![],
+            ceremony: Ceremony::Get {
+                allow_credentials: vec![],
+            },
             user_verification: UserVerification::Preferred,
         }
+    }
+
+    #[test]
+    fn registration_binds_origin_and_create_hash_and_rejects_invalid_ids() {
+        let mut input = serde_json::json!({
+            "type":"create", "document_origin":"https://example.com", "rp_id":"example.com",
+            "challenge":"AAECAwQFBgcICQoLDA0ODw", "user_verification":"required",
+            "rp_name":"Example", "user_id":"AQID", "user_name":"alice", "user_display_name":"Alice",
+            "resident_key":"required", "attachment":"platform", "exclude_credentials":["BAU"]
+        });
+        let create = |value: &serde_json::Value| {
+            Request::from_page(
+                "test".into(),
+                "https://example.com/signup",
+                serde_json::from_value(value.clone())?,
+            )
+        };
+        let (request, client) = create(&input).unwrap();
+        assert_eq!(
+            client,
+            r#"{"type":"webauthn.create","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://example.com","crossOrigin":false}"#
+        );
+        let wire = serde_json::to_value(request).unwrap();
+        assert_eq!(wire["client_data_hash"], client_data_hash(&client));
+        assert_eq!(wire["type"], "create");
+        assert_eq!(wire["exclude_credentials"], serde_json::json!(["BAU"]));
+        assert!(wire.get("allow_credentials").is_none());
+        for (name, bad) in [
+            ("rp_id", "other.example"),
+            ("document_origin", "https://other.example"),
+            ("user_id", ""),
+            ("user_id", "AQ=="),
+            ("resident_key", "never"),
+        ] {
+            let mut invalid = input.clone();
+            invalid[name] = bad.into();
+            assert!(create(&invalid).is_err());
+        }
+        input["user_id"] = URL_SAFE_NO_PAD.encode([0; 65]).into();
+        assert!(create(&input).is_err());
+        input["user_id"] = "AQID".into();
+        input["exclude_credentials"] = serde_json::json!(["AQ=="]);
+        assert!(create(&input).is_err());
     }
 
     #[test]
@@ -734,7 +868,9 @@ mod tests {
         }
         for (size, accepted) in [(1024, true), (1025, false)] {
             let mut page = page_request();
-            page.allow_credentials = vec![URL_SAFE_NO_PAD.encode(vec![0; size])];
+            page.ceremony = Ceremony::Get {
+                allow_credentials: vec![URL_SAFE_NO_PAD.encode(vec![0; size])],
+            };
             assert_eq!(
                 Request::from_page("id".into(), "https://example.com", page).is_ok(),
                 accepted
@@ -742,7 +878,9 @@ mod tests {
         }
         for (count, accepted) in [(64, true), (65, false)] {
             let mut page = page_request();
-            page.allow_credentials = vec!["AQID".into(); count];
+            page.ceremony = Ceremony::Get {
+                allow_credentials: vec!["AQID".into(); count],
+            };
             assert_eq!(
                 Request::from_page("id".into(), "https://example.com", page).is_ok(),
                 accepted

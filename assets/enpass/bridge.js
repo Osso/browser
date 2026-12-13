@@ -28,14 +28,21 @@
     }
   }
 
+  function credentialIds(message) {
+    return message.type === "create" ? message.exclude_credentials : message.allow_credentials;
+  }
+
   function validRequest(message) {
-    const validIds = Array.isArray(message.allow_credentials)
-      && message.allow_credentials.every((id) => typeof id === "string");
+    if (message.type !== "get" && message.type !== "create") return false;
+    const ids = credentialIds(message);
+    const text = [message.challenge, message.rp_id, message.user_verification];
+    if (message.type === "create") {
+      text.push(message.rp_name, message.user_id, message.user_name, message.user_display_name, message.resident_key);
+    }
     const validTimeout = message.timeout === undefined
       || (Number.isFinite(message.timeout) && message.timeout >= 0);
-    const textFields = [message.challenge, message.rp_id, message.user_verification];
-    if (message.type !== "get" || !textFields.every((field) => typeof field === "string")) return false;
-    return validIds && validTimeout;
+    return validTimeout && text.every((value) => typeof value === "string")
+      && Array.isArray(ids) && ids.every((id) => typeof id === "string");
   }
 
   function boundedBase64url(text, minBytes = 0, maxBytes = MAX_BUFFER_BYTES) {
@@ -45,10 +52,12 @@
   }
 
   function withinBounds(request) {
-    if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES, MAX_CHALLENGE_BYTES)) return false;
-    if (request.allow_credentials.length > MAX_CREDENTIALS) return false;
-    if (!request.allow_credentials.every((id) => boundedBase64url(id))) return false;
-    if (request.rp_id.length > MAX_RP_ID_LENGTH) return false;
+    const { page } = request;
+    if (!boundedBase64url(page.challenge, MIN_CHALLENGE_BYTES, MAX_CHALLENGE_BYTES)) return false;
+    if (page.type === "create" && !boundedBase64url(page.user_id, 1, 64)) return false;
+    const ids = credentialIds(page);
+    if (ids.length > MAX_CREDENTIALS || !ids.every((id) => boundedBase64url(id, 1))) return false;
+    if (page.rp_id.length > MAX_RP_ID_LENGTH) return false;
     const serialized = JSON.stringify(request);
     return new TextEncoder().encode(serialized).byteLength <= MAX_MESSAGE_BYTES;
   }
@@ -59,16 +68,15 @@
   }
 
   function nativeRequest(message) {
-    return {
-      type: "get",
-      id: message.id,
-      document_origin: self.origin,
-      challenge: message.challenge,
-      rp_id: message.rp_id,
-      allow_credentials: message.allow_credentials,
-      user_verification: message.user_verification,
-      timeout: message.timeout,
-    };
+    const { type, id, challenge, rp_id, user_verification, timeout } = message;
+    const page = { type, document_origin: self.origin, challenge, rp_id, user_verification, timeout };
+    if (type === "create") {
+      const { rp_name, user_id, user_name, user_display_name, exclude_credentials, attachment, resident_key } = message;
+      Object.assign(page, { rp_name, user_id, user_name, user_display_name, exclude_credentials, attachment, resident_key });
+    } else {
+      page.allow_credentials = message.allow_credentials;
+    }
+    return { type: "passkey", id, conditional: type === "get" && message.conditional === true, page };
   }
 
   function postReply(id, reply) {
@@ -89,10 +97,22 @@
     postReply(request.id, reply);
   }
 
+  async function probePlatform(id) {
+    try {
+      postReply(id, await postMessage({ type: "capabilities", document_origin: self.origin }));
+    } catch {
+      postReply(id, { type: "capabilities", platform: false });
+    }
+  }
+
   function onRequest(event) {
     const message = readMessage(event);
     if (!message) return;
     if (message.id === activeId || seenIds.has(message.id)) return;
+    if (message.type === "capabilities") {
+      probePlatform(message.id);
+      return;
+    }
     if (!validRequest(message)) return;
     const request = nativeRequest(message);
     if (!withinBounds(request)) {
