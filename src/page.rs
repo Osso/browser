@@ -259,11 +259,12 @@ impl Page {
     /// over it, when either changes.
     fn layout(&mut self, bounds: Bounds<Pixels>, scale: f32) {
         self.origin = bounds.origin;
-        let size = (
-            f32::from(bounds.size.width).round() as u32,
-            f32::from(bounds.size.height).round() as u32,
-            scale,
-        );
+        let mut device_bounds = bounds.to_device_pixels(scale);
+        let origin = device_bounds.origin;
+        let (width, surface_width) = align_page_axis(origin.x, device_bounds.size.width, scale);
+        let (height, surface_height) = align_page_axis(origin.y, device_bounds.size.height, scale);
+        device_bounds.size = size(surface_width, surface_height);
+        let size = (width, height, scale);
         if self.sent_size != Some(size) {
             self.sent_size = Some(size);
             self.engine.send(Command::Resize {
@@ -273,7 +274,6 @@ impl Page {
                 scale: f64::from(scale),
             });
         }
-        let device_bounds = bounds.to_device_pixels(scale);
         if self.device_bounds != device_bounds {
             self.device_bounds = device_bounds;
             if let Some(tab) = self.active {
@@ -382,6 +382,31 @@ fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
     modifiers.shift && !modifiers.control && key == "delete"
 }
 
+/// gpui-fast rounds device bounds back to whole logical Wayland coordinates.
+/// Niri rounds both physical edges, but WebKit truncates the scaled length.
+/// A one-pixel shortfall makes the compositor filter the entire page.
+fn align_page_axis(origin: DevicePixels, extent: DevicePixels, scale: f32) -> (u32, DevicePixels) {
+    let start = (origin.0 as f32 / scale).round();
+    let length = (extent.0 as f32 / scale).round().max(1.);
+    let screen_pixels = |span: f32| ((start + span) * scale).round() - (start * scale).round();
+    let target = screen_pixels(length);
+    if (length * scale).floor() == target {
+        return (length as u32, extent);
+    }
+
+    let larger = length + 1.;
+    let buffer = (larger * scale).floor();
+    if buffer == target {
+        return (larger as u32, extent);
+    }
+    // WebKit can skip a device size (599 -> 648, 600 -> 650 at 13/12).
+    // Move only the far edge when the next viewport also fits exactly.
+    if buffer == screen_pixels(larger) {
+        return (larger as u32, DevicePixels((larger * scale).round() as i32));
+    }
+    (length as u32, extent)
+}
+
 /// Firefox's page arc fits a 14 physical pixel radius at 13/12 scale.
 const PAGE_RADIUS: f32 = 13.0;
 
@@ -474,8 +499,32 @@ impl Render for Page {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyRoute, corner_input_width, is_copy_shortcut, is_paste_shortcut, route_key};
-    use gpui_kit::{Keystroke, Modifiers};
+    use super::{
+        KeyRoute, align_page_axis, corner_input_width, is_copy_shortcut, is_paste_shortcut,
+        route_key,
+    };
+    use gpui_kit::{DevicePixels, Keystroke, Modifiers};
+
+    #[test]
+    fn fractional_page_matches_both_rounded_surface_edges() {
+        let scale = 13. / 12.;
+        let align =
+            |origin, extent| align_page_axis(DevicePixels(origin), DevicePixels(extent), scale);
+        // The same width lands on a different span at another origin.
+        assert_eq!(align(299, 971), (897, DevicePixels(971)));
+        assert_eq!(align(60, 971), (896, DevicePixels(971)));
+        assert_eq!(align(299, 3130), (2890, DevicePixels(3130)));
+        assert_eq!(align(60, 649), (600, DevicePixels(650)));
+        assert_eq!(align(299, 979), (904, DevicePixels(979)));
+    }
+
+    #[test]
+    fn integer_output_keeps_the_page_bounds() {
+        assert_eq!(
+            align_page_axis(DevicePixels(200), DevicePixels(964), 2.),
+            (482, DevicePixels(964))
+        );
+    }
 
     #[test]
     fn only_native_paste_chords_request_clipboard_content() {

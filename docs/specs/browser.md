@@ -96,6 +96,7 @@ When a normal window restores this page as its active tab, the list must appear 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
 - [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
 - [x] At output scale 13/12, imported WebKit buffers match the page width and height in device pixels within one pixel per axis (`scale_check.py`: `buffers are device pixels`).
+- [ ] At output scale 13/12, keep text and hard edges sharp when the page surface changes size. Match the WebKit buffer to the physical span between the rounded surface edges; see [scale](../wiki/systems/engine.md#scale).
 - [x] Closing the last browser window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab in each window has a mapped view and a visible surface
@@ -745,7 +746,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
-- [ ] At fractional scales WebKit floors the buffer size and niri rounds the destination; see [scale](../wiki/systems/engine.md#scale)
 - [ ] A rejected-certificate HTTPS load sometimes ends as WebKit's "Operation was cancelled" page instead of the browser TLS error page. Site information then shows "Connection information is unavailable" and no trust action; reloading shows the TLS error page. Observed in 1 of 6 `site_connection_check.py --trust-rotation-only` runs on 2026-12-08; WebKit did not emit `load-failed-with-tls-errors` for that load. Cause unconfirmed (suspected race with WebKit's navigation preconnect, which the GLib API cannot disable). The browser does not retry; the check fails when it occurs.
 - [ ] `browser-cli enpass-fill` is always refused: inside the bwrap trust namespace the caller check cannot read `/proc/<caller>/exe`, so it fails closed. Kept disabled by user decision; see [Enpass spec](enpass.md#agent-requested-exact-account-autofill).
 
