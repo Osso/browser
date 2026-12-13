@@ -3,6 +3,7 @@ mod device;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::ffi::CStr;
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -17,6 +18,8 @@ const ZENITY: &str = "/usr/bin/zenity";
 #[derive(Deserialize)]
 struct OriginInput {
     origin: String,
+    #[serde(default)]
+    create: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -28,7 +31,7 @@ struct UsbRequest {
     user_verification: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum UsbResult {
     Assertion {
@@ -37,7 +40,17 @@ enum UsbResult {
         signature: String,
         user_handle: Option<String>,
     },
+    Attestation {
+        credential_id: String,
+        authenticator_data: String,
+        attestation_object: String,
+        public_key: String,
+        resident_key: bool,
+    },
+    Excluded,
     Denied,
+    #[serde(skip)]
+    PinRequired,
 }
 
 fn parse_json<T: for<'de> Deserialize<'de>>(input: &[u8]) -> Result<T> {
@@ -68,26 +81,25 @@ fn validate_origin(origin: &str) -> Result<()> {
 
 fn validate_request(request: &UsbRequest) -> Result<()> {
     validate_origin(&request.origin)?;
-    ensure!(!request.rp_id.is_empty(), "RP ID is empty");
-    ensure!(request.rp_id.len() <= 253, "RP ID is too long");
+    validate_rp_and_ids(&request.rp_id, &request.allow_credentials)?;
     ensure!(
         request.client_data_hash.len() <= MAX_FIELD_BYTES,
         "client data hash is too long"
     );
     ensure!(
-        request.allow_credentials.len() <= MAX_CREDENTIALS,
-        "too many credential IDs"
-    );
-    ensure!(
-        request
-            .allow_credentials
-            .iter()
-            .all(|credential| credential.len() <= MAX_FIELD_BYTES),
-        "credential ID is too long"
-    );
-    ensure!(
         request.user_verification.len() <= MAX_FIELD_BYTES,
         "user verification value is too long"
+    );
+    Ok(())
+}
+
+fn validate_rp_and_ids(rp_id: &str, ids: &[String]) -> Result<()> {
+    ensure!(!rp_id.is_empty(), "RP ID is empty");
+    ensure!(rp_id.len() <= 253, "RP ID is too long");
+    ensure!(ids.len() <= MAX_CREDENTIALS, "too many credential IDs");
+    ensure!(
+        ids.iter().all(|id| id.len() <= MAX_FIELD_BYTES),
+        "credential ID is too long"
     );
     Ok(())
 }
@@ -124,13 +136,28 @@ fn dialog_value(bytes: Vec<u8>) -> Result<String> {
     Ok(text)
 }
 
-fn choose_provider(origin: &str) -> Result<&'static str> {
-    validate_origin(origin)?;
-    let text = format!("Sign in to {origin} with a passkey.");
+fn chooser_text(input: &OriginInput) -> (&'static str, String) {
+    let origin = &input.origin;
+    if input.create {
+        (
+            "--title=Save a passkey",
+            format!("Where do you want to save a passkey for {origin}?"),
+        )
+    } else {
+        (
+            "--title=Choose a sign-in method",
+            format!("Sign in to {origin} with a passkey."),
+        )
+    }
+}
+
+fn choose_provider(input: &OriginInput) -> Result<&'static str> {
+    validate_origin(&input.origin)?;
+    let (title, text) = chooser_text(input);
     let choice = zenity(&[
         "--question",
         "--no-markup",
-        "--title=Choose a sign-in method",
+        title,
         "--text",
         &text,
         "--ok-label=Enpass",
@@ -205,89 +232,152 @@ fn show_presence(origin: &str) -> Result<Child> {
     ])
 }
 
-fn wait_for_assertion(
+struct Pin(Vec<u8>);
+
+impl Pin {
+    fn parse(bytes: Vec<u8>) -> Result<Self> {
+        let mut pin = Self(bytes);
+        if pin.0.last() == Some(&b'\n') {
+            pin.0.pop();
+        }
+        ensure!((1..=63).contains(&pin.0.len()), "invalid PIN length");
+        ensure!(
+            std::str::from_utf8(&pin.0).is_ok() && !pin.0.contains(&0),
+            "invalid PIN"
+        );
+        pin.0.push(0);
+        Ok(pin)
+    }
+
+    fn as_c_str(&self) -> &CStr {
+        CStr::from_bytes_with_nul(&self.0).expect("PIN validated at input")
+    }
+}
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        // SAFETY: the PIN owns the writable buffer. Do not elide this wipe.
+        unsafe { libc::explicit_bzero(self.0.as_mut_ptr().cast(), self.0.len()) };
+    }
+}
+
+fn prompt_pin(origin: &str) -> Result<Option<Pin>> {
+    let text = format!("Enter the security key PIN for {origin}.");
+    let output = zenity(&[
+        "--entry",
+        "--hide-text",
+        "--title=Security key PIN",
+        "--text",
+        &text,
+    ])?
+    .wait_with_output()
+    .context("wait for security key PIN")?;
+    if !output.status.success() || output.stdout == b"\n" {
+        return Ok(None);
+    }
+    Pin::parse(output.stdout).map(Some)
+}
+
+enum WorkerEvent {
+    Opened(device::CancelHandle),
+    Done(Result<UsbResult>),
+}
+
+fn wait_for_key(
     path: String,
-    request: &UsbRequest,
-    pin: Option<String>,
-) -> Result<Option<device::UsbResult>> {
-    let mut progress = show_presence(&request.origin)?;
-    let owned = request.clone();
-    let (sender, receiver) = mpsc::channel();
+    operation: &device::Operation,
+    pin: Option<Pin>,
+) -> Result<UsbResult> {
+    let mut progress = show_presence(operation.origin())?;
+    let owned = operation.clone();
+    let (sender, receiver) = mpsc::sync_channel(0);
     thread::spawn(move || {
-        let result = device::assert(&path, &owned, pin.as_deref());
-        let _ = sender.send(result);
+        let result = device::open(&path).and_then(|key| {
+            // Do not start CTAP until the prompt can cancel the device.
+            if sender
+                .send(WorkerEvent::Opened(key.cancel_handle()))
+                .is_err()
+            {
+                return Ok(UsbResult::Denied);
+            }
+            owned.execute(&key, pin.as_ref().map(Pin::as_c_str))
+        });
+        drop(pin);
+        let _ = sender.send(WorkerEvent::Done(result));
     });
+    monitor_key(&mut progress, receiver)
+}
+
+fn monitor_key(progress: &mut Child, receiver: mpsc::Receiver<WorkerEvent>) -> Result<UsbResult> {
+    let mut pending: Option<device::CancelHandle> = None;
     loop {
         if progress
             .try_wait()
             .context("check security-key prompt")?
             .is_some()
         {
-            return Ok(None);
+            if let Some(key) = pending {
+                key.cancel();
+            }
+            return Ok(UsbResult::Denied);
         }
-        match receiver.try_recv() {
-            Ok(result) => {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(WorkerEvent::Opened(key)) => pending = Some(key),
+            Ok(WorkerEvent::Done(result)) => {
+                if progress.try_wait()?.is_some() {
+                    return Ok(UsbResult::Denied);
+                }
                 progress.kill().context("close security-key prompt")?;
                 progress.wait().context("wait for security-key prompt")?;
-                return result.map(Some);
+                return result;
             }
-            Err(mpsc::TryRecvError::Disconnected) => anyhow::bail!("security-key worker stopped"),
-            Err(mpsc::TryRecvError::Empty) => (),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("security-key worker stopped")
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
         }
-        thread::sleep(Duration::from_millis(100));
     }
 }
 
-fn request_assertion(request: &UsbRequest) -> Result<UsbResult> {
-    validate_request(request)?;
-    let Some(path) = list_devices(&request.origin)? else {
+fn request_key(operation: device::Operation) -> Result<UsbResult> {
+    let Some(path) = list_devices(operation.origin())? else {
         return Ok(UsbResult::Denied);
     };
-    let mut reply = wait_for_assertion(path.clone(), request, None)?;
-    if matches!(reply, Some(device::UsbResult::PinRequired)) {
-        let text = format!("Enter the security key PIN for {}.", request.origin);
-        let Some(pin) = dialog(&[
-            "--entry",
-            "--hide-text",
-            "--title=Security key PIN",
-            "--text",
-            &text,
-        ])?
-        else {
-            return Ok(UsbResult::Denied);
-        };
-        reply = wait_for_assertion(path, request, Some(pin))?;
+    let reply = wait_for_key(path.clone(), &operation, None)?;
+    if reply != UsbResult::PinRequired {
+        return Ok(reply);
     }
-    Ok(match reply {
-        Some(device::UsbResult::Assertion {
-            credential_id,
-            authenticator_data,
-            signature,
-            user_handle,
-        }) => UsbResult::Assertion {
-            credential_id,
-            authenticator_data,
-            signature,
-            user_handle,
-        },
-        Some(device::UsbResult::Denied | device::UsbResult::PinRequired) | None => {
-            UsbResult::Denied
-        }
-    })
+    let Some(pin) = prompt_pin(operation.origin())? else {
+        return Ok(UsbResult::Denied);
+    };
+    match wait_for_key(path, &operation, Some(pin))? {
+        UsbResult::PinRequired => Ok(UsbResult::Denied),
+        result => Ok(result),
+    }
 }
 
 fn run() -> Result<()> {
     let mode = std::env::args()
         .nth(1)
-        .context("expected choose or usb mode")?;
+        .context("expected choose, usb or create mode")?;
     match mode.as_str() {
         "choose" => {
             let input: OriginInput = read_json(io::stdin())?;
-            write_json(&choose_provider(&input.origin)?)
+            write_json(&choose_provider(&input)?)
         }
         "usb" => {
             let request: UsbRequest = read_json(io::stdin())?;
-            write_json(&request_assertion(&request)?)
+            validate_request(&request)?;
+            write_json(&request_key(device::Operation::Get(request))?)
+        }
+        "create" => {
+            let request = read_json(io::stdin())?;
+            let result = device::Operation::create(request).and_then(request_key);
+            let reply = result.unwrap_or_else(|error| {
+                eprintln!("security-key registration failed: {error:#}");
+                UsbResult::Denied
+            });
+            write_json(&reply)
         }
         _ => anyhow::bail!("unknown helper mode"),
     }
@@ -355,15 +445,28 @@ mod tests {
 
     #[test]
     fn preserves_pin_spaces() {
-        assert_eq!(dialog_value(b" 1234 \n".to_vec()).unwrap(), " 1234 ");
-        assert_eq!(dialog_value(b"1234".to_vec()).unwrap(), "1234");
-        assert!(dialog_value(vec![0xff]).is_err());
+        assert_eq!(dialog_value(b"/dev/test\n".to_vec()).unwrap(), "/dev/test");
+        assert!(super::Pin::parse(vec![0xff]).is_err());
+        let pin = super::Pin::parse(b" 1234 \n".to_vec()).unwrap();
+        assert_eq!(pin.as_c_str().to_bytes(), b" 1234 ");
+        assert!(super::Pin::parse(b"123\x004".to_vec()).is_err());
+        assert!(super::Pin::parse(vec![b'1'; 64]).is_err());
+        assert!(serde_json::to_value(UsbResult::PinRequired).is_err());
     }
 
     #[test]
     fn reads_the_committed_origin_shape() {
         let input: OriginInput = parse_json(br#"{"origin":"https://example.test"}"#).unwrap();
         assert_eq!(input.origin, "https://example.test");
+        assert_eq!(
+            super::chooser_text(&input).1,
+            "Sign in to https://example.test with a passkey."
+        );
+        let save = parse_json(br#"{"origin":"https://example.test","create":true}"#).unwrap();
+        assert_eq!(
+            super::chooser_text(&save).1,
+            "Where do you want to save a passkey for https://example.test?"
+        );
     }
 
     #[test]

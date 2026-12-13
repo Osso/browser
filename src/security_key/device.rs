@@ -1,8 +1,13 @@
+#[path = "registration.rs"]
+mod registration;
+
+use super::UsbResult;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use std::ffi::{CStr, CString, c_char, c_int, c_uchar};
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 
 const AUTHENTICATOR_DATA_MIN_LEN: usize = 37;
 const USER_PRESENT: u8 = 0x01;
@@ -27,6 +32,7 @@ unsafe extern "C" {
     fn fido_dev_free(dev: *mut *mut FidoDev);
     fn fido_dev_open(dev: *mut FidoDev, path: *const c_char) -> c_int;
     fn fido_dev_close(dev: *mut FidoDev) -> c_int;
+    fn fido_dev_cancel(dev: *mut FidoDev) -> c_int;
     fn fido_dev_has_pin(dev: *const FidoDev) -> bool;
     fn fido_dev_has_uv(dev: *const FidoDev) -> bool;
     fn fido_dev_get_assert(
@@ -77,16 +83,30 @@ struct FidoAssertion {
     _opaque: [u8; 0],
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum UsbResult {
-    Assertion {
-        credential_id: String,
-        authenticator_data: String,
-        signature: String,
-        user_handle: Option<String>,
-    },
-    PinRequired,
-    Denied,
+#[derive(Clone)]
+pub(super) enum Operation {
+    Get(super::UsbRequest),
+    Create(registration::Registration),
+}
+
+impl Operation {
+    pub(super) fn create(input: registration::CreateRequest) -> Result<Self> {
+        Ok(Self::Create(registration::Registration::prepare(input)?))
+    }
+
+    pub(super) fn origin(&self) -> &str {
+        match self {
+            Self::Get(request) => &request.origin,
+            Self::Create(registration) => &registration.origin,
+        }
+    }
+
+    pub(super) fn execute(&self, key: &Device, pin: Option<&CStr>) -> Result<UsbResult> {
+        match self {
+            Self::Get(request) => assert(key, request, pin),
+            Self::Create(registration) => registration.make_credential(key, pin),
+        }
+    }
 }
 
 struct DevInfoList(NonNull<FidoDevInfo>, usize);
@@ -98,12 +118,31 @@ impl Drop for DevInfoList {
     }
 }
 
-struct Device {
+pub(super) struct Device {
     ptr: NonNull<FidoDev>,
     opened: bool,
 }
 
+pub(super) struct CancelHandle(Arc<Device>);
+
+// SAFETY: only the worker performs CTAP requests. The prompt can only issue
+// libfido2's pending-request cancellation. Arc keeps the device open until both finish.
+unsafe impl Send for CancelHandle {}
+
+impl CancelHandle {
+    pub(super) fn cancel(self) {
+        let status = unsafe { fido_dev_cancel(self.0.ptr.as_ptr()) };
+        if status != 0 {
+            eprintln!("cancel security-key request: {}", error_text(status));
+        }
+    }
+}
+
 impl Device {
+    pub(super) fn cancel_handle(self: &Arc<Self>) -> CancelHandle {
+        CancelHandle(Arc::clone(self))
+    }
+
     fn needs_pin_for_uv(&self) -> bool {
         // SAFETY: the open device owns this handle for both capability queries.
         unsafe { fido_dev_has_pin(self.ptr.as_ptr()) && !fido_dev_has_uv(self.ptr.as_ptr()) }
@@ -128,7 +167,6 @@ struct PreparedRequest {
     rp_id: CString,
     client_data_hash: Vec<u8>,
     credentials: Vec<Vec<u8>>,
-    pin: Option<CString>,
     uv: c_int,
 }
 
@@ -170,26 +208,20 @@ pub fn devices() -> Result<Vec<String>> {
 }
 
 /// Request one assertion from a selected libfido2 device.
-pub fn assert(path: &str, req: &super::UsbRequest, pin: Option<&str>) -> Result<UsbResult> {
-    let request = prepare_request(req, pin)?;
-    let path = CString::new(path).context("device path contains a NUL byte")?;
-    unsafe { fido_init(0) };
-    let device = open_device(&path)?;
+fn assert(device: &Device, req: &super::UsbRequest, pin: Option<&CStr>) -> Result<UsbResult> {
+    let request = prepare_request(req)?;
     // A protected passkey can be invisible without verification, not just PIN_REQUIRED.
-    if request.uv == FIDO_OPT_TRUE && request.pin.is_none() && device.needs_pin_for_uv() {
+    if request.uv == FIDO_OPT_TRUE && pin.is_none() && device.needs_pin_for_uv() {
         return Ok(UsbResult::PinRequired);
     }
     let assertion = Assertion(
         NonNull::new(unsafe { fido_assert_new() }).context("allocate libfido2 assertion")?,
     );
-    configure_assertion(assertion.0.as_ptr(), &request)?;
+    configure_assertion(assertion.0.as_ptr(), &request, pin.is_some())?;
 
-    let pin_ptr = request
-        .pin
-        .as_ref()
-        .map_or(ptr::null(), |value| value.as_ptr());
+    let pin_ptr = pin.map_or(ptr::null(), CStr::as_ptr);
     let status = unsafe { fido_dev_get_assert(device.ptr.as_ptr(), assertion.0.as_ptr(), pin_ptr) };
-    if status == FIDO_ERR_PIN_REQUIRED && request.pin.is_none() {
+    if status == FIDO_ERR_PIN_REQUIRED && pin.is_none() {
         return Ok(UsbResult::PinRequired);
     }
     if is_denied(status) {
@@ -200,35 +232,35 @@ pub fn assert(path: &str, req: &super::UsbRequest, pin: Option<&str>) -> Result<
     assertion_result(
         assertion.0.as_ptr(),
         &request.credentials,
-        request.uv == FIDO_OPT_TRUE,
+        request.uv == FIDO_OPT_TRUE || pin.is_some(),
     )
 }
 
-fn prepare_request(req: &super::UsbRequest, pin: Option<&str>) -> Result<PreparedRequest> {
+fn prepare_request(req: &super::UsbRequest) -> Result<PreparedRequest> {
     let rp_id = CString::new(req.rp_id.as_str()).context("RP ID contains a NUL byte")?;
-    let client_data_hash = decode_field("client data hash", &req.client_data_hash)?;
-    ensure!(
-        client_data_hash.len() == 32,
-        "client data hash must be 32 bytes"
-    );
+    let client_data_hash = decode_hash(&req.client_data_hash)?;
     let credentials = req
         .allow_credentials
         .iter()
         .map(|id| decode_field("credential ID", id))
         .collect::<Result<Vec<_>>>()?;
-    let pin = pin
-        .map(|value| CString::new(value).context("PIN contains a NUL byte"))
-        .transpose()?;
     Ok(PreparedRequest {
         rp_id,
         client_data_hash,
         credentials,
-        pin,
         uv: uv_option(&req.user_verification)?,
     })
 }
 
-fn open_device(path: &CString) -> Result<Device> {
+fn decode_hash(encoded: &str) -> Result<Vec<u8>> {
+    let hash = decode_field("client data hash", encoded)?;
+    ensure!(hash.len() == 32, "client data hash must be 32 bytes");
+    Ok(hash)
+}
+
+pub(super) fn open(path: &str) -> Result<Arc<Device>> {
+    let path = CString::new(path).context("device path contains a NUL byte")?;
+    unsafe { fido_init(0) };
     let mut device = Device {
         ptr: NonNull::new(unsafe { fido_dev_new() }).context("allocate libfido2 device")?,
         opened: false,
@@ -236,10 +268,14 @@ fn open_device(path: &CString) -> Result<Device> {
     let status = unsafe { fido_dev_open(device.ptr.as_ptr(), path.as_ptr()) };
     ensure!(status == 0, "open security key: {}", error_text(status));
     device.opened = true;
-    Ok(device)
+    Ok(Arc::new(device))
 }
 
-fn configure_assertion(assertion: *mut FidoAssertion, request: &PreparedRequest) -> Result<()> {
+fn configure_assertion(
+    assertion: *mut FidoAssertion,
+    request: &PreparedRequest,
+    with_pin: bool,
+) -> Result<()> {
     set_result(
         unsafe { fido_assert_set_rp(assertion, request.rp_id.as_ptr()) },
         "set RP ID",
@@ -260,7 +296,7 @@ fn configure_assertion(assertion: *mut FidoAssertion, request: &PreparedRequest)
     )?;
     // A PIN supplies verification instead of the built-in UV option. The signed
     // UV flag is still mandatory for a required request.
-    if request.pin.is_none() {
+    if !with_pin {
         set_result(
             unsafe { fido_assert_set_uv(assertion, request.uv) },
             "set user verification",
@@ -426,12 +462,12 @@ fn validate_authenticator_data(auth_data: &[u8], require_uv: bool) -> Result<()>
     let flags = auth_data[32];
     ensure!(
         flags & USER_PRESENT != 0,
-        "authenticator assertion lacks user presence"
+        "authenticator data lacks user presence"
     );
     if require_uv {
         ensure!(
             flags & USER_VERIFIED != 0,
-            "authenticator assertion lacks required user verification"
+            "authenticator data lacks required user verification"
         );
     }
     Ok(())
@@ -517,21 +553,19 @@ mod tests {
     #[test]
     fn prepared_requests_need_a_32_byte_hash_and_decodable_nul_free_fields() {
         let hash = URL_SAFE_NO_PAD.encode([5u8; 32]);
-        let prepared = prepare_request(&request(&hash, &["_w"]), Some("1234")).unwrap();
+        let prepared = prepare_request(&request(&hash, &["_w"])).unwrap();
         assert_eq!(prepared.client_data_hash, [5u8; 32]);
         assert_eq!(prepared.credentials, [vec![255]]);
-        assert_eq!(prepared.pin.unwrap().as_bytes(), b"1234");
         assert_eq!(prepared.uv, FIDO_OPT_TRUE);
 
         let short = URL_SAFE_NO_PAD.encode([5u8; 31]);
-        assert!(prepare_request(&request(&short, &[]), None).is_err());
-        assert!(prepare_request(&request(&hash, &["/w=="]), None).is_err());
-        assert!(prepare_request(&request(&hash, &[]), Some("12\0x")).is_err());
+        assert!(prepare_request(&request(&short, &[])).is_err());
+        assert!(prepare_request(&request(&hash, &["/w=="])).is_err());
         let mut nul_rp = request(&hash, &[]);
         nul_rp.rp_id = "example\0.test".into();
-        assert!(prepare_request(&nul_rp, None).is_err());
+        assert!(prepare_request(&nul_rp).is_err());
         let mut unknown_uv = request(&hash, &[]);
         unknown_uv.user_verification = "always".into();
-        assert!(prepare_request(&unknown_uv, None).is_err());
+        assert!(prepare_request(&unknown_uv).is_err());
     }
 }
