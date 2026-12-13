@@ -19,7 +19,8 @@ from layout import ROOT
 from private_windows_check import wait_closed, window_id
 from seat import executable_path, is_unused_tmp_directory
 from shared_certificates_check import page_text, start
-from site_connection_check import REJECTED, TITLE, make_certificate, serve_page
+from site_connection_check import POPUP, REJECTED, TITLE, make_certificate, serve_page
+from tab_menu_check import text_positions
 from windows_check import close, focus
 
 CONFIRM = "Trust root for this host"
@@ -61,7 +62,6 @@ def open_review(check, url, fingerprint, *, select_file=None):
         check.seat.type(str(select_file))
         check.seat.key("Return")
         check.seat.wait_for_window("browser")
-    confirm = page_text(check, CONFIRM)
     text = check.popup(
         "review ca root",
         "hostname",
@@ -77,7 +77,10 @@ def open_review(check, url, fingerprint, *, select_file=None):
         raise AssertionError(
             f"Root SHA-256 {fingerprint} missing from review: {text!r}"
         )
-    check.seat.screenshot("host-root-review")
+    image = check.seat.screenshot("host-root-review")
+    left, top, right, bottom = POPUP
+    box = (left, top, right - left, bottom - top)
+    (confirm,) = text_positions(image, CONFIRM, box, psm=6)
     return confirm
 
 
