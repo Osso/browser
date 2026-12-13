@@ -314,7 +314,10 @@ def check_platform_roundtrip(seat, url, log, seeded_id):
         raise AssertionError(f'Wrong sign-in account in {prompt}')
     select_sign_in(seat, prompt, 'Approve')
     focus(seat, 'browser')
-    wait_text(seat, 'conditional-verified', 'VERIFIED')
+    deadline = time.monotonic() + 10
+    while not rp_ids(log, 'VERIFIED') and time.monotonic() < deadline:
+        time.sleep(0.1)
+    seat.screenshot('conditional-verified')
     registered = rp_ids(log, 'REGISTERED')
     if len(registered) != 1 or registered[0] in ('', seeded_id):
         raise AssertionError(f'Expected one new credential: {log.read_text()}')
@@ -322,6 +325,7 @@ def check_platform_roundtrip(seat, url, log, seeded_id):
         raise AssertionError(
             f'Expected a verified assertion for that credential: {log.read_text()}'
         )
+    print('PASS conditional-verified: RP verified the new passkey', flush=True)
 
 
 def check_abort(seat, fixture_url, popup_url):

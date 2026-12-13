@@ -18,6 +18,8 @@ const ES256 = -7;
 
 async function probe() {
   const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  const conditional = await PublicKeyCredential.isConditionalMediationAvailable();
+  if (!conditional) throw new Error('Conditional mediation unavailable');
   document.querySelector('#probe').textContent = `Platform ${available}`;
   button.hidden = !available;
 }
@@ -37,10 +39,14 @@ async function register() {
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON({
     ...options,
     pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
-    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required' },
+    authenticatorSelection: {
+      authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required',
+    },
+    extensions: { credProps: true },
   });
   const credential = await navigator.credentials.create({ publicKey });
   if (credential.authenticatorAttachment !== 'platform') throw new Error('Expected platform');
+  if (!credential.getClientExtensionResults().credProps.rk) throw new Error('Expected resident passkey');
   await submit('/register', options.challenge, credential);
   result.textContent = 'REGISTERED';
 }
@@ -49,12 +55,16 @@ async function signIn() {
   const options = await (await fetch('/options')).json();
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON({
     ...options,
+    userVerification: 'required',
     allowCredentials: options.allowCredentials.map(id => ({ type: 'public-key', id })),
   });
   document.querySelector('label').hidden = false;
   const pending = navigator.credentials.get({ publicKey, mediation: 'conditional' });
   result.textContent = 'REGISTERED — conditional pending';
-  await submit('/verify', options.challenge, await pending);
+  const credential = await pending;
+  if (credential.authenticatorAttachment !== 'platform') throw new Error('Expected platform');
+  if (!(new Uint8Array(credential.response.authenticatorData)[32] & 4)) throw new Error('Missing UV');
+  await submit('/verify', options.challenge, credential);
   result.textContent = 'VERIFIED';
 }
 
