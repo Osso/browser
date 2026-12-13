@@ -1,0 +1,25 @@
+--- a/Source/WebCore/platform/graphics/texmap/BitmapTexture.cpp
++++ b/Source/WebCore/platform/graphics/texmap/BitmapTexture.cpp
+@@ -597,4 +597,6 @@
+ {
+     auto properties = FontRenderOptions::singleton().createSurfaceProps();
++    if (!isOpaque())
++        properties = properties.cloneWithPixelGeometry(kUnknown_SkPixelGeometry);
+     return SkiaUtilities::createSurface(grContext, *this, properties, origin, sampleCount);
+ }
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedTileBuffer.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedTileBuffer.cpp
+@@ -139,4 +139,6 @@
+         // FIXME: ref buffer and unref on release proc?
+         auto properties = FontRenderOptions::singleton().createSurfaceProps();
++        if (supportsAlpha())
++            properties = properties.cloneWithPixelGeometry(kUnknown_SkPixelGeometry);
+         m_surface = SkSurfaces::WrapPixels(imageInfo, data(), imageInfo.minRowBytes64(), &properties);
+     }
+@@ -165,4 +167,6 @@
+     ASSERT(backendFormat.isValid());
+     auto properties = FontRenderOptions::singleton().createSurfaceProps();
++    if (flags & SupportsAlpha)
++        properties = properties.cloneWithPixelGeometry(kUnknown_SkPixelGeometry);
+     auto maxResourceCacheBytes = PlatformDisplay::sharedDisplay().maxSkiaResourceCacheBytes();
+     auto characterization = threadSafeGrContext->createCharacterization(maxResourceCacheBytes, imageInfo, backendFormat, 0, kTopLeft_GrSurfaceOrigin, properties, skgpu::Mipmapped::kNo);
