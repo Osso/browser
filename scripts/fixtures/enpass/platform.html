@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local registration</title>
+<style>
+  body { font: 24px sans-serif; margin: 32px; }
+  button, input { font: inherit; }
+</style>
+<p id="probe">Checking availability</p>
+<button type="button" hidden>Register</button>
+<p id="result"></p>
+<label hidden>Email <input type="email" autocomplete="username webauthn"></label>
+<script>
+'use strict';
+const button = document.querySelector('button');
+const result = document.querySelector('#result');
+const ES256 = -7;
+
+async function probe() {
+  const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  document.querySelector('#probe').textContent = `Platform ${available}`;
+  button.hidden = !available;
+}
+
+async function submit(path, challenge, credential) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challenge, credential: credential.toJSON() }),
+  });
+  const verdict = await response.json();
+  if (!verdict.ok) throw new Error(verdict.failures.join(', '));
+}
+
+async function register() {
+  const options = await (await fetch('/register-options')).json();
+  const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON({
+    ...options,
+    pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required' },
+  });
+  const credential = await navigator.credentials.create({ publicKey });
+  if (credential.authenticatorAttachment !== 'platform') throw new Error('Expected platform');
+  await submit('/register', options.challenge, credential);
+  result.textContent = 'REGISTERED';
+}
+
+async function signIn() {
+  const options = await (await fetch('/options')).json();
+  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON({
+    ...options,
+    allowCredentials: options.allowCredentials.map(id => ({ type: 'public-key', id })),
+  });
+  document.querySelector('label').hidden = false;
+  const pending = navigator.credentials.get({ publicKey, mediation: 'conditional' });
+  result.textContent = 'REGISTERED — conditional pending';
+  await submit('/verify', options.challenge, await pending);
+  result.textContent = 'VERIFIED';
+}
+
+function showError(error) {
+  result.textContent = `${error.name}: ${error.message}`;
+}
+
+button.onclick = () => {
+  button.hidden = true;
+  register().then(signIn).catch(showError);
+};
+probe().catch(showError);
+</script>

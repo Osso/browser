@@ -1,7 +1,7 @@
 """Real Enpass passkey round-trip in a private nested Wayland seat.
 
-Run: python scripts/enpass_check.py /tmp/enpass-proof
-The Enpass checkout is read-only; its build uses ../enpass/target.
+Run: python scripts/enpass_check.py target/enpass-proof
+Use a fresh directory and prebuilt ../enpass/target/debug/{enpass-gui,examples/test-rp-vault}.
 """
 
 import argparse
@@ -16,38 +16,42 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from layout import ROOT, tab_row
+from layout import ADDRESS_RIGHT, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
-from seat import RangeHandler, Seat, read_image_text, serve_fixtures
+from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
+from tab_menu_check import text_positions
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
 RP = ENPASS / 'browser/test-rp'
+CHOOSER_TITLE = 'Choose a sign-in method'
+REGISTRATION_ACCOUNT = 'new-user@localhost'
+# x, y, width, height of the native account popup in the scale-1 seat.
+ACCOUNT_POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, 308, 230)
 
 
 def prepare_vault(home):
     vault = home / 'Documents/Enpass/Vaults/test-rp'
-    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
     subprocess.run(
-        ['cargo', 'run', '--example', 'test-rp-vault', '--', str(vault)],
-        cwd=ENPASS,
-        env=env,
+        [str(TARGET / 'debug/examples/test-rp-vault'), str(vault)],
+        env=dict(os.environ, HOME=str(home)),
         check=True,
-        timeout=600,
+        timeout=60,
     )
     metadata = vault / 'vault.json'
     metadata.write_text(json.dumps(json.loads(metadata.read_text()), indent=2))
 
 
 @contextmanager
-def relying_party(out):
+def relying_party(out, *, platform=False):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
-    log = out / 'rp.log'
+    log = out / ('platform-rp.log' if platform else 'rp.log')
+    server = [str(FIXTURES / 'enpass/server.js')] if platform else []
     with log.open('w') as output:
         process = subprocess.Popen(
-            ['node', str(RP / 'server.js')],
+            ['node', *server, str(RP / 'server.js')],
             env=dict(os.environ, PORT=str(port)),
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -129,8 +133,14 @@ def click_prompt_button(seat, prompt, label, bounds, center):
     seat.click(*center)
 
 
+def require_no_chooser(seat, stage):
+    windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
+    if any(window.get('title') == CHOOSER_TITLE for window in windows):
+        raise AssertionError(f'Unexpected provider chooser during {stage}')
+
+
 def wait_chooser(seat, name, url):
-    title = 'Choose a sign-in method'
+    title = CHOOSER_TITLE
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
@@ -163,9 +173,9 @@ def dismiss_chooser(seat, name, url):
     click_word(seat, chooser, 'Cancel')
 
 
-def wait_prompt(seat, name, url):
+def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN'):
     focus(seat, 'enpass-gui')
-    image = wait_text(seat, name, 'PASSKEY SIGN-IN')
+    image = wait_text(seat, name, heading)
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
     if origin not in seat.text(image):
@@ -173,10 +183,17 @@ def wait_prompt(seat, name, url):
     return image
 
 
+def rp_ids(log, event):
+    prefix = event + ' '
+    return [
+        line.removeprefix(prefix)
+        for line in log.read_text().splitlines()
+        if line.startswith(prefix)
+    ]
+
+
 def verified_count(log):
-    return sum(
-        line.split()[:1] == ['VERIFIED'] for line in log.read_text().splitlines()
-    )
+    return len(rp_ids(log, 'VERIFIED'))
 
 
 def check_roundtrip(seat, url, log, binary):
@@ -218,6 +235,71 @@ def check_roundtrip(seat, url, log, binary):
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     assert verified_count(log) == 1, log.read_text()
+
+
+def check_platform_probe(seat, url, available):
+    focus(seat, 'browser')
+    navigate(seat, url)
+    expected = str(available).lower()
+    return wait_text(seat, f'platform-{expected}', f'Platform {expected}')
+
+
+def register_platform_passkey(seat, url):
+    page = check_platform_probe(seat, url, True)
+    click_word(seat, page, 'Register')
+    prompt = wait_prompt(seat, 'platform-save', url, 'SAVE PASSKEY')
+    require_no_chooser(seat, 'platform registration')
+    if f'Account: {REGISTRATION_ACCOUNT}' not in seat.text(prompt):
+        raise AssertionError(f'Wrong registration account in {prompt}')
+    # The number of matching saved logins determines the last row's position.
+    targets = text_positions(prompt, 'New item', (440, 280, 310, 240))
+    if len(targets) != 1:
+        raise AssertionError(f'Expected one New item target in {prompt}: {targets}')
+    y = targets[0][1] - 15
+    click_prompt_button(seat, prompt, 'Save', f'45x26+786+{y - 13}', (810, y))
+
+
+def select_conditional_passkey(seat):
+    focus(seat, 'browser')
+    page = wait_text(seat, 'conditional-pending', 'conditional pending')
+    require_no_chooser(seat, 'pending conditional sign-in')
+    label = 'Use a passkey'
+    if text_positions(page, label, ACCOUNT_POPUP):
+        raise AssertionError(f'{label} appeared before field interaction: {page}')
+    email = seat.find_text(page, 'Email')
+    if email is None:
+        raise AssertionError(f'Email field not found in {page}')
+    seat.click(email[0] + 100, email[1])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        image = seat.screenshot('conditional-row')
+        positions = text_positions(image, label, ACCOUNT_POPUP)
+        if len(positions) == 1:
+            require_no_chooser(seat, 'conditional row selection')
+            print(f'PASS {label}: {image}', flush=True)
+            seat.click(*positions[0])
+            return
+        time.sleep(0.2)
+    raise AssertionError(f'Expected one native {label!r} row: {image}')
+
+
+def check_platform_roundtrip(seat, url, log, seeded_id):
+    register_platform_passkey(seat, url)
+    select_conditional_passkey(seat)
+    choose_enpass(seat, 'conditional-chooser', url)
+    prompt = wait_prompt(seat, 'conditional-approve', url)
+    if REGISTRATION_ACCOUNT not in seat.text(prompt):
+        raise AssertionError(f'Wrong sign-in account in {prompt}')
+    click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
+    focus(seat, 'browser')
+    wait_text(seat, 'conditional-verified', 'VERIFIED')
+    registered = rp_ids(log, 'REGISTERED')
+    if len(registered) != 1 or registered[0] in ('', seeded_id):
+        raise AssertionError(f'Expected one new credential: {log.read_text()}')
+    if rp_ids(log, 'VERIFIED') != registered:
+        raise AssertionError(
+            f'Expected a verified assertion for that credential: {log.read_text()}'
+        )
 
 
 def check_abort(seat, fixture_url, popup_url):
@@ -327,15 +409,9 @@ def main():
     parser.add_argument('--enpass', type=Path, default=TARGET / 'debug/enpass-gui')
     args = parser.parse_args()
     out = args.out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
-    subprocess.run(
-        ['cargo', 'build', '--bin', 'enpass-gui'],
-        cwd=ENPASS,
-        env=env,
-        check=True,
-        timeout=600,
-    )
+    if out.exists() and any(out.iterdir()):
+        parser.error('use a fresh private seat output directory')
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
     credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
     with (
         serve_fixtures() as server,
@@ -343,6 +419,7 @@ def main():
         serve_fixtures(handler=SandboxHandler) as sandbox_server,
         tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home,
         relying_party(out) as (url, log),
+        relying_party(out, platform=True) as (platform_url, platform_log),
     ):
         popup_port = popup_server.server_port
         popup_url = f'http://localhost:{popup_port}'
@@ -357,7 +434,9 @@ def main():
             scale=1,
             env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'},
         ) as seat:
+            check_platform_probe(seat, platform_url, False)
             check_roundtrip(seat, url, log, args.enpass.resolve())
+            check_platform_roundtrip(seat, platform_url, platform_log, credential)
             check_abort(seat, fixture_url, popup_url)
             check_opaque_origin(
                 seat, f'http://localhost:{sandbox_server.server_port}{fixture_path}'
