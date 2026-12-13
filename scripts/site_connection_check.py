@@ -346,8 +346,10 @@ class SiteCheck(ToolbarCheck):
         replacement_url,
         replacement_request,
     ):
+        # The session may already have restored this URL. Reloading the same
+        # address makes a request without emitting a second URI change.
         first_request.clear()
-        self.location(first_url, lambda: self.navigate(first_url))
+        self.navigate(first_url)
         self.page_heading("tls ready")
         if not first_request.wait(5):
             raise AssertionError(
@@ -385,7 +387,7 @@ class SiteCheck(ToolbarCheck):
         )
 
         def readable_page():
-            text = ocr(self.snapshot(), page_crop(2, 5, 900, 400), psm=6)
+            text = ocr(self.snapshot(), page_crop(2, 5, 900, 520), psm=6)
             return all(phrase in text for phrase in required), text
 
         text = self.wait(readable_page)
