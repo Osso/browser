@@ -342,7 +342,13 @@ Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit t
 
 ## Scale
 
-`Command::Resize` sends the logical page size and the window scale; WebKit renders at device pixels. At fractional scales WebKit floors the device size while niri rounds the destination (945 logical px at 13/12: 1023 px buffer, 1024 px on screen).
+[New views](../../../src/engine/view_zoom.rs) use the GNOME desktop text factor
+as the default page zoom. When navigation commits, a [saved zoom level](../../../src/engine/site_zoom.rs)
+for the exact HTTP or HTTPS hostname replaces that default. For example, a
+saved level of 120% stays at 120% even if the desktop factor is 1.35.
+
+Output scale is separate from page zoom. `Command::Resize` sends the logical
+page size and the window scale. WebKit renders in device pixels. At fractional scales WebKit floors the device size while niri rounds the destination (945 logical px at 13/12: 1023 px buffer, 1024 px on screen).
 
 ## Page text in the private Halcyon engine
 
