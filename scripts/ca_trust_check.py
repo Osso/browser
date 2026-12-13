@@ -138,9 +138,11 @@ def run_fixture(binary: Path, out: Path, workspace: Path):
             check = ToolbarCheck(seat, "")
             valid_request.clear()
             check.label = "imported-ca-accepted"
-            check.location(valid_url, lambda: check.navigate(valid_url))
+            # Restoring this tab can precede focus; require a fresh request,
+            # not a URI change when navigating to the same address.
+            check.navigate(valid_url)
             check.page_heading(READY_PAGE)
-            if not valid_request.is_set():
+            if not valid_request.wait(5):
                 raise AssertionError(
                     "the trusted localhost request did not reach the fixture"
                 )
