@@ -97,6 +97,7 @@ def seed_tab_rows(out, url, pin_count):
     data = out / "data/browser"
     data.mkdir(parents=True)
     (data / "session.json").write_text(json.dumps({"windows": [window]}))
+    (data / "site-zoom.json").write_text(json.dumps({"127.0.0.1": 1.2}))
 
 
 def measure_tab_pitches(image, pin_count):
@@ -147,7 +148,8 @@ def capture_tab_rows(out, binary, url, pin_count):
     with Seat([str(binary)], out, scale=OUTPUT_SCALE) as seat:
         seat.wait_for_window("browser")
         seat.move(920, 510)
-        image, _ = wait_for_pixels(seat, "rows", MARKERS["main"])
+        image, marker = wait_for_pixels(seat, "rows", MARKERS["main"])
+        assert_near("saved 120% zoom", marker[2] - marker[0], round(120 * OUTPUT_SCALE))
         return measure_tab_pitches(image, pin_count)
 
 
@@ -161,17 +163,25 @@ def capture(seat, url):
     seat.navigate(url + "/main.html")
     _, main = wait_for_pixels(seat, "main", MARKERS["main"])
     # The fixture link starts 40 CSS px from the left, below the marker.
-    dx, dy = round(42 * OUTPUT_SCALE), round(136 * OUTPUT_SCALE)
+    dx, dy = point(42, 136)
     seat.click(main[0] + dx, main[1] + dy)
     seat.move(920, 510)
     _, child = wait_for_pixels(seat, "child", MARKERS["child"])
     for label, pixels in chrome.items():
-        assert_near(label, pixels, EXPECTED[TEXT_SCALE][label],
-                    tolerance=0 if label in ('toolbar', 'address') else 2)
+        assert_near(
+            label,
+            pixels,
+            EXPECTED[TEXT_SCALE][label],
+            tolerance=0 if label in ("toolbar", "address") else 2,
+        )
     replacement = capture_replacement(seat, url)
-    markers = {"main page": main, "page-opened tab": child, "container replacement": replacement}
+    markers = {
+        "main page": main,
+        "page-opened tab": child,
+        "container replacement": replacement,
+    }
     for label, box in markers.items():
-        assert_near(label, box[2] - box[0], round(100 * OUTPUT_SCALE))
+        assert_near(label, box[2] - box[0], round(100 * TEXT_SCALE * OUTPUT_SCALE))
     return {"chrome": chrome, "markers": markers}
 
 

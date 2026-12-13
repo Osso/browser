@@ -10,9 +10,12 @@ use std::{
 use anyhow::{Context as _, Result};
 use url::Url;
 
-const DEFAULT_LEVEL: f64 = 1.0;
 const MIN_LEVEL: f64 = 0.25;
 const MAX_LEVEL: f64 = 5.0;
+
+pub(super) fn default_level() -> f64 {
+    crate::browser::style::text_scale().clamp(MIN_LEVEL, MAX_LEVEL)
+}
 
 pub(super) struct SiteZoom {
     path: Option<PathBuf>,
@@ -42,7 +45,7 @@ impl SiteZoom {
     pub(super) fn level(&self, uri: &str) -> f64 {
         parse_web_url(uri)
             .and_then(|url| self.levels.get(url.host_str()?).copied())
-            .unwrap_or(DEFAULT_LEVEL)
+            .unwrap_or_else(default_level)
     }
 
     pub(super) fn remember(&mut self, uri: &str, level: f64) -> Result<()> {
@@ -53,13 +56,13 @@ impl SiteZoom {
             return Ok(());
         };
         let level = normalize_level(level);
-        let previous = self.levels.get(host).copied().unwrap_or(DEFAULT_LEVEL);
+        let previous = self.levels.get(host).copied().unwrap_or_else(default_level);
         if previous == level {
             return Ok(());
         }
 
         let mut levels = self.levels.clone();
-        if level == DEFAULT_LEVEL {
+        if level == default_level() {
             levels.remove(host);
         } else {
             levels.insert(host.to_owned(), level);
@@ -78,9 +81,10 @@ fn parse_web_url(uri: &str) -> Option<Url> {
 }
 
 fn normalize_level(level: f64) -> f64 {
-    // Zooming back by the reciprocal multiplier can leave rounding residue near 1.
-    if !level.is_finite() || (level - DEFAULT_LEVEL).abs() <= 4.0 * f64::EPSILON {
-        return DEFAULT_LEVEL;
+    // Zooming back by the reciprocal multiplier can leave rounding residue.
+    let default = default_level();
+    if !level.is_finite() || (level - default).abs() <= 4.0 * f64::EPSILON {
+        return default;
     }
     level.clamp(MIN_LEVEL, MAX_LEVEL)
 }
@@ -95,7 +99,7 @@ fn read_levels(path: &Path) -> Result<BTreeMap<String, f64>> {
         serde_json::from_slice(&bytes).with_context(|| format!("Decode {}", path.display()))?;
     levels.retain(|_, level| {
         *level = normalize_level(*level);
-        *level != DEFAULT_LEVEL
+        *level != default_level()
     });
     Ok(levels)
 }
@@ -104,6 +108,8 @@ fn read_levels(path: &Path) -> Result<BTreeMap<String, f64>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt as _;
+
+    const DEFAULT_LEVEL: f64 = 1.0;
 
     #[test]
     fn shares_only_the_canonical_http_hostname() -> Result<()> {

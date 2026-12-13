@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use wpe_webkit::{LoadEvent, WebView, WebViewExt as _};
 
-use super::site_zoom::SiteZoom;
+use super::site_zoom::{SiteZoom, default_level};
 
 pub(super) struct ViewZoom {
     store: Rc<RefCell<SiteZoom>>,
@@ -11,6 +11,7 @@ pub(super) struct ViewZoom {
 
 impl ViewZoom {
     pub(super) fn connect(view: &WebView, store: Rc<RefCell<SiteZoom>>) -> Self {
+        view.set_zoom_level(default_level());
         let zoom = Self {
             store,
             committed_uri: Rc::default(),
@@ -20,7 +21,9 @@ impl ViewZoom {
         view.connect_load_changed(move |view, event| {
             if event == LoadEvent::Committed {
                 let uri = view.uri().map(String::from);
-                let level = uri.as_deref().map_or(1.0, |uri| store.borrow().level(uri));
+                let level = uri
+                    .as_deref()
+                    .map_or_else(default_level, |uri| store.borrow().level(uri));
                 view.set_zoom_level(level);
                 committed_uri.replace(uri);
             }
