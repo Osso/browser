@@ -19,8 +19,6 @@ from pathlib import Path
 from threading import Event, Thread
 from urllib.parse import urlsplit
 
-from PIL import Image
-
 from layout import (
     ADDRESS_LEFT,
     ADDRESS_REGION,
@@ -31,6 +29,7 @@ from layout import (
     page_crop,
     seat_px,
 )
+from PIL import Image
 from seat import RangeHandler, Seat, is_unused_tmp_directory
 from toolbar_check import ToolbarCheck, ocr
 
