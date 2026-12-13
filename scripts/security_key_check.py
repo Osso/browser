@@ -198,7 +198,7 @@ def verified_count(log):
 
 
 def check_success(seat, origin, log):
-    page = wait_page(seat, "rp-ready", "Security key test RP")
+    page = wait_page(seat, "rp-ready", "Sign in")
     chooser = request_assertion(seat, page, "usb-chooser", origin)
     click_text(seat, chooser, "USB")
     wait_dialog(seat, "Security key", ["touch it"], "usb-prompt")
@@ -239,7 +239,7 @@ def check_cancellations(seat, page, origin, log):
 def check_discoverable_pin(seat, origin, log, mock_log):
     focus_app(seat, "browser")
     navigate(seat, origin + "/?discoverable")
-    page = wait_page(seat, "rp-ready", "Security key test RP")
+    page = wait_page(seat, "rp-ready", "Sign in")
     before = verified_count(log)
     attempts = mock_log.read_text().splitlines().count("get_assert")
     chooser = request_assertion(seat, page, "pin-chooser", origin)
