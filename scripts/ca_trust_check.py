@@ -13,10 +13,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ca_ui_check import certificate_fingerprint
+from ca_ui_check import certificate_fingerprint, wait_for_text
 from layout import ROOT, page_crop
 from seat import Seat, is_unused_tmp_directory
-from shared_certificates_check import page_text
 from site_connection_check import make_certificate, serve_page
 from toolbar_check import ToolbarCheck, ocr
 
@@ -147,8 +146,8 @@ def run_fixture(binary: Path, out: Path, workspace: Path):
                 )
             check.seat.screenshot("imported-ca-accepted")
             check.navigate("about:certs")
-            page_text(check, "Browser-only CA roots")
-            page_text(check, "Private Seat CA")
+            wait_for_text(seat, "Browser-only CA roots")
+            wait_for_text(seat, "Subject: CN=Private Seat CA")
             seat.screenshot("saved-root")
 
             check_rejected(check, wrong_url, wrong_host_request, "wrong-host-rejected")
@@ -165,7 +164,7 @@ def run_fixture(binary: Path, out: Path, workspace: Path):
             check = ToolbarCheck(seat, "")
             check_rejected(check, valid_url, valid_request, "removed-ca-rejected")
             check.navigate("about:certs")
-            page_text(check, "No saved browser-only CA roots.")
+            wait_for_text(seat, "No saved browser-only CA roots.")
         finally:
             seat.close()
 
