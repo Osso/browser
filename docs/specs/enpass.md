@@ -98,7 +98,12 @@ UNVERIFIED: `scripts/enpass_check.py` at `4788e3f5` uses a temporary vault and a
 
 The conditional fixture searches the field's column above or below the icon. It does not force both placements or check the toolbar, cross-method pairing or persistence after a restart.
 
-UNVERIFIED placement checks: open the field list with room below, then near the bottom of the view. Check that the list opens below the first field and above the second. Open the address-bar picker and check that it stays at the right below the toolbar.
+UNVERIFIED: `scripts/logins_check.py --fake` at `cd3fd8b8` checks rendered placement separately:
+
+1. Open the Email picker in the normal fixture and in a copy with the field near the bottom of the view. Check the list's right edge and the edge next to the field in screenshot pixels. Expect the list below the first field and above the second.
+2. Select the second account in both positions. Expect only the username to fill, with no password request. Check the same selection in the shadow-root modal.
+3. Open the password picker. Select the second account and check that **Filling login** stays below the field while the fake reply is pending.
+4. Open the address-bar picker. Select the account at the original toolbar location and check the fill.
 
 ### Earlier evidence
 
