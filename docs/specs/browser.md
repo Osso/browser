@@ -70,7 +70,7 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 
 ### Site certificate administration
 
-`about:certificates` lists saved site approvals by hostname and leaf SHA-256 fingerprint. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**. When a normal window restores this page as its active tab, the list must appear without a tab switch (`session_check.py --case certificates` checks the empty list).
+`about:certs` and `about:certificates` open the same list of saved site approvals by hostname and leaf SHA-256 fingerprint. Private and automation windows do not show the list. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**. When a normal window restores this page as its active tab, the list must appear without a tab switch (`session_check.py --case certificates` checks the empty list).
 
 ### Browser-only CA roots
 

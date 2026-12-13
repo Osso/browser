@@ -159,13 +159,18 @@ pub fn bind_keys(cx: &mut App) {
 /// The browser's own page, drawn by the browser instead of WebKit.
 const CONFIG_URL: &str = "about:config";
 const CERTIFICATES_URL: &str = "about:certificates";
+const CERTIFICATES_ALIAS_URL: &str = "about:certs";
+
+fn is_certificates_url(url: &str) -> bool {
+    matches!(url, CERTIFICATES_URL | CERTIFICATES_ALIAS_URL)
+}
 
 fn is_internal_url(url: &str) -> bool {
     #[cfg(feature = "panels")]
     if is_panel_settings_url(url) {
         return true;
     }
-    matches!(url, CONFIG_URL | CERTIFICATES_URL | GROUP_URL)
+    matches!(url, CONFIG_URL | GROUP_URL) || is_certificates_url(url)
 }
 
 /// What the sidebar shows for each tab, from the engine's events.
@@ -1231,7 +1236,7 @@ impl Browser {
     }
 
     fn refresh_certificates_page(&mut self, cx: &mut Context<Self>) {
-        if self.active_url() == CERTIFICATES_URL
+        if is_certificates_url(self.active_url())
             && !self.private
             && !crate::automation::Profile::is_enabled()
         {
@@ -1442,7 +1447,9 @@ impl Browser {
             CONFIG_URL => self
                 .config_page
                 .update(cx, |config, cx| config.focus(window, cx)),
-            GROUP_URL | CERTIFICATES_URL => self.group_focus.focus(window, cx),
+            url if url == GROUP_URL || is_certificates_url(url) => {
+                self.group_focus.focus(window, cx)
+            }
             #[cfg(feature = "panels")]
             url if is_panel_settings_url(url) => {
                 self.ensure_panel_settings_form(window, cx);
@@ -1593,7 +1600,7 @@ impl Browser {
         let covered = self.covers_page_surface(self.active);
         let content = match self.active_url() {
             CONFIG_URL => self.config_page.clone().into_any_element(),
-            CERTIFICATES_URL => div()
+            url if is_certificates_url(url) => div()
                 .track_focus(&self.group_focus)
                 .size_full()
                 .child(match &self.certificates_page {

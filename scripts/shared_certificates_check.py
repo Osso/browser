@@ -96,6 +96,8 @@ def run(out, binary):
             with start(binary, out / "01-share", profile) as check:
                 check.approve_certificate(url, received)
                 assert agents[-1] == "WorkTLSFixture", agents
+                check.navigate("about:certs")
+                page_text(check, "localhost")
                 received.clear()
                 check.seat.key("2", ("ctrl",))
                 check.navigate_to(url, "tls ready")
@@ -107,7 +109,7 @@ def run(out, binary):
                 private_accepted = received.wait(3)
                 if not private_accepted:
                     page_text(check, "This connection is not private")
-                check.navigate("about:certificates")
+                check.navigate("about:certs")
                 page_text(check, "normal browser window")
             # Recreate the previous on-disk format in a fresh profile. Start the
             # shared store from nothing; the admin entry must come from migration.
