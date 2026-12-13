@@ -11,12 +11,12 @@ private Wayland seat.
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 from urllib.request import urlopen
 
 from layout import ROOT
@@ -201,8 +201,7 @@ def check_success(seat, origin, log):
     page = wait_page(seat, "rp-ready", "Security key test RP")
     chooser = request_assertion(seat, page, "usb-chooser", origin)
     click_text(seat, chooser, "USB")
-    prompt = wait_dialog(seat, "Security key", ["Cancel"], "usb-prompt", timeout=10)
-    del prompt
+    wait_dialog(seat, "Security key", ["touch it"], "usb-prompt")
     (seat.out / 'touch').touch()
     focus_app(seat, "browser")
     page = wait_page(seat, "assertion-verified", "VERIFIED")
@@ -226,15 +225,36 @@ def check_cancellations(seat, page, origin, log):
     (seat.out / 'touch').unlink()
     chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
     click_text(seat, chooser, "USB")
-    prompt = wait_dialog(seat, "Security key", ["Cancel"], "cancel-usb-prompt")
+    wait_dialog(seat, "Security key", ["touch it"], "cancel-usb-prompt")
     before = verified_count(log)
-    click_text(seat, prompt, "Cancel")
+    seat.key("Escape")
     page = wait_page(seat, "usb-cancelled", "NotAllowedError")
     if verified_count(log) != before:
         raise AssertionError(
             f"USB cancellation produced an assertion:\n{log.read_text()}"
         )
     return page
+
+
+def check_discoverable_pin(seat, origin, log, mock_log):
+    focus_app(seat, "browser")
+    navigate(seat, origin + "/?discoverable")
+    page = wait_page(seat, "rp-ready", "Security key test RP")
+    before = verified_count(log)
+    attempts = mock_log.read_text().splitlines().count("get_assert")
+    chooser = request_assertion(seat, page, "pin-chooser", origin)
+    click_text(seat, chooser, "USB")
+    wait_dialog(seat, "Security key PIN", [origin], "pin-required")
+    seat.type("123456")  # Synthetic key only.
+    seat.key("Return")
+    wait_dialog(seat, "Security key", ["touch it"], "pin-touch")
+    (seat.out / "touch").touch()
+    focus_app(seat, "browser")
+    wait_page(seat, "pin-verified", "VERIFIED")
+    calls = mock_log.read_text().splitlines()
+    assert calls.count("get_assert") == attempts + 1, calls
+    assert calls.count("discoverable_pin") == 1, calls
+    assert verified_count(log) == before + 1, "expected one verified PIN assertion"
 
 
 def check_mock_calls(path):
@@ -298,6 +318,11 @@ def main():
                 navigate(seat, origin + "/")
                 page = check_success(seat, origin, rp_log)
                 check_cancellations(seat, page, origin, rp_log)
+            pin_out = out / "pin"
+            env["BROWSER_SECURITY_KEY_PIN_ONLY"] = "1"
+            env["BROWSER_SECURITY_KEY_TOUCH"] = str(pin_out / "touch")
+            with Seat([str(binary)], pin_out, scale=1, env=env) as seat:
+                check_discoverable_pin(seat, origin, rp_log, mock_log)
         check_mock_calls(mock_log)
         if "REJECTED " in rp_log.read_text():
             raise AssertionError(f"local RP rejected a ceremony:\n{rp_log.read_text()}")

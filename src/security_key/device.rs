@@ -27,6 +27,8 @@ unsafe extern "C" {
     fn fido_dev_free(dev: *mut *mut FidoDev);
     fn fido_dev_open(dev: *mut FidoDev, path: *const c_char) -> c_int;
     fn fido_dev_close(dev: *mut FidoDev) -> c_int;
+    fn fido_dev_has_pin(dev: *const FidoDev) -> bool;
+    fn fido_dev_has_uv(dev: *const FidoDev) -> bool;
     fn fido_dev_get_assert(
         dev: *mut FidoDev,
         assertion: *mut FidoAssertion,
@@ -101,6 +103,13 @@ struct Device {
     opened: bool,
 }
 
+impl Device {
+    fn needs_pin_for_uv(&self) -> bool {
+        // SAFETY: the open device owns this handle for both capability queries.
+        unsafe { fido_dev_has_pin(self.ptr.as_ptr()) && !fido_dev_has_uv(self.ptr.as_ptr()) }
+    }
+}
+
 impl Drop for Device {
     fn drop(&mut self) {
         unsafe {
@@ -166,6 +175,10 @@ pub fn assert(path: &str, req: &super::UsbRequest, pin: Option<&str>) -> Result<
     let path = CString::new(path).context("device path contains a NUL byte")?;
     unsafe { fido_init(0) };
     let device = open_device(&path)?;
+    // A protected passkey can be invisible without verification, not just PIN_REQUIRED.
+    if request.uv == FIDO_OPT_TRUE && request.pin.is_none() && device.needs_pin_for_uv() {
+        return Ok(UsbResult::PinRequired);
+    }
     let assertion = Assertion(
         NonNull::new(unsafe { fido_assert_new() }).context("allocate libfido2 assertion")?,
     );
@@ -245,10 +258,14 @@ fn configure_assertion(assertion: *mut FidoAssertion, request: &PreparedRequest)
         unsafe { fido_assert_set_up(assertion, FIDO_OPT_TRUE) },
         "require user presence",
     )?;
-    set_result(
-        unsafe { fido_assert_set_uv(assertion, request.uv) },
-        "set user verification",
-    )?;
+    // A PIN supplies verification instead of the built-in UV option. The signed
+    // UV flag is still mandatory for a required request.
+    if request.pin.is_none() {
+        set_result(
+            unsafe { fido_assert_set_uv(assertion, request.uv) },
+            "set user verification",
+        )?;
+    }
     add_allowed_credentials(assertion, &request.credentials)
 }
 

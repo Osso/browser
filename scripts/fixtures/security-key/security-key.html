@@ -26,7 +26,7 @@ async function signIn() {
       publicKey: {
         challenge: decodeBase64url(options.challenge),
         rpId: options.rpId,
-        allowCredentials: [{
+        allowCredentials: location.search === '?discoverable' ? [] : [{
           type: 'public-key',
           id: decodeBase64url(options.credentialId),
         }],

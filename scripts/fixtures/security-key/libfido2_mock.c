@@ -171,22 +171,41 @@ int fido_dev_close(fido_dev_t *device) {
   return FIDO_OK;
 }
 
+bool fido_dev_has_pin(const fido_dev_t *device) {
+  return device != NULL && getenv("BROWSER_SECURITY_KEY_PIN_ONLY") != NULL;
+}
+
+bool fido_dev_has_uv(const fido_dev_t *device) {
+  return device != NULL && !fido_dev_has_pin(device);
+}
+
 int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
                         const char *pin) {
-  (void)pin;
   if (device == NULL || assertion == NULL)
     return -1;
   record_call("get_assert");
   const char *touch = getenv("BROWSER_SECURITY_KEY_TOUCH");
   if (touch) {
     unsigned int ticks = 0;
-    while (access(touch, F_OK) != 0 && ++ticks < 300) usleep(100000);
-    if (access(touch, F_OK) != 0) return FIDO_ERR_OPERATION_DENIED;
+    while (access(touch, F_OK) != 0 && ++ticks < 300)
+      usleep(100000);
+    if (access(touch, F_OK) != 0)
+      return FIDO_ERR_OPERATION_DENIED;
   }
   atomic_store(&response_ready, 0);
-  if (!atomic_load(&allow_request_seen) || !atomic_load(&up_required) ||
-      !atomic_load(&uv_required))
+  if (!atomic_load(&up_required))
     return FIDO_ERR_INVALID_ARGUMENT;
+  if (fido_dev_has_pin(device)) {
+    if (pin == NULL)
+      return FIDO_ERR_NO_CREDENTIALS;
+    if (strcmp(pin, "123456") != 0 || atomic_load(&allow_request_seen) ||
+        atomic_load(&uv_required))
+      return FIDO_ERR_INVALID_ARGUMENT;
+    record_call("discoverable_pin");
+  } else if (!atomic_load(&allow_request_seen) || !atomic_load(&uv_required) ||
+             pin) {
+    return FIDO_ERR_INVALID_ARGUMENT;
+  }
 
   const char *rp_id = fido_assert_rp_id(assertion);
   const unsigned char *client_hash = fido_assert_clientdata_hash_ptr(assertion);
