@@ -96,7 +96,7 @@ When a normal window restores this page as its active tab, the list must appear 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
 - [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
 - [x] At output scale 13/12, imported WebKit buffers match the page width and height in device pixels within one pixel per axis (`scale_check.py`: `buffers are device pixels`).
-- [ ] At output scale 13/12, keep text and hard edges sharp when the page surface changes size. Match the WebKit buffer to the physical span between the rounded surface edges; see [scale](../wiki/systems/engine.md#scale).
+- [x] At output scale 13/12, keep text and hard edges sharp when the page surface changes size. Match the WebKit buffer to the physical span between the rounded surface edges; see [scale](../wiki/systems/engine.md#scale). `scripts/page_sharpness_check.py` compares two Niri window sizes at text factor 1.35. The normalized horizontal text contrast changed by −0.6% instead of −21.3%. Neither bar scan contained midtones (40–215) after the change.
 - [x] Closing the last browser window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab in each window has a mapped view and a visible surface
