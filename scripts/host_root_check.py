@@ -1,7 +1,7 @@
 """Exercise per-host CA trust in a private Wayland seat with loopback-only TLS.
 
 Run: python scripts/host_root_check.py /tmp/NEW-OUTPUT --binary target/release/browser
-Requires the built browser, vpointer, bwrap, OpenSSL and the normal seat tools.
+Requires the built browser, vpointer, bwrap, OpenSSL, Zenity and the normal seat tools.
 Only screenshots and logs survive the disposable profile and synthetic keys.
 """
 
@@ -206,6 +206,9 @@ def main():
             "--bind",
             out,
             out,
+            "--ro-bind",
+            ROOT / "scripts/fixtures/ipv4-localhost",
+            "/etc/hosts",
             "--unshare-net",
             "--die-with-parent",
             "--setenv",

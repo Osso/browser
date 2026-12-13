@@ -10,14 +10,14 @@ import functools
 import json
 import os
 import ssl
+import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
-import subprocess
 from threading import Event, Thread
+from urllib.parse import urlsplit
 
 from PIL import Image
 
@@ -165,8 +165,11 @@ def serve_page(directory, *, redirect_to=None, cert=None, request_agents=None):
                     return
             if self.path == "/rejected":
                 if request_agents is not None:
-                    request_agents.append(self.headers.get('User-Agent'))
-                    print(f"Fixture TLS session resumed: {self.connection.session_reused}", flush=True)
+                    request_agents.append(self.headers.get("User-Agent"))
+                    print(
+                        f"Fixture TLS session resumed: {self.connection.session_reused}",
+                        flush=True,
+                    )
                 received.set()
             label = "TLS READY" if cert else "HTTP READY"
             self.send_response(200)
@@ -309,13 +312,19 @@ class SiteCheck(ToolbarCheck):
         image = self.snapshot()
         with Image.open(image).convert("RGB") as screenshot:
             rows = [
-                y for y in range(top, bottom)
-                if all(min(screenshot.getpixel((x, y))) > 210 for x in (left + 25, right - 25))
+                y
+                for y in range(top, bottom)
+                if all(
+                    min(screenshot.getpixel((x, y))) > 210
+                    for x in (left + 25, right - 25)
+                )
                 and max(screenshot.getpixel((left, y))) < 100
             ]
         if not rows:
             raise AssertionError("No filled trust button in the site information popup")
-        button_top, button_bottom = longest_run(rows)  # Fingerprint glyphs can also hit both sample columns.
+        button_top, button_bottom = longest_run(
+            rows
+        )  # Fingerprint glyphs can also hit both sample columns.
         bounds = (left + 18, button_top, right - 18, button_bottom + 1)
         label = ocr(image, bounds, psm=7)
         if label != "trust this certificate":
@@ -544,6 +553,10 @@ def main():
             "/tmp",
             "--proc",
             "/proc",
+            # Both TLS fixtures listen on IPv4 only. Do not race ::1.
+            "--ro-bind",
+            ROOT / "scripts/fixtures/ipv4-localhost",
+            "/etc/hosts",
             "--unshare-net",
             "--die-with-parent",
             "--ro-bind",
