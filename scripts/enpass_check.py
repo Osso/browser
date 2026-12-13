@@ -208,10 +208,11 @@ def prompt_text(image):
 
 
 def pairing_code(text):
-    codes = re.findall(r'Browser code:\s*([0-9a-f]{8})\b', text, re.IGNORECASE)
+    # The UI uses lowercase hex. OCR reads 1 as l and 0 as O in the Enpass font.
+    codes = re.findall(r'Browser code:\s*([0-9a-flio]{8})\b', text, re.IGNORECASE)
     if len(codes) != 1:
         raise AssertionError(f'Expected one Browser code: {text!r}')
-    return codes[0].lower()
+    return codes[0].lower().translate(str.maketrans('lio', '110'))
 
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
@@ -306,9 +307,11 @@ def check_roundtrip(seat, url, log, credential):
     sign_in(seat, page)
     prompt = request_pair(seat, 'approve', url)
     # Use the secondary button as a reference; the primary label is white on violet.
-    deny, = text_positions(prompt, 'Deny', PROMPT_REGION)
+    (deny,) = text_positions(prompt, 'Deny', PROMPT_REGION)
     y = deny[1] - 51
-    click_prompt_button(seat, prompt, 'Pair and sign in', f'137x24+700+{y - 12}', (766, y))
+    click_prompt_button(
+        seat, prompt, 'Pair and sign in', f'137x24+700+{y - 12}', (766, y)
+    )
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     require_verified(log, [credential])
