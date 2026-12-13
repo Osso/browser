@@ -292,15 +292,8 @@ fn wait_for_key(
     let owned = operation.clone();
     let (sender, receiver) = mpsc::sync_channel(0);
     thread::spawn(move || {
-        let result = device::open(&path).and_then(|key| {
-            // Do not start CTAP until the prompt can cancel the device.
-            if sender
-                .send(WorkerEvent::Opened(key.cancel_handle()))
-                .is_err()
-            {
-                return Ok(UsbResult::Denied);
-            }
-            owned.execute(&key, pin.as_ref().map(Pin::as_c_str))
+        let result = owned.execute(&path, pin.as_ref().map(Pin::as_c_str), |cancel| {
+            sender.send(WorkerEvent::Opened(cancel)).is_ok()
         });
         drop(pin);
         let _ = sender.send(WorkerEvent::Done(result));

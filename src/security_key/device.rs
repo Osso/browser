@@ -101,10 +101,19 @@ impl Operation {
         }
     }
 
-    pub(super) fn execute(&self, key: &Device, pin: Option<&CStr>) -> Result<UsbResult> {
+    pub(super) fn execute(
+        &self,
+        path: &str,
+        pin: Option<&CStr>,
+        on_open: impl FnOnce(CancelHandle) -> bool,
+    ) -> Result<UsbResult> {
+        let key = open(path)?;
+        if !on_open(CancelHandle(Arc::clone(&key))) {
+            return Ok(UsbResult::Denied);
+        }
         match self {
-            Self::Get(request) => assert(key, request, pin),
-            Self::Create(registration) => registration.make_credential(key, pin),
+            Self::Get(request) => assert(&key, request, pin),
+            Self::Create(registration) => registration.make_credential(&key, pin),
         }
     }
 }
@@ -118,16 +127,18 @@ impl Drop for DevInfoList {
     }
 }
 
-pub(super) struct Device {
+struct Device {
     ptr: NonNull<FidoDev>,
     opened: bool,
 }
 
 pub(super) struct CancelHandle(Arc<Device>);
 
-// SAFETY: only the worker performs CTAP requests. The prompt can only issue
-// libfido2's pending-request cancellation. Arc keeps the device open until both finish.
-unsafe impl Send for CancelHandle {}
+// SAFETY: the device is private to one operation. Only a single-use cancel
+// handle crosses to the prompt thread. It can cancel the pending libfido2
+// request but cannot start one. The last owner closes and frees the handle.
+unsafe impl Send for Device {}
+unsafe impl Sync for Device {}
 
 impl CancelHandle {
     pub(super) fn cancel(self) {
@@ -139,10 +150,6 @@ impl CancelHandle {
 }
 
 impl Device {
-    pub(super) fn cancel_handle(self: &Arc<Self>) -> CancelHandle {
-        CancelHandle(Arc::clone(self))
-    }
-
     fn needs_pin_for_uv(&self) -> bool {
         // SAFETY: the open device owns this handle for both capability queries.
         unsafe { fido_dev_has_pin(self.ptr.as_ptr()) && !fido_dev_has_uv(self.ptr.as_ptr()) }
@@ -258,7 +265,7 @@ fn decode_hash(encoded: &str) -> Result<Vec<u8>> {
     Ok(hash)
 }
 
-pub(super) fn open(path: &str) -> Result<Arc<Device>> {
+fn open(path: &str) -> Result<Arc<Device>> {
     let path = CString::new(path).context("device path contains a NUL byte")?;
     unsafe { fido_init(0) };
     let mut device = Device {
