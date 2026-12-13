@@ -97,9 +97,11 @@ def main():
     files.mkdir(parents=True)
     (files / "text.html").write_text(PAGE)
     seed_fonts(out)
-    with serve_fixtures(files) as server:
-        with Seat([str(args.binary)], out, scale=OUTPUT_SCALE) as seat:
-            check(seat, f"http://127.0.0.1:{server.server_port}/text.html")
+    with (
+        serve_fixtures(files) as server,
+        Seat([str(args.binary)], out, scale=OUTPUT_SCALE) as seat,
+    ):
+        check(seat, f"http://127.0.0.1:{server.server_port}/text.html")
 
 
 if __name__ == "__main__":
