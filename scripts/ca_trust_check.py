@@ -191,6 +191,9 @@ def main():
         with tempfile.TemporaryDirectory(
             prefix="browser-ca-workspace-", dir="/tmp"
         ) as tmp:
+            # Seat creates XDG_RUNTIME_DIR in the worker. The inner mount
+            # namespace permits browser socket writes only inside this workspace.
+            tempfile.tempdir = tmp
             run_fixture(binary, out, Path(tmp))
         return 0
 
