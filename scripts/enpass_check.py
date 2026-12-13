@@ -260,16 +260,17 @@ def register_platform_passkey(seat, url):
 
 
 def select_conditional_passkey(seat):
+    # logins_check also imports the shared prompt helpers from this module.
+    from logins_check import check_inline_key
+
     focus(seat, 'browser')
-    page = wait_text(seat, 'conditional-pending', 'conditional pending')
+    key = check_inline_key(seat, 'Email', 'conditional', 'conditional pending')
     require_no_chooser(seat, 'pending conditional sign-in')
     label = 'Use a passkey'
+    page = seat.screenshot('conditional-pending')
     if text_positions(page, label, ACCOUNT_POPUP):
-        raise AssertionError(f'{label} appeared before field interaction: {page}')
-    email = seat.find_text(page, 'Email')
-    if email is None:
-        raise AssertionError(f'Email field not found in {page}')
-    seat.click(email[0] + 100, email[1])
+        raise AssertionError(f'{label} appeared before the inline icon click: {page}')
+    seat.click(*key)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         image = seat.screenshot('conditional-row')
