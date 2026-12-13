@@ -46,6 +46,7 @@ pub(super) enum ToolbarEvent {
         tab: TabId,
         uri: String,
         sha256: String,
+        root_pem: Option<String>,
     },
 }
 
@@ -172,9 +173,7 @@ pub struct Toolbar {
     can_forward: bool,
     login_eligible: bool,
     login_focus: FocusHandle,
-    site_connection: SiteConnection,
-    site_info_tab: Option<TabId>,
-    site_info_open: bool,
+    site_info: site_info::SiteInfo,
     suggestions: Vec<Suggestion>,
     command_targets: Vec<CommandTarget>,
     selected: usize,
@@ -205,9 +204,7 @@ impl Toolbar {
             can_forward: false,
             login_eligible: false,
             login_focus: cx.focus_handle(),
-            site_connection: SiteConnection::default(),
-            site_info_tab: None,
-            site_info_open: false,
+            site_info: site_info::SiteInfo::default(),
             suggestions: Vec::new(),
             command_targets: Vec::new(),
             selected: 0,
@@ -244,13 +241,9 @@ impl Toolbar {
         connection: SiteConnection,
         cx: &mut Context<Self>,
     ) {
-        if self.site_info_tab == Some(tab) && self.site_connection == connection {
-            return;
+        if self.site_info.set_connection(tab, connection) {
+            cx.notify();
         }
-        self.site_info_open = false;
-        self.site_info_tab = Some(tab);
-        self.site_connection = connection;
-        cx.notify();
     }
 
     #[cfg(feature = "bookmarks")]
