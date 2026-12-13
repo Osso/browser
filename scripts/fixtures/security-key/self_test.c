@@ -84,7 +84,8 @@ static fido_cred_t *register_credential(fido_dev_t *device) {
     fail(fido_strerr(status));
   if (!fido_cred_id_len(cred) || fido_cred_pubkey_len(cred) != 64 ||
       !fido_cred_authdata_raw_len(cred) || !fido_cred_fmt(cred) ||
-      strcmp(fido_cred_fmt(cred), "none") != 0 ||
+      strcmp(fido_cred_fmt(cred), "packed") != 0 ||
+      fido_cred_verify_self(cred) != FIDO_OK ||
       fido_cred_flags(cred) !=
           (CTAP_AUTHDATA_USER_PRESENT | CTAP_AUTHDATA_USER_VERIFIED |
            CTAP_AUTHDATA_ATT_CRED))

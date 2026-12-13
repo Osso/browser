@@ -233,6 +233,42 @@ static bool read_public_point(unsigned char point[65]) {
   return ok;
 }
 
+static unsigned char *fixture_signature(const unsigned char *signed_data,
+                                        size_t data_len,
+                                        size_t *signature_len) {
+  const char *key_path = getenv("BROWSER_SECURITY_KEY_PRIVATE_KEY");
+  if (key_path == NULL)
+    return NULL;
+  FILE *key_file = fopen(key_path, "r");
+  if (key_file == NULL)
+    return NULL;
+  EVP_PKEY *key = PEM_read_PrivateKey(key_file, NULL, NULL, NULL);
+  fclose(key_file);
+  if (key == NULL)
+    return NULL;
+
+  EVP_MD_CTX *context = EVP_MD_CTX_new();
+  *signature_len = 0;
+  unsigned char *signature = NULL;
+  int ok =
+      context != NULL &&
+      EVP_DigestSignInit(context, NULL, EVP_sha256(), NULL, key) == 1 &&
+      EVP_DigestSign(context, NULL, signature_len, signed_data, data_len) == 1;
+  if (ok)
+    signature = malloc(*signature_len);
+  if (!ok || signature == NULL ||
+      EVP_DigestSign(context, signature, signature_len, signed_data,
+                     data_len) != 1) {
+    free(signature);
+    EVP_MD_CTX_free(context);
+    EVP_PKEY_free(key);
+    return NULL;
+  }
+  EVP_MD_CTX_free(context);
+  EVP_PKEY_free(key);
+  return signature;
+}
+
 int fido_dev_make_cred(fido_dev_t *device, fido_cred_t *cred, const char *pin) {
   static const unsigned char user_id[] = "fixture-user";
   record_call("make_cred");
@@ -268,7 +304,23 @@ int fido_dev_make_cred(fido_dev_t *device, fido_cred_t *cred, const char *pin) {
   memcpy(cose + 42, "\x22\x58\x20", 3);
   memcpy(cose + 45, point + 33, 32);
   int result = fido_cred_set_authdata_raw(cred, authdata, sizeof(authdata));
-  return result == FIDO_OK ? fido_cred_set_fmt(cred, "none") : result;
+  if (result != FIDO_OK)
+    return result;
+  result = fido_cred_set_fmt(cred, "packed");
+  if (result != FIDO_OK)
+    return result;
+  unsigned char signed_data[sizeof(authdata) + SHA256_DIGEST_LENGTH];
+  memcpy(signed_data, authdata, sizeof(authdata));
+  memcpy(signed_data + sizeof(authdata), fido_cred_clientdata_hash_ptr(cred),
+         SHA256_DIGEST_LENGTH);
+  size_t signature_len;
+  unsigned char *signature =
+      fixture_signature(signed_data, sizeof(signed_data), &signature_len);
+  if (!signature)
+    return FIDO_ERR_INTERNAL;
+  result = fido_cred_set_sig(cred, signature, signature_len);
+  free(signature);
+  return result;
 }
 
 int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
@@ -311,36 +363,11 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
   unsigned char signed_data[sizeof(authdata) + SHA256_DIGEST_LENGTH];
   memcpy(signed_data, authdata, sizeof(authdata));
   memcpy(signed_data + sizeof(authdata), client_hash, SHA256_DIGEST_LENGTH);
-  const char *key_path = getenv("BROWSER_SECURITY_KEY_PRIVATE_KEY");
-  if (key_path == NULL)
-    return -1;
-  FILE *key_file = fopen(key_path, "r");
-  if (key_file == NULL)
-    return -1;
-  EVP_PKEY *key = PEM_read_PrivateKey(key_file, NULL, NULL, NULL);
-  fclose(key_file);
-  if (key == NULL)
-    return -1;
-
-  EVP_MD_CTX *context = EVP_MD_CTX_new();
-  size_t signature_len = 0;
-  unsigned char *signature = NULL;
-  int ok = context != NULL &&
-           EVP_DigestSignInit(context, NULL, EVP_sha256(), NULL, key) == 1 &&
-           EVP_DigestSign(context, NULL, &signature_len, signed_data,
-                          sizeof(signed_data)) == 1;
-  if (ok)
-    signature = malloc(signature_len);
-  if (!ok || signature == NULL ||
-      EVP_DigestSign(context, signature, &signature_len, signed_data,
-                     sizeof(signed_data)) != 1) {
-    free(signature);
-    EVP_MD_CTX_free(context);
-    EVP_PKEY_free(key);
-    return -1;
-  }
-  EVP_MD_CTX_free(context);
-  EVP_PKEY_free(key);
+  size_t signature_len;
+  unsigned char *signature =
+      fixture_signature(signed_data, sizeof(signed_data), &signature_len);
+  if (!signature)
+    return FIDO_ERR_INTERNAL;
 
   const int result =
       fido_assert_set_count(assertion, 1) == FIDO_OK &&
