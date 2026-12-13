@@ -11,14 +11,30 @@ const REQUEST = "enpass-gui-webauthn-request";
 const CANCEL = "enpass-gui-webauthn-cancel";
 const REPLY = "enpass-gui-webauthn-reply";
 
-function page({ nativeGet = () => { throw new Error("Unexpected native get"); }, hasNativeAPI = true } = {}) {
+function page({
+  nativeGet = () => { throw new Error("Unexpected native get"); },
+  nativeCreate = () => { throw new Error("Unexpected native create"); },
+  hasNativeAPI = true,
+  secure = true,
+  topLevel = true,
+} = {}) {
   const sent = [];
   const document = new EventTarget();
   for (const type of [REQUEST, CANCEL]) {
     document.addEventListener(type, (event) => sent.push(JSON.parse(event.detail)));
   }
-  const window = hasNativeAPI ? { PublicKeyCredential: class {}, AuthenticatorAssertionResponse: class {} } : {};
-  const navigator = hasNativeAPI ? { credentials: { get: nativeGet } } : {};
+  const window = { isSecureContext: secure };
+  window.top = topLevel ? window : {};
+  const navigator = {};
+  if (hasNativeAPI) {
+    navigator.credentials = { get: nativeGet, create: nativeCreate };
+    window.PublicKeyCredential = class {
+      static async isUserVerifyingPlatformAuthenticatorAvailable() { return false; }
+      static async isConditionalMediationAvailable() { return false; }
+    };
+    window.AuthenticatorAssertionResponse = class {};
+    window.AuthenticatorAttestationResponse = class {};
+  }
   runInNewContext(inject, {
     window, navigator, document, CustomEvent,
     location: { hostname: "example.com" },
@@ -27,6 +43,7 @@ function page({ nativeGet = () => { throw new Error("Unexpected native get"); },
   });
   return {
     get: (options = {}) => navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) }, ...options }),
+    create: (fields = {}) => navigator.credentials.create({ publicKey: { ...creation, ...fields } }),
     credentials: navigator.credentials,
     window,
     document,
@@ -39,8 +56,27 @@ function page({ nativeGet = () => { throw new Error("Unexpected native get"); },
   };
 }
 
+const creation = {
+  challenge: new Uint8Array([1]),
+  rp: { name: "Example" },
+  user: { id: new Uint8Array([2]), name: "test", displayName: "Test User" },
+  pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+};
+
+const attestation = {
+  type: "attestation",
+  authenticator_attachment: "platform",
+  credential_id: "AQ",
+  client_data_json: "Ag",
+  authenticator_data: "Aw",
+  attestation_object: "BA",
+  public_key: "-_8",
+  resident_key: true,
+};
+
 const assertion = {
   type: "assertion",
+  authenticator_attachment: "cross-platform",
   credential_id: "AQ",
   client_data_json: "Ag",
   authenticator_data: "Aw",
@@ -116,47 +152,225 @@ test("BufferSources from a separate realm preserve their bytes and view ranges",
   await pending;
 });
 
-test("without native WebAuthn the script provides credential feature checks and sign-in", async () => {
-  const browser = page({ hasNativeAPI: false });
-  const { PublicKeyCredential } = browser.window;
-  assert.equal(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), false);
-  assert.equal(await PublicKeyCredential.isConditionalMediationAvailable(), false);
-  await assert.rejects(browser.credentials.create({ publicKey: {} }), { name: "NotSupportedError" });
-  const pending = browser.get();
-  browser.reply(browser.sent[0], assertion);
-  const credential = await pending;
-  assert.ok(credential instanceof PublicKeyCredential);
-  assert.deepEqual([...new Uint8Array(credential.response.signature)], [4]);
-});
-
-for (const type of ["no_credential", "unavailable", "error"]) {
-  test(`without native WebAuthn, ${type} rejects with NotAllowedError`, async () => {
-    const browser = page({ hasNativeAPI: false });
+for (const hasNativeAPI of [true, false]) {
+  test(`capabilities are independent of sign-in (native API: ${hasNativeAPI})`, async () => {
+    const browser = page({ hasNativeAPI });
+    const { PublicKeyCredential } = browser.window;
+    assert.equal(await PublicKeyCredential.isConditionalMediationAvailable(), true);
+    const first = PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
     const pending = browser.get();
-    browser.reply(browser.sent[0], { type });
-    await assert.rejects(pending, { name: "NotAllowedError" });
+    const second = PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    const [before, get, during] = browser.sent;
+    for (const query of [before, during]) {
+      assert.ok(query.id);
+      assert.deepEqual(query, { type: "capabilities", id: query.id });
+    }
+    assert.notEqual(before.id, during.id);
+    browser.reply(during, { type: "capabilities", platform: true });
+    assert.equal(await second, true);
+    await assert.rejects(browser.create(), { name: "NotAllowedError" });
+    browser.reply(get, { ...assertion, authenticator_attachment: "platform" });
+    const credential = await pending;
+    assert.ok(credential instanceof PublicKeyCredential);
+    assert.equal(credential.authenticatorAttachment, "platform");
+    assert.equal(credential.toJSON().authenticatorAttachment, "platform");
+    browser.reply(before, { type: "capabilities", platform: false });
+    assert.equal(await first, false);
+    assert.equal(browser.sent.length, 3);
   });
 }
 
-test("without native WebAuthn, password and conditional requests reject without sending events", async () => {
-  const browser = page({ hasNativeAPI: false });
-  await assert.rejects(browser.credentials.get({ password: true }), { name: "NotAllowedError" });
-  await assert.rejects(browser.get({ mediation: "conditional" }), { name: "NotAllowedError" });
-  assert.equal(browser.sent.length, 0);
+test("conditional mediation requires a secure top-level context", async () => {
+  for (const context of [{ secure: false }, { topLevel: false }]) {
+    const browser = page(context);
+    assert.equal(await browser.PublicKeyCredential.isConditionalMediationAvailable(), false);
+    await assert.rejects(browser.get({ mediation: "conditional" }), { name: "NotAllowedError" });
+    assert.equal(browser.sent.length, 0);
+  }
 });
 
-for (const options of [undefined, { password: true }, { mediation: "conditional", publicKey: { challenge: new Uint8Array([1]) } }]) {
-  test(`native request ${JSON.stringify(options)} goes directly to the original method`, async () => {
+test("conditional get ignores the page timeout and accepts a later selection", async () => {
+  const browser = page();
+  const pending = browser.get({
+    mediation: "conditional",
+    publicKey: { challenge: new Uint8Array([1]), timeout: 1 },
+  });
+  const [request] = browser.sent;
+  assert.deepEqual(request, {
+    type: "get", id: request.id, conditional: true, challenge: "AQ",
+    rp_id: "example.com", allow_credentials: [], user_verification: "preferred",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(browser.sent.length, 1);
+  browser.reply(request, assertion);
+  assert.equal((await pending).id, "AQ");
+});
+
+for (const operation of ["get", "create"]) {
+  test(`explicit ${operation} cancels only the waiting conditional get`, async () => {
+    const browser = page();
+    const waiting = browser.get({ mediation: "conditional" });
+    await assert.rejects(browser.get({ mediation: "conditional" }), { name: "NotAllowedError" });
+    const explicit = browser[operation]();
+    await assert.rejects(waiting, { name: "AbortError" });
+    const [conditional, cancel, request] = browser.sent;
+    assert.deepEqual(cancel, { type: "cancel", id: conditional.id });
+    assert.equal(request.type, operation);
+    assert.notEqual(request.id, conditional.id);
+    browser.reply(conditional, { type: "cancelled" });
+    browser.reply(request, operation === "get" ? assertion : attestation);
+    assert.equal((await explicit).id, "AQ");
+  });
+
+  test(`non-publicKey ${operation} delegates only when a native method exists`, async () => {
     const nativeCredential = { id: "native" };
-    const browser = page({ nativeGet(received) {
+    const options = { password: true };
+    function native(received) {
       assert.equal(this, browser.credentials);
       assert.equal(received, options);
       return nativeCredential;
-    } });
-    assert.equal(await browser.credentials.get(options), nativeCredential);
+    }
+    const browser = page(operation === "get" ? { nativeGet: native } : { nativeCreate: native });
+    assert.equal(await browser.credentials[operation](options), nativeCredential);
     assert.equal(browser.sent.length, 0);
+    const without = page({ hasNativeAPI: false });
+    await assert.rejects(without.credentials[operation](options), { name: "NotAllowedError" });
+    assert.equal(without.sent.length, 0);
   });
 }
+
+test("create forwards ES256 registration options and returns platform attestation bytes and JSON", async () => {
+  const browser = page();
+  const pending = browser.create({
+    rp: { id: "parent.example", name: "Example" },
+    user: { ...creation.user, id: new Uint8Array([1, 251, 255, 0]).subarray(1, 3) },
+    pubKeyCredParams: [{ type: "public-key", alg: -257 }, ...creation.pubKeyCredParams],
+    excludeCredentials: [{ id: new Uint8Array([255, 0]).buffer }],
+    authenticatorSelection: {
+      authenticatorAttachment: "platform", residentKey: "preferred", requireResidentKey: true,
+      userVerification: "required",
+    },
+    timeout: 10_000,
+    extensions: { credProps: true },
+  });
+  const [{ id, ...request }] = browser.sent;
+  assert.ok(id);
+  assert.deepEqual(request, {
+    type: "create", challenge: "AQ", rp_id: "parent.example", rp_name: "Example",
+    user_id: "-_8", user_name: "test", user_display_name: "Test User", exclude_credentials: ["_wA"],
+    user_verification: "required", attachment: "platform", resident_key: "preferred", timeout: 10_000,
+  });
+  browser.reply({ id }, attestation);
+  const credential = await pending;
+  assert.ok(credential instanceof browser.PublicKeyCredential);
+  assert.equal(credential.authenticatorAttachment, "platform");
+  const { response } = credential;
+  assert.ok(response instanceof browser.window.AuthenticatorAttestationResponse);
+  for (const [buffer, bytes] of [
+    [credential.rawId, [1]],
+    [response.clientDataJSON, [2]],
+    [response.getAuthenticatorData(), [3]],
+    [response.attestationObject, [4]],
+    [response.getPublicKey(), [251, 255]],
+  ]) {
+    assert.ok(buffer instanceof ArrayBuffer);
+    assert.deepEqual([...new Uint8Array(buffer)], bytes);
+  }
+  assert.equal(response.getPublicKeyAlgorithm(), -7);
+  assert.deepEqual(json(response.getTransports()), ["internal"]);
+  assert.deepEqual(json(credential.getClientExtensionResults()), { credProps: { rk: true } });
+  const first = credential.toJSON();
+  first.response.transports.pop();
+  first.clientExtensionResults.credProps.rk = false;
+  assert.deepEqual(json(credential), {
+    id: "AQ", rawId: "AQ", type: "public-key", authenticatorAttachment: "platform",
+    response: {
+      clientDataJSON: "Ag", authenticatorData: "Aw", attestationObject: "BA",
+      publicKey: "-_8", publicKeyAlgorithm: -7, transports: ["internal"],
+    },
+    clientExtensionResults: { credProps: { rk: true } },
+  });
+});
+
+test("without native WebAuthn create uses registration defaults and omits unrequested credProps", async () => {
+  const browser = page({ hasNativeAPI: false });
+  const pending = browser.create();
+  const [{ id, ...request }] = browser.sent;
+  assert.deepEqual(request, {
+    type: "create", challenge: "AQ", rp_id: "example.com", rp_name: "Example",
+    user_id: "Ag", user_name: "test", user_display_name: "Test User", exclude_credentials: [],
+    user_verification: "preferred", attachment: null, resident_key: "discouraged",
+  });
+  browser.reply({ id }, attestation);
+  const credential = await pending;
+  assert.ok(credential.response instanceof browser.window.AuthenticatorAttestationResponse);
+  assert.deepEqual(json(credential.getClientExtensionResults()), {});
+  assert.deepEqual(json(credential).clientExtensionResults, {});
+});
+
+test("USB registration reports the actual resident key result", async () => {
+  const browser = page();
+  const pending = browser.create({
+    authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "preferred" },
+    extensions: { credProps: true },
+  });
+  const [request] = browser.sent;
+  assert.equal(request.attachment, "cross-platform");
+  browser.reply(request, { ...attestation, authenticator_attachment: "cross-platform", resident_key: false });
+  const credential = await pending;
+  assert.equal(credential.authenticatorAttachment, "cross-platform");
+  assert.deepEqual(json(credential.response.getTransports()), ["usb"]);
+  assert.deepEqual(json(credential.getClientExtensionResults()), { credProps: { rk: false } });
+  assert.deepEqual(json(credential).clientExtensionResults, { credProps: { rk: false } });
+});
+
+test("legacy requireResidentKey is honored and an excluded credential rejects with InvalidStateError", async () => {
+  const browser = page();
+  const pending = browser.create({ authenticatorSelection: { requireResidentKey: true } });
+  assert.equal(browser.sent[0].resident_key, "required");
+  browser.reply(browser.sent[0], { type: "excluded" });
+  await assert.rejects(pending, { name: "InvalidStateError" });
+});
+
+test("create without an ES256 public-key option rejects before dispatch and never delegates", async () => {
+  const browser = page();
+  const pubKeyCredParams = [{ type: "public-key", alg: -257 }, { type: "other", alg: -7 }];
+  await assert.rejects(browser.create({ pubKeyCredParams }), { name: "NotSupportedError" });
+  assert.equal(browser.sent.length, 0);
+});
+
+test("invalid registration fields reject before dispatch", async () => {
+  const browser = page();
+  for (const fields of [
+    { authenticatorSelection: { authenticatorAttachment: "unknown" } },
+    { authenticatorSelection: { residentKey: "unknown" } },
+    { rp: {} },
+    { user: { ...creation.user, displayName: undefined } },
+  ]) {
+    await assert.rejects(browser.create(fields), { name: "TypeError" });
+  }
+  assert.equal(browser.sent.length, 0);
+});
+
+test("JSON option helpers decode challenges, user IDs and credential IDs without changing the input", () => {
+  const { PublicKeyCredential } = page({ hasNativeAPI: false });
+  const descriptor = { id: "-_8", type: "public-key", transports: ["usb"] };
+  const registration = {
+    ...creation, challenge: "AQ", user: { ...creation.user, id: "Ag" }, excludeCredentials: [descriptor],
+  };
+  const create = PublicKeyCredential.parseCreationOptionsFromJSON(registration);
+  const get = PublicKeyCredential.parseRequestOptionsFromJSON({ challenge: "Aw", allowCredentials: [descriptor] });
+  assert.deepEqual([...new Uint8Array(create.challenge)], [1]);
+  assert.deepEqual([...new Uint8Array(create.user.id)], [2]);
+  assert.deepEqual([...new Uint8Array(get.challenge)], [3]);
+  for (const decoded of [create.excludeCredentials[0], get.allowCredentials[0]]) {
+    assert.deepEqual([...new Uint8Array(decoded.id)], [251, 255]);
+    assert.deepEqual(decoded.transports, ["usb"]);
+  }
+  assert.equal(descriptor.id, "-_8");
+  assert.equal(registration.user.id, "Ag");
+  assert.throws(() => PublicKeyCredential.parseRequestOptionsFromJSON({ challenge: "!" }), { name: "EncodingError" });
+});
 
 test("credential properties contain the reply bytes and its methods can be replaced", async () => {
   const browser = page();
@@ -232,25 +446,6 @@ test("editing a serialized credential does not affect later serializations", asy
   assert.equal(fresh.clientExtensionResults.changed, undefined);
 });
 
-for (const type of ["no_credential", "unavailable", "error"]) {
-  test(`${type} uses the captured native method with the original options`, async () => {
-    const nativeCredential = { id: "native" };
-    const options = { publicKey: { challenge: new Uint8Array([1]) } };
-    let calls = 0;
-    const browser = page({ nativeGet(received) {
-      assert.equal(this, browser.credentials);
-      assert.equal(received, options);
-      calls++;
-      return nativeCredential;
-    } });
-    const pending = browser.credentials.get(options);
-    browser.credentials.get = () => { throw new Error("Unexpected replacement native get"); };
-    browser.reply(browser.sent[0], { type });
-    assert.equal(await pending, nativeCredential);
-    assert.equal(calls, 1);
-  });
-}
-
 test("a concurrent get rejects without affecting the first request", async () => {
   const browser = page();
   const first = browser.get();
@@ -263,12 +458,14 @@ test("a concurrent get rejects without affecting the first request", async () =>
   assert.equal((await next).id, "AQ");
 });
 
-for (const type of ["denied", "not_allowed", "cancelled"]) {
+for (const type of ["denied", "not_allowed", "cancelled", "no_credential", "unavailable", "error"]) {
   test(`${type} rejects with NotAllowedError without falling back`, async () => {
     const browser = page();
-    const pending = browser.get();
-    browser.reply(browser.sent[0], { type });
-    await assert.rejects(pending, { name: "NotAllowedError" });
+    for (const operation of ["get", "create"]) {
+      const pending = browser[operation]();
+      browser.reply(browser.sent.at(-1), { type });
+      await assert.rejects(pending, { name: "NotAllowedError" });
+    }
   });
 }
 
