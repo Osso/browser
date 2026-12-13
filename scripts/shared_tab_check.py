@@ -289,8 +289,7 @@ def check_runtime_targets(cli, seat, path, out, origin, agent_ids):
         ]:
             result = cli_command(cli, seat, "--tab", str(tab["id"]), *action)
             require(
-                result.returncode != 0
-                and "Shared browser command failed" in result.stderr,
+                result.returncode != 0 and "Browser command failed" in result.stderr,
                 f"Expected the browser to refuse {action} on tab {tab['id']}: {result}",
             )
     require(not denied.exists(), "Screenshot of an ordinary page was saved")
