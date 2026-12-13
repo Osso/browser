@@ -103,11 +103,11 @@ def focus(seat, app_id):
     raise AssertionError(f'{app_id} window not found: {windows}')
 
 
-def wait_text(seat, name, expected, timeout=10):
+def wait_text(seat, name, expected, timeout=10, *, read=None):
     deadline = time.monotonic() + timeout
     while True:
         image = seat.screenshot(name)
-        text = seat.text(image)
+        text = (read or seat.text)(image)
         if expected.lower() in text.lower():
             print(f'PASS {name}: {image}', flush=True)
             return image
@@ -216,7 +216,7 @@ def pairing_code(text):
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
     focus(seat, 'enpass-gui')
-    image = wait_text(seat, name, heading)
+    image = wait_text(seat, name, heading, read=prompt_text)
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
     text = prompt_text(image)
@@ -297,7 +297,10 @@ def check_roundtrip(seat, url, log, credential):
     page = wait_text(seat, 'pair-ready', 'test relying party')
     sign_in(seat, page)
     prompt = request_pair(seat, 'approve', url)
-    click_dialog_label(seat, prompt, 'Pair and sign in')
+    # Use the secondary button as a reference; the primary label is white on violet.
+    deny, = text_positions(prompt, 'Deny', PROMPT_REGION)
+    y = deny[1] - 51
+    click_prompt_button(seat, prompt, 'Pair and sign in', f'137x24+700+{y - 12}', (766, y))
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     require_verified(log, [credential])

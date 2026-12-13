@@ -335,7 +335,10 @@ def check_inline(seat, origin, fake):
     picker = expect_picker(fake, origin)
     select_inline_account(seat, "inline-password-accounts", field)
     expect_fill(fake, origin, picker)
-    inline_popup_text(seat, "inline-password-approval", field, "Filling login")
+    # The progress panel ends above the second row of the account list.
+    _, _, right, bottom = field
+    progress = (right - POPUP_WIDTH + 8, bottom + 32, right - 8, bottom + 74)
+    popup_text(seat, "inline-password-approval", "Filling login", bounds=progress)
     fake.approved.set()
     wait_text(seat, "password-only-filled", "Password filled only")
 
@@ -637,7 +640,7 @@ def check_real(seat, origin, binary):
     check_real_cancellation(seat, origin)
     restart_private_enpass(seat, binary)
     focus(seat, "browser")
-    check_pairing(seat, origin, "restart-picker")
+    check_paired_fill(seat, origin)
     navigate(seat, origin + "/logins-form.html?legacy")
     wait_text(seat, "legacy-document-unfilled", "Waiting for credentials")
     check_legacy_approval(seat, origin)
