@@ -344,6 +344,29 @@ Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit t
 
 `Command::Resize` sends the logical page size and the window scale; WebKit renders at device pixels. At fractional scales WebKit floors the device size while niri rounds the destination (945 logical px at 13/12: 1023 px buffer, 1024 px on screen).
 
+## Page text in the private Halcyon engine
+
+At startup, [the WPE display](../../../src/wpe_display.rs) maps GNOME's
+antialiasing, hinting and subpixel order to WPE settings. With `rgba` and a
+known subpixel order, opaque tiles keep LCD antialiasing. A transparent layer
+can be composited over a different background, so LCD text on it can look too
+heavy.
+
+The [private Halcyon build](../../../prototypes/wpe-webgpu/README.md) applies
+[transparent-text.patch](../../../prototypes/wpe-webgpu/transparent-text.patch)
+to WebKit, not to the system library. It changes Skia's pixel geometry to
+`kUnknown_SkPixelGeometry` only for non-opaque `BitmapTexture` surfaces and
+alpha-capable `CoordinatedTileBuffer` tiles (CPU and GPU paths). This selects
+grayscale instead of LCD for those tiles without changing the display settings.
+
+[The page text check](../../../scripts/page_text_check.py) compares identical
+text on an opaque background and a transparent `translateZ(0)` layer. At 13/12
+output scale and 1.0 text scale, the rows are 52 physical pixels apart, so they
+align on the same pixel grid. The check requires more than 500 dark pixels per
+row, more than 100 LCD fringe pixels on the opaque row, and transparent-row ink
+(sum of `255 − green` per pixel) within ±10% of the opaque row. It records both
+rows in `results.json` but does not require zero fringes on the transparent row.
+
 ## GPU features and video
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.
