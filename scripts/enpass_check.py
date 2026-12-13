@@ -17,7 +17,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from layout import ROOT, TOOLBAR_HEIGHT, tab_row
+from layout import PAGE_MIDDLE, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
 from tab_menu_check import text_positions, words
@@ -259,6 +259,24 @@ def require_verified(log, expected):
         )
 
 
+def start_vault(seat, binary):
+    seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
+    focus(seat, 'enpass-gui')
+    login = wait_text(seat, 'enpass-login', 'Enpass Vault')
+    deadline = time.monotonic() + 10
+    while not seat.enpass_socket.exists():
+        if time.monotonic() >= deadline:
+            raise AssertionError('Enpass socket not present in private seat')
+        time.sleep(0.1)
+    return login
+
+
+def unlock_fixture(seat, login):
+    click_word(seat, login, 'password')
+    seat.type('audit-fixture')
+    seat.key('Return')
+
+
 def check_denied_pair(seat, url, log, binary):
     focus(seat, 'browser')
     navigate(seat, url)
@@ -268,23 +286,13 @@ def check_denied_pair(seat, url, log, binary):
     page = wait_text(seat, 'no-enpass', 'NotAllowedError', timeout=5)
     require_verified(log, [])
 
-    seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'enpass-login', 'Enpass Vault')
-    deadline = time.monotonic() + 10
-    while not seat.enpass_socket.exists():
-        if time.monotonic() >= deadline:
-            raise AssertionError('Enpass socket not present in private seat')
-        time.sleep(0.1)
-
+    start_vault(seat, binary)
     focus(seat, 'browser')
     sign_in(seat, page)
     code = choose_enpass(seat, 'deny-chooser', url)
     focus(seat, 'enpass-gui')
     login = wait_text(seat, 'locked-request', 'Unlock to continue')
-    click_word(seat, login, 'password')
-    seat.type('audit-fixture')
-    seat.key('Return')
+    unlock_fixture(seat, login)
     prompt = wait_prompt(seat, 'deny-prompt', url, 'PAIR BROWSER', code=code)
     click_dialog_label(seat, prompt, 'Deny')
     focus(seat, 'browser')
@@ -433,6 +441,7 @@ def open_request_tab(seat, url, name):
 def abort_request_tab(seat, index, name):
     focus(seat, 'browser')
     seat.click(*tab_row(index))
+    seat.move(*PAGE_MIDDLE)  # The tab preview covers the Abort button.
     page = wait_text(seat, name + '-pending', 'Waiting for approval')
     click_word(seat, page, 'Abort')
 
@@ -463,6 +472,7 @@ def check_browser_cap(seat, fixture_url, second_url):
     # Retrying the rejected third tab now succeeds in reaching the app.
     focus(seat, 'browser')
     seat.click(*tab_row(3))
+    seat.move(*PAGE_MIDDLE)
     page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
     click_word(seat, page, 'Request')
     request_pair(seat, 'cap-retry', fixture_url)
@@ -520,6 +530,15 @@ def main():
             )
             check_browser_cap(seat, fixture_url, popup_url + fixture_path)
             check_roundtrip(seat, url, log, credential)
+        # Restart both programs. Only the synthetic vault and private pairing persist.
+        restarted = out / 'restarted'
+        prepare_browser_desktop(restarted, binary)
+        env = {'HOME': home, 'XDG_STATE_HOME': str(out / 'state')}
+        with Seat([str(binary)], restarted, scale=1, env=env) as seat:
+            focus(seat, 'browser')
+            login = start_vault(seat, args.enpass.resolve())
+            unlock_fixture(seat, login)
+            wait_text(seat, 'restart-unlocked', 'No item selected')
             check_platform_roundtrip(seat, platform_url, platform_log, credential)
 
 
