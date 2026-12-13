@@ -619,7 +619,7 @@ def main():
         desktop = out / "data/applications/browser.desktop"
         desktop.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "assets/browser.desktop", desktop)
-        assert f"Exec={args.binary.resolve()}" in desktop.read_text().splitlines(), (
+        assert f"Exec={args.binary.resolve()} %u" in desktop.read_text().splitlines(), (
             "browser binary must match the trusted desktop fixture exactly"
         )
     server = serve_fixtures()
