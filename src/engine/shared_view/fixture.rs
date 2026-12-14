@@ -75,6 +75,8 @@ fn shared_document_fixture() {
     glib::MainContext::default().block_on(async {
         let origin = serve();
         let view = fixture_view();
+        #[cfg(feature = "panels")]
+        super::upload::install(&view.user_content_manager().unwrap());
         let failed = FailedRequests::connect(&view);
         wait_for_load(&view, || view.load_uri(&origin)).await;
         let rows: Value = serde_json::from_str(&failed.snapshot_json()).unwrap();

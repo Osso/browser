@@ -10,7 +10,7 @@ use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 use crate::shared_tab::SharedCommand;
 
 #[cfg(feature = "panels")]
-mod upload;
+pub(super) mod upload;
 
 const WORLD: &str = "browser-shared-view";
 const EVAL_WORLD: &str = "browser-cli-eval";

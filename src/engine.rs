@@ -604,6 +604,8 @@ fn bound_enpass_bridge() -> String {
 
 fn enpass_content_manager() -> UserContentManager {
     let manager = UserContentManager::new();
+    #[cfg(feature = "panels")]
+    shared_view::upload::install(&manager);
     let frames = UserContentInjectedFrames::TopFrame;
     let timing = UserScriptInjectionTime::Start;
     manager.add_script(&UserScript::new(

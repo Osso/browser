@@ -3,11 +3,23 @@ use crate::shared_tab::upload::Operation;
 use std::sync::mpsc::SyncSender;
 use wpe_webkit::{WebView, WebViewExt as _};
 
-const SCRIPT: &str = concat!(
-    "return ",
-    include_str!("../../../assets/upload.js"),
-    "(operation, allowed, target, nonce, origin, files);"
-);
+const WORLD: &str = "browser-cli-upload";
+
+pub(in crate::engine) fn install(manager: &wpe_webkit::UserContentManager) {
+    use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
+    manager.add_script(&UserScript::for_world(
+        concat!(
+            "globalThis.prepareOrAttach = ",
+            include_str!("../../../assets/upload.js"),
+            ";"
+        ),
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::Start,
+        WORLD,
+        &[],
+        &[],
+    ));
+}
 
 pub(super) fn execute(
     view: &WebView,
@@ -45,9 +57,9 @@ pub(super) fn execute(
     args.insert("target", target.as_str());
     args.insert("nonce", nonce.as_str());
     let pending = view.call_async_javascript_function_future(
-        SCRIPT,
+        "return globalThis.prepareOrAttach(operation, allowed, target, nonce, origin, files);",
         Some(&args.end()),
-        Some("browser-cli-upload"),
+        Some(WORLD),
         None,
     );
     let allowed = allowed.to_owned();
