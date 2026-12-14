@@ -39,9 +39,9 @@ struct Field {
 }
 
 pub(super) fn available() -> bool {
-    std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
-        && std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && picker::available()
+    // Neither SO_PEERCRED nor the CLI's tab binding authenticates a Pi session.
+    // Do not expose a picker until a trusted session authority is connected.
+    cfg!(test) && std::env::var_os("UPLOAD_TEST_BUS").is_some() && picker::available()
 }
 
 pub(super) fn start(
@@ -51,7 +51,9 @@ pub(super) fn start(
 ) {
     if !available() || !cli_peer::is_installed_cli(&stream) || PICKING.swap(true, Ordering::AcqRel)
     {
-        let _ = write_response(&mut stream, Err("unavailable".into()));
+        if let Err(error) = write_response(&mut stream, Err("unavailable".into())) {
+            log::debug!("picker refusal reply failed: {error}");
+        }
         return;
     }
     let worker = std::thread::Builder::new()
@@ -59,7 +61,9 @@ pub(super) fn start(
         .spawn(move || {
             let result = exchange(&mut stream, request, dispatch, picker::pick);
             PICKING.store(false, Ordering::Release);
-            let _ = write_response(&mut stream, result);
+            if let Err(error) = write_response(&mut stream, result) {
+                log::debug!("picker result reply failed: {error}");
+            }
         });
     if let Err(error) = worker {
         PICKING.store(false, Ordering::Release);

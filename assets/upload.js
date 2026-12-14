@@ -41,8 +41,7 @@
   function formOrigin(element) {
     const form = element.form;
     if (!form) return self.origin;
-    const action = typeof form.getAttribute === "function"
-      ? form.getAttribute("action") : form.action;
+    const action = form.getAttribute("action");
     if (!action) return self.origin;
     try {
       return new URL(action, document.baseURI).origin;
