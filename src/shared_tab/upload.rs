@@ -72,6 +72,32 @@ fn exchange(
     dispatch: impl Fn(u64, String, Operation) -> Reply,
     pick: impl FnOnce(&str, bool, &UnixStream) -> Result<Vec<Value>, String>,
 ) -> Reply {
+    let (tab, instance, target) = parse_selection(&request)?;
+    let nonce = glib::uuid_string_random().to_string();
+    let prepare = Operation::Prepare {
+        target: target.clone(),
+        nonce: nonce.clone(),
+    };
+    let field = dispatch(tab, instance.into(), prepare)?;
+    let Field { origin, multiple } = serde_json::from_str(&field).map_err(|_| "unavailable")?;
+    let files = pick(&origin, multiple, stream)?;
+    if files.is_empty() || (!multiple && files.len() > 1) {
+        return Err("denied".into());
+    }
+    confirm_grants(stream, tab, instance, &target, files.len())?;
+    dispatch(
+        tab,
+        instance.into(),
+        Operation::Attach {
+            target,
+            nonce,
+            origin,
+            files,
+        },
+    )
+}
+
+fn parse_selection(request: &Value) -> Result<(u64, &str, String), String> {
     let tab = request["tab"]
         .as_u64()
         .filter(|id| *id != 0)
@@ -85,19 +111,17 @@ fn exchange(
     if target.trim().is_empty() {
         return Err("invalid argument".into());
     }
-    let nonce = glib::uuid_string_random().to_string();
-    let prepare = Operation::Prepare {
-        target: target.clone(),
-        nonce: nonce.clone(),
-    };
-    let field = dispatch(tab, instance.into(), prepare)?;
-    let Field { origin, multiple } = serde_json::from_str(&field).map_err(|_| "unavailable")?;
-    let files = pick(&origin, multiple, stream)?;
-    if files.is_empty() || (!multiple && files.len() > 1) {
-        return Err("denied".into());
-    }
-    let ids: Vec<_> = files
-        .iter()
+    Ok((tab, instance, target))
+}
+
+fn confirm_grants(
+    stream: &mut UnixStream,
+    tab: u64,
+    instance: &str,
+    target: &str,
+    count: usize,
+) -> Result<(), String> {
+    let ids: Vec<_> = (0..count)
         .map(|_| glib::uuid_string_random().to_string())
         .collect();
     let receipt = json!({"files":ids, "expiresInMs":LIFETIME.as_millis()});
@@ -118,16 +142,7 @@ fn exchange(
     {
         return Err("denied".into());
     }
-    dispatch(
-        tab,
-        instance.into(),
-        Operation::Attach {
-            target,
-            nonce,
-            origin,
-            files,
-        },
-    )
+    Ok(())
 }
 
 #[cfg(test)]
