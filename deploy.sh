@@ -17,6 +17,8 @@ case "$#:${1-}" in
             [ -r "$lib/$name" ] || { echo "Missing private engine: $lib/$name" >&2; exit 1; }
         done
         set -- -E "LD_LIBRARY_PATH=$lib"
+        halcyon_stage=""
+        if [ -d "$HOME/.deploy-aso" ]; then halcyon_stage="$HOME/.deploy-aso"; fi
         ;;
     1:--agent)
         # A separate target directory keeps the full release binary in place.
@@ -42,6 +44,26 @@ if [ "$app" = browser-agent ]; then
         revision=$(git rev-parse HEAD)
         exec python3 scripts/request_agent_deploy.py "$stage" "$revision"
     fi
+fi
+
+if [ -n "${halcyon_stage-}" ]; then
+    [ ! -e "$halcyon_stage/request.json" ] || { echo 'Halcyon deployment pending' >&2; exit 1; }
+    # install dereferences symlinks (libWPEWebKit-2.0.so.1) and replaces any
+    # destination symlink with a regular file, so staging holds regular files only.
+    halcyon_image="$PWD/target/halcyon-engine/image"
+    halcyon_source="$halcyon_image$HOME/.local/libexec/browser/halcyon"
+    install -Dm755 -t "$halcyon_stage/bin" "$target/release/browser" "$target/release/browser-security-key"
+    install -Dm644 "$target/browser-tls/libgiognutls.so" "$halcyon_stage/browser-tls/libgiognutls.so"
+    install -Dm755 -t "$halcyon_stage/halcyon/libexec/wpe-webkit-2.0" \
+        "$halcyon_source/libexec/wpe-webkit-2.0/WPEWebProcess" \
+        "$halcyon_source/libexec/wpe-webkit-2.0/WPENetworkProcess" \
+        "$halcyon_source/libexec/wpe-webkit-2.0/WPEGPUProcess"
+    install -Dm644 "$halcyon_source/lib/libWPEWebKit-2.0.so.1" "$halcyon_stage/halcyon/lib/libWPEWebKit-2.0.so.1"
+    install -Dm644 "$halcyon_source/lib/libwpe_webgpu_native.so" "$halcyon_stage/halcyon/lib/libwpe_webgpu_native.so"
+    install -Dm644 "$halcyon_source/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so" "$halcyon_stage/halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so"
+    install -Dm644 "$halcyon_source/share/wpe-webkit-2.0/inspector.gresource" "$halcyon_stage/halcyon/share/wpe-webkit-2.0/inspector.gresource"
+    revision=$(git rev-parse HEAD)
+    exec python3 scripts/request_agent_deploy.py "$halcyon_stage" "$revision" aso
 fi
 
 # The theme can override the generic icon name "browser". Use the desktop entry's name.
