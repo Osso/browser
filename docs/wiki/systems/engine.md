@@ -330,8 +330,7 @@ when navigating back to a cached page. On load finish, the engine queries the
 view's session favicon database asynchronously for its URI. It emits a cached
 icon only if the view still exists at that URI and has no current page icon.
 A same-origin route change keeps the displayed favicon and its cached
-reference together. It does not forget the cached reference. Leaving that
-origin clears the displayed favicon and the cached reference.
+reference together. Leaving that origin clears both.
 A successfully decoded inline favicon blocks later native `page-icons`
 events and database results. The block ends when the inline favicon is
 removed or another document commits.
