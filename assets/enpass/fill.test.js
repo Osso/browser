@@ -163,6 +163,25 @@ test('inline username selection fills only the exact selected username', () => {
   assert.deepEqual(password.events, []);
 });
 
+test('combined selection rejects a replaced identity and survives a controlled input render', () => {
+  const form = {};
+  const identity = new Input('email', form);
+  const password = new Input('password', form);
+  const fixture = page([identity, password], { target: password, targetType: 'password' });
+  fixture.context.__enpassPair = { form, identity, password };
+  identity.dispatchEvent = () => { password.value = ''; };
+  assert.equal(fixture.run({ inline: true }), true);
+  assert.equal(identity.value, 'alex@test');
+  assert.equal(password.value, 'pass"word');
+  const replacement = new Input('email', form);
+  const changed = page([replacement, password], { target: password, targetType: 'password' });
+  changed.context.__enpassPair = fixture.context.__enpassPair;
+  password.value = '';
+  assert.equal(changed.run({ inline: true }), false);
+  assert.equal(replacement.value, '');
+  assert.equal(password.value, '');
+});
+
 test('inline password selection fills only its preceding same-form username and target', () => {
   const form = {};
   const otherFormUsername = new Input('text', {});

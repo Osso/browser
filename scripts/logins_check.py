@@ -314,7 +314,18 @@ def check_username(seat, origin, fake, *, above=False):
     assert fake.received.empty(), "username-only selection requested a password"
 
 
+def check_combined(seat, origin, fake):
+    navigate(seat, origin + "/logins-form.html?escaped")
+    field = focus_inline_field(seat, "Username", "combined", "Login fixture")
+    seat.click(*inline_key_center(field))
+    picker = expect_picker(fake, origin)
+    select_inline_account(seat, "combined-accounts", field)
+    expect_fill(fake, origin, picker)
+    check_filled_page(seat, "combined-filled")
+
+
 def check_inline(seat, origin, fake):
+    check_combined(seat, origin, fake)
     check_username(seat, origin, fake)
     # Leave too little space below the field for the two-account list.
     with tempfile.TemporaryDirectory() as directory:

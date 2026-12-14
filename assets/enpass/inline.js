@@ -49,6 +49,34 @@
         return visible ? rect : null;
       }
 
+      function exposed(input) {
+        const rect = visibleFieldRect(input);
+        if (!rect || input.matches(":disabled")) return false;
+        const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+        const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+        const hit = input.getRootNode().elementFromPoint(x, y);
+        return hit === input || (hit?.localName === "label" && hit.control === input);
+      }
+
+      function loginPair(form) {
+        if (!form) return null;
+        const fields = Array.from(form.elements).filter(input => isLoginField(input) && exposed(input));
+        if (fields.length !== 2) return null;
+        const [identity, password] = fields;
+        if (identity.type === "password" || password.type !== "password") return null;
+        if (autocompleteTokens(password).includes("new-password")) return null;
+        return { identity, password, form };
+      }
+
+      function capturePickerTarget(input) {
+        const pair = input.type === "password" ? null : loginPair(input.form);
+        const combined = pair?.identity === input;
+        globalThis.__enpassFillTarget = combined ? pair.password : input;
+        globalThis.__enpassFillTargetType = globalThis.__enpassFillTarget.type;
+        globalThis.__enpassPair = combined ? pair : null;
+        return globalThis.__enpassFillTargetType !== "password";
+      }
+
       // Use the Enpass GUI's E and violet dot. Build SVG nodes directly so the
       // icon does not require a remote image, a data URL, or an HTML parser.
       function appIcon() {
@@ -91,14 +119,13 @@
           const rect = visibleFieldRect(markedInput);
           if (!rect) return;
           const { left, top, right, bottom } = rect;
-          globalThis.__enpassFillTarget = markedInput;
-          globalThis.__enpassFillTargetType = markedInput.type;
+          const usernameOnly = capturePickerTarget(markedInput);
           postMessage({
             type: "open_logins",
             document_id: globalThis.__enpassDocument,
             document_origin: self.origin,
             field_bounds: { left, top, right, bottom },
-            username_only: markedInput.type !== "password",
+            username_only: usernameOnly,
             webauthn: autocompleteTokens(markedInput).at(-1) === "webauthn",
           });
         });

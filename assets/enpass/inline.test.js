@@ -200,6 +200,25 @@ test("scroll does not restore the button after the field loses focus", async () 
   assert.equal(env.host.style.display, "none");
 });
 
+test("a trusted identity click selects the same form's sole current password", () => {
+  const env = setup();
+  const form = {};
+  const email = new Input("text", { form, name: "email" });
+  const password = new Input("password", { form, autocomplete: "current-password" });
+  form.elements = [email, password];
+  for (const input of form.elements) input.getRootNode = () => ({ elementFromPoint: () => input });
+  focus(env, email);
+  activate(env);
+  assert.equal(env.messages[0].username_only, false);
+  assert.equal(env.context.__enpassFillTarget, password);
+  assert.equal(env.context.__enpassPair.identity, email);
+  password.autocomplete = "new-password";
+  activate(env);
+  assert.equal(env.messages[1].username_only, true);
+  assert.equal(env.context.__enpassFillTarget, email);
+  assert.equal(env.context.__enpassPair, null);
+});
+
 test("password activation requests full login selection", () => {
   const env = setup();
   const input = new Input("password");

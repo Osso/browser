@@ -82,11 +82,15 @@
   const formInputs = inline && passwordField?.form ? Array.from(passwordField.form.elements)
     .filter((element) => element instanceof HTMLInputElement) : inputs;
   const usernameField = usernameOnly ? field : precedingUsername(formInputs, field);
+  const pair = inline && globalThis.__enpassPair;
+  if (pair && (pair.identity !== usernameField || pair.password !== passwordField
+      || pair.form !== passwordField.form || !usernameField.isConnected)) return false;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-  if (usernameField) setValue.call(usernameField, username);
-  if (passwordField) setValue.call(passwordField, password);
-  for (const input of [usernameField, passwordField]) {
+  // Controlled forms can restore the other field after each input event.
+  for (const [input, value] of [[usernameField, username], [passwordField, password]]) {
     if (!input) continue;
+    if (!input.isConnected || !canFill(input)) return false;
+    setValue.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
