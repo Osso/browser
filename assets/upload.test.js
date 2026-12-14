@@ -37,6 +37,9 @@ class Input {
     this.ownerDocument = null;
     this.rect = rect ?? { width: 10, height: 10 };
   }
+  matches(selector) {
+    return selector === ':disabled' && this.disabled;
+  }
   getRootNode() {
     return this.ownerDocument;
   }
@@ -207,7 +210,7 @@ test('prepare is rejected in a subframe', () => {
   assert.equal(failure(fixture.prepare()), 'document origin changed');
 });
 
-test('prepare returns the same-origin form origin and a cross-origin form origin', () => {
+test('prepare accepts only same-origin forms before picker approval', () => {
   const sameOrigin = new Input({ form: formWithAction('/upload') });
   const same = page({ inputs: [sameOrigin], bySelector: { '#upload': [sameOrigin] } });
   assert.deepEqual(JSON.parse(same.prepare()), {
@@ -217,10 +220,7 @@ test('prepare returns the same-origin form origin and a cross-origin form origin
 
   const crossOrigin = new Input({ form: formWithAction('https://other.test/upload') });
   const cross = page({ inputs: [crossOrigin], bySelector: { '#upload': [crossOrigin] } });
-  assert.deepEqual(JSON.parse(cross.prepare()), {
-    origin: 'https://other.test',
-    multiple: false,
-  });
+  assert.equal(failure(cross.prepare()), 'file input form is cross-origin');
 });
 
 test('attach sets decoded files and dispatches only input and change', () => {
@@ -366,20 +366,6 @@ test('attach rejects when the multiple attribute changes after prepare', () => {
   fixture.prepare();
   input.multiple = true;
   assert.equal(failure(fixture.attach()), 'file input changed since prepare');
-  assertUntouched(input);
-});
-
-test('attach rejects a cross-origin form even when given its prepared origin', () => {
-  const input = new Input({ form: formWithAction('https://other.test/upload') });
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  assert.deepEqual(JSON.parse(fixture.prepare()), {
-    origin: 'https://other.test',
-    multiple: false,
-  });
-  assert.equal(
-    failure(fixture.attach({ attachOrigin: 'https://other.test' })),
-    'file input form is cross-origin',
-  );
   assertUntouched(input);
 });
 

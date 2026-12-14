@@ -25,7 +25,7 @@
   }
 
   function isEligible(element) {
-    return isVisibleFileInput(element) && !element.disabled;
+    return isVisibleFileInput(element) && !element.matches(':disabled');
   }
 
   function eligibleMatches() {
@@ -59,10 +59,11 @@
     if (eligible.length === 0) fail("file input not found");
     if (eligible.length !== 1) fail("file input target is not unique");
     const element = eligible[0];
+    if (formOrigin(element) !== allowed) fail("file input form is cross-origin");
     const bound = {
       nonce,
       target,
-      origin: formOrigin(element),
+      origin: allowed,
       multiple: Boolean(element.multiple),
       element,
     };
@@ -76,7 +77,7 @@
       || typeof entry.type !== "string" || typeof entry.data !== "string") {
       fail("upload files are invalid");
     }
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(entry.data)) {
+    if (entry.data.length % 4 !== 0) {
       fail("upload file data is invalid");
     }
     let binary;
