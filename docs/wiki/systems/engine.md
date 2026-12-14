@@ -288,7 +288,10 @@ seat run, real hardware compatibility or acceptance by a live site.
 | `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
 | `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, or `Unavailable` for a completed fill operation. |
 
-On an inline click, `assets/enpass/inline.js` sends the field's CSS bounds.
+The inline field button is a 24 CSS pixel icon. Its right edge sits 8 CSS
+pixels inside the field's right edge (`rightInset = 8` in `inline.js`),
+clamped to stay inside the viewport, and it is centred vertically on the
+field. On an inline click, `assets/enpass/inline.js` sends the field's CSS bounds.
 The engine applies the view zoom, clips the rectangle to the native view and
 rejects invalid or invisible bounds. `src/browser/logins.rs` adds the page's
 window offset and anchors the list's top right to the field's bottom right in
@@ -302,6 +305,67 @@ selection since unlock grants the current browser process delegated access
 in Enpass. Lock or browser exit ends that grant. Saved pairing and passkey
 sign-in alone do not grant it. The browser's [CLI caller check](../../specs/enpass.md#agent-requested-exact-account-autofill)
 still blocks delegated fills.
+
+#### Manual pair capture and identity-only fields
+
+Clicking a field button runs `capturePickerTarget(input)` in `inline.js` and
+clears any stored automatic pair. `loginPair(form)` returns a pair only when
+the form has exactly two exposed login fields, in order: an identity field
+whose type is not `password`, then a `password` field whose `autocomplete`
+does not include `new-password`. Exposed means a visible rectangle, not
+disabled, and the composited hit at the field centre is the input or its
+`<label>` control.
+
+- Click the identity field of such a pair: the fill target becomes the pair's
+  password field, the pair is stored in `__enpassPair`, and the picker is not
+  username-only. The lookup takes the password path (`picker_logins` plus
+  ticket), not the metadata-only path. On selection, `fill.js` requires the
+  captured identity, password and form to be unchanged and connected, then
+  writes both fields, dispatching `input` and `change` after each field so a
+  controlled form cannot restore the other field from the first write.
+- Click a password field directly: no pair is captured and the picker is not
+  username-only. `fill.js` uses the preceding username field in the form, if
+  any, without the captured-pair identity lock.
+- Click an identity field with no valid pair, for example a lone
+  email or text field: the target stays the clicked field and the picker is
+  username-only. The lookup sends metadata-only `logins`, selection fills from
+  the username argument, and `fill.js` requires a null password and writes
+  only that field.
+
+#### Automatic completion for one paired exact-origin match
+
+Automatic completion is on only in a non-ephemeral `browser` view outside
+the agent container; the engine passes `__enpassAutomatic` to the isolated
+world at document bind. When on, `inline.js` watches the document. It
+requests a fill only for an empty sign-in pair: the document is visible and
+focused, there is exactly one exposed password field in the document, that
+field's form yields a valid pair as above, both values are empty, and the
+form's `action` origin equals `self.origin`. It posts `auto_fill` once,
+disconnects the observer, and stores a recheck closure over the same
+identity, password and form nodes.
+
+The engine accepts the request only if automatic completion is on for the
+view, no automatic task is running, no login operation is pending, and the
+bound committed origin equals the reported document origin. It sends
+`request_automatic_fill(origin, document)` and, on a password reply,
+rechecks the committed origin before evaluating `fill.js` in `automatic`
+mode. That script rechecks the stored pair and refuses to write to a field
+that is no longer empty, writes username then password, and focuses the
+password field only if focus is outside the form. It does not submit.
+
+On the Enpass side, `auto_fill` requires a verified peer connection and a
+non-empty document. `automatic_login` returns denied, with no prompt, unless
+the vault screen is `Unlocked`, no sign-in is pending, the origin is not in
+sign-in cooldown (expired cooldowns are pruned at check time), a primary
+vault is open, and the peer is remembered for that primary vault path. A
+configured PIN fills in this state; PIN lock is not `Unlocked`, so it blocks.
+`read_automatic_login` then requires exactly one active login whose saved
+website URL has scheme `http` or `https` and whose serialized origin equals
+the committed origin exactly — same scheme, host and effective port, with no
+parent-domain or subdomain matching — with a non-empty username and a first
+non-empty password field. No match, ambiguity, or a missing field is denied.
+Automatic completion grants no delegated CLI access. Disconnecting the
+socket denies an in-flight request, as for other password requests.
 
 The password reply stays on the engine side. Before it evaluates
 `assets/enpass/fill.js`, the engine checks that the view still exists and its
