@@ -69,10 +69,17 @@
         || agentField !== target.password || identityField !== target.username) return false;
   }
 
-  const field = requestId !== null ? agentField : inline ? globalThis.__enpassFillTarget
-    : inputs.find(isEligiblePassword);
+  const automatic = inline === "automatic";
+  const pair = automatic ? globalThis.__enpassAutomaticPair?.() : inline && globalThis.__enpassPair;
+  function selectedField() {
+    if (automatic) return pair?.password;
+    if (requestId !== null) return agentField;
+    if (inline) return globalThis.__enpassFillTarget;
+    return inputs.find(isEligiblePassword);
+  }
+  const field = selectedField();
   if (!field) return false;
-  if (inline && (!field.isConnected || field.getRootNode({ composed: true }) !== document
+  if (inline && !automatic && (!field.isConnected || field.getRootNode({ composed: true }) !== document
       || field.type !== globalThis.__enpassFillTargetType || !canFill(field))) return false;
 
   const usernameOnly = inline && (field.type === "email" || field.type === "text");
@@ -82,7 +89,6 @@
   const formInputs = inline && passwordField?.form ? Array.from(passwordField.form.elements)
     .filter((element) => element instanceof HTMLInputElement) : inputs;
   const usernameField = usernameOnly ? field : precedingUsername(formInputs, field);
-  const pair = inline && globalThis.__enpassPair;
   if (pair && (pair.identity !== usernameField || pair.password !== passwordField
       || pair.form !== passwordField.form || !usernameField.isConnected)) return false;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
@@ -90,9 +96,12 @@
   for (const [input, value] of [[usernameField, username], [passwordField, password]]) {
     if (!input) continue;
     if (!input.isConnected || !canFill(input)) return false;
+    if (input === passwordField && (input.type !== "password" || (pair && input.form !== pair.form))) return false;
+    if (automatic && input.value) return false;
     setValue.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  if (automatic && !formInputs.includes(document.activeElement)) passwordField.focus();
   return true;
 })

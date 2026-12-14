@@ -38,6 +38,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Username and password autofill
 
+- [ ] On a focused, visible sign-in page in a normal full-browser tab, automatically fill one empty username and current-password pair for a single exact origin match from an unlocked, paired Enpass vault. A configured PIN does not disable filling while unlocked. Leave submission to the user. Never overwrite typing or fill replaced fields, a different document, a private window, automation or Agent tabs (`logins_check.py::check_automatic`, `fill.test.js`).
+
 - [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show the Enpass GUI app mark (white E and violet dot) inside the field, with 8 CSS pixels between the mark and the right edge when space permits. This includes fields inside open shadow roots and modal dialogs. A screenshot must demonstrate the focused field and its icon.
 - [x] A trusted click on the in-field icon opens the existing native account picker. Page-script clicks must not open it.
 - [x] Open the native list, including **Use a passkey** when available, directly below the field that opened it. If there is not enough room below, open it just above the field. Keep the address-bar key's picker at the right below the toolbar.

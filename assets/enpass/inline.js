@@ -68,7 +68,49 @@
         return { identity, password, form };
       }
 
+      function emptyLoginPair() {
+        if (doc.visibilityState !== "visible" || !doc.hasFocus()) return null;
+        const passwords = Array.from(doc.querySelectorAll('input[type="password" i]')).filter(exposed);
+        if (passwords.length !== 1) return null;
+        const pair = loginPair(passwords[0].form);
+        if (!pair || pair.identity.value || pair.password.value) return null;
+        if (new URL(pair.form.action, doc.baseURI).origin !== self.origin) return null;
+        return pair;
+      }
+
+      function watchForLogin() {
+        let requested = false;
+        const observer = new MutationObserver(consider);
+        function consider() {
+          if (requested) return;
+          const pair = emptyLoginPair();
+          if (!pair) return;
+          requested = true;
+          observer.disconnect();
+          globalThis.__enpassAutomaticPair = () => {
+            const current = emptyLoginPair();
+            return current?.identity === pair.identity && current.password === pair.password
+              && current.form === pair.form ? pair : null;
+          };
+          postMessage({
+            type: "auto_fill", document_id: globalThis.__enpassDocument, document_origin: self.origin,
+          });
+        }
+        observer.observe(doc, { subtree: true, childList: true, attributes: true,
+          attributeFilter: ["type", "hidden", "disabled", "readonly", "autocomplete"] });
+        addEventListener("focus", consider, true);
+        doc.addEventListener("visibilitychange", consider);
+        consider();
+      }
+
+      globalThis.__enpassReady?.then(() => {
+        if (!globalThis.__enpassAutomatic) return;
+        if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", watchForLogin, { once: true });
+        else watchForLogin();
+      });
+
       function capturePickerTarget(input) {
+        globalThis.__enpassAutomaticPair = null;
         const pair = input.type === "password" ? null : loginPair(input.form);
         const combined = pair?.identity === input;
         globalThis.__enpassFillTarget = combined ? pair.password : input;

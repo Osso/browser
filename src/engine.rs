@@ -665,6 +665,9 @@ struct BoundPasskeyMessage {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum PasskeyMessage {
+    AutoFill {
+        document_origin: String,
+    },
     OpenLogins {
         document_origin: String,
         field_bounds: CssFieldBounds,
@@ -767,6 +770,8 @@ impl LoginOperation {
 
 #[derive(Default)]
 struct ViewPasskeys {
+    automatic: bool,
+    automatic_task: Option<glib::JoinHandle<()>>,
     committed_origin: Option<String>,
     document_id: Option<String>,
     pending: Option<PendingPasskey>,
@@ -777,6 +782,9 @@ struct ViewPasskeys {
 
 impl ViewPasskeys {
     fn cancel_logins(&mut self) {
+        if let Some(task) = self.automatic_task.take() {
+            task.abort();
+        }
         if let Some(operation) = self.logins.take() {
             operation.task.abort();
         }
@@ -865,8 +873,10 @@ fn bind_passkey_document(
         },
     );
     let id = serde_json::Value::String(id);
-    let source =
-        format!("globalThis.__enpassDocument = {id}; globalThis.__enpassBind?.(); void 0;");
+    let automatic = passkeys.automatic;
+    let source = format!(
+        "globalThis.__enpassDocument = {id}; globalThis.__enpassAutomatic = {automatic}; globalThis.__enpassBind?.(); void 0;"
+    );
     view.evaluate_javascript(
         &source,
         Some(ENPASS_WORLD),
@@ -885,8 +895,10 @@ fn connect_enpass(
     web_view: &WebView,
     router: &PasskeyRouter,
     events: &UnboundedSender<Event>,
+    automatic: bool,
 ) -> ViewPasskeyState {
     let state = ViewPasskeyState::default();
+    state.borrow_mut().automatic = automatic;
     let navigation = state.clone();
     let documents = router.clone();
     connect_passkey_messages(web_view, router, events.clone());
@@ -971,6 +983,10 @@ fn route_passkey_message(
         return;
     };
     match message.message {
+        PasskeyMessage::AutoFill { document_origin } => {
+            start_automatic_fill(&state, &view, &document_origin);
+            respond(serde_json::json!({}));
+        }
         PasskeyMessage::Capabilities { document_origin } => {
             let eligible = matches_document(&state, &view, &document_origin);
             glib::MainContext::default().spawn_local(async move {
@@ -1160,6 +1176,43 @@ fn passkey_reply(
     value
 }
 
+fn start_automatic_fill(state: &ViewPasskeyState, view: &WebView, origin: &str) {
+    let mut state = state.borrow_mut();
+    if !state.automatic || state.automatic_task.is_some() || state.logins.is_some() {
+        return;
+    }
+    let Some(binding) = state.login_binding(view).filter(|b| b.origin == origin) else {
+        return;
+    };
+    let view = view.downgrade();
+    state.automatic_task = Some(glib::MainContext::default().spawn_local(async move {
+        let LoginBinding { origin, document } = binding;
+        let reply = enpass::request_automatic_fill(&origin, &document).await;
+        let credentials = match reply {
+            Ok(Some(enpass::PasswordReply::Password(login))) => login,
+            Ok(_) => return,
+            Err(error) => return log::warn!("Enpass automatic login: {error:#}"),
+        };
+        let Some(view) = view.upgrade() else { return };
+        if in_committed_origin(Some(&origin), view.uri().as_deref().unwrap_or_default()) {
+            evaluate_login_fill(
+                &view,
+                &origin,
+                &document,
+                credentials.into_json_argument(),
+                FillTarget::Automatic,
+            )
+            .await;
+        }
+    }));
+}
+
+enum FillTarget {
+    Toolbar,
+    Inline,
+    Automatic,
+}
+
 const LOGIN_FILL_BODY: &str = concat!(
     "return ",
     include_str!("../assets/enpass/fill.js"),
@@ -1245,7 +1298,7 @@ async fn fill_selected_login(
             &binding.origin,
             &binding.document,
             account.username_argument(),
-            true,
+            FillTarget::Inline,
         )
         .await;
     }
@@ -1287,7 +1340,11 @@ async fn request_login_fill(
         &origin,
         &document_id,
         credentials.into_json_argument(),
-        inline,
+        if inline {
+            FillTarget::Inline
+        } else {
+            FillTarget::Toolbar
+        },
     )
     .await
 }
@@ -1297,14 +1354,18 @@ async fn evaluate_login_fill(
     origin: &str,
     document_id: &str,
     login: enpass::SecretString,
-    inline: bool,
+    target: FillTarget,
 ) -> LoginFillOutcome {
     let evaluation = {
         let args = glib::VariantDict::new(None);
         args.insert("origin", origin);
         args.insert("documentId", document_id);
-        // WPE's JavaScript argument dictionary accepts numbers, not GVariant booleans.
-        args.insert("inline", i32::from(inline));
+        let mode = match target {
+            FillTarget::Toolbar => "",
+            FillTarget::Inline => "inline",
+            FillTarget::Automatic => "automatic",
+        };
+        args.insert("inline", mode);
         args.insert("login", login.as_str());
         view.call_async_javascript_function_future(
             LOGIN_FILL_BODY,
@@ -2373,7 +2434,18 @@ impl OpenHooks {
         let passkeys = if self.ephemeral() {
             ViewPasskeyState::default()
         } else {
-            connect_enpass(tab, &web_view, &self.passkey_router, &self.events)
+            #[cfg(feature = "containers")]
+            let automatic = crate::APP_ID == "browser"
+                && self.container.as_deref() != Some(crate::containers::AGENT_CONTAINER);
+            #[cfg(not(feature = "containers"))]
+            let automatic = false;
+            connect_enpass(
+                tab,
+                &web_view,
+                &self.passkey_router,
+                &self.events,
+                automatic,
+            )
         };
         let page_context_menu =
             page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);

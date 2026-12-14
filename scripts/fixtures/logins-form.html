@@ -26,6 +26,7 @@
     <div class="overlay"></div>
   </div>
   <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Log in</button>
 </form>
 <iframe hidden srcdoc='<input id="child-pass" type="password">'></iframe>
 <p id="proof">Waiting for credentials</p>
@@ -36,6 +37,11 @@
   const proof = document.querySelector('#proof');
   const frame = document.querySelector('iframe');
   const events = [];
+  username.form.noValidate = true;
+  username.form.addEventListener('submit', event => {
+    event.preventDefault();
+    proof.textContent = 'Submitted by Enter';
+  });
   const expectedPassword = location.search === '?escaped' ? 'fake-rp-secret-"\\-\0🗝' : 'test-rp-password';
   let setterCalls = 0;
   let bridgeEvents = 0;

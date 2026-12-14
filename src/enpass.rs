@@ -334,6 +334,10 @@ enum LoginRequest<'a> {
         ticket: &'a str,
         id: &'a str,
     },
+    AutoFill {
+        origin: &'a str,
+        document: &'a str,
+    },
     AgentFill {
         origin: &'a str,
         document: &'a str,
@@ -446,6 +450,10 @@ pub async fn request_picker_fill(
         id,
     })
     .await
+}
+
+pub async fn request_automatic_fill(origin: &str, document: &str) -> Result<Option<PasswordReply>> {
+    request(&LoginRequest::AutoFill { origin, document }).await
 }
 
 pub async fn request_agent_fill(

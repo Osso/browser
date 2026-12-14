@@ -182,6 +182,22 @@ test('combined selection rejects a replaced identity and survives a controlled i
   assert.equal(password.value, '');
 });
 
+test('automatic delivery never overwrites typing or a retyped password field', () => {
+  const form = {};
+  const identity = new Input('email', form);
+  const password = new Input('password', form);
+  const fixture = page([identity, password]);
+  fixture.context.__enpassAutomaticPair = () => ({ identity, password, form });
+  identity.value = 'typing';
+  assert.equal(fixture.run({ inline: 'automatic' }), false);
+  assert.equal(identity.value, 'typing');
+  assert.equal(password.value, '');
+  identity.value = '';
+  identity.dispatchEvent = () => { password.type = 'text'; };
+  assert.equal(fixture.run({ inline: 'automatic' }), false);
+  assert.equal(password.value, '');
+});
+
 test('inline password selection fills only its preceding same-form username and target', () => {
   const form = {};
   const otherFormUsername = new Input('text', {});

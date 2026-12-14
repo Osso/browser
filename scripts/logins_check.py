@@ -73,7 +73,10 @@ class EnpassRequest(socketserver.StreamRequestHandler):
         self.request.settimeout(12)
         (size,) = struct.unpack("<I", self.rfile.read(4))
         request = json.loads(self.rfile.read(size))
-        self.server.received.put(request)
+        if request["type"] == "auto_fill":
+            self.server.automatic.put(request)
+        else:
+            self.server.received.put(request)
         reply = self.reply(request)
         if reply is None:
             assert self.rfile.read(1) == b"", "browser did not close the socket"
@@ -97,7 +100,11 @@ class EnpassRequest(socketserver.StreamRequestHandler):
                     "ticket": self.server.ticket,
                 }
             return {"type": "logins", "accounts": ACCOUNTS}
-        assert request["type"] == "picker_fill" and request["id"] == "rp", request
+        if request["type"] == "auto_fill":
+            if mode != "automatic":
+                return {"type": "denied"}
+        else:
+            assert request["type"] == "picker_fill" and request["id"] == "rp", request
         if mode == "hold":
             return None
         if mode == "approval":
@@ -115,6 +122,7 @@ class FakeEnpass(socketserver.ThreadingUnixStreamServer):
         self.mode = "available"
         self.ticket = None
         self.received = Queue()
+        self.automatic = Queue()
         self.cancelled = Queue()
         self.approved = threading.Event()
         super().__init__(str(path), EnpassRequest)
@@ -314,6 +322,18 @@ def check_username(seat, origin, fake, *, above=False):
     assert fake.received.empty(), "username-only selection requested a password"
 
 
+def check_automatic(seat, origin, fake):
+    fake.mode = "automatic"
+    navigate(seat, origin + "/logins-form.html?escaped")
+    check_filled_page(seat, "automatic-filled-before-enter")
+    request = fake.automatic.get(timeout=5)
+    assert request["origin"] == origin and request["document"]
+    assert fake.received.empty() and fake.automatic.empty()
+    seat.key("Return")
+    wait_text(seat, "submitted-on-enter", "Submitted by Enter")
+    fake.mode = "available"
+
+
 def check_combined(seat, origin, fake):
     navigate(seat, origin + "/logins-form.html?escaped")
     field = focus_inline_field(seat, "Username", "combined", "Login fixture")
@@ -419,6 +439,7 @@ def check_fake(seat, origin, *, shadow_modal_only=False):
         if shadow_modal_only:
             check_shadow_modal(seat, origin, fake)
             return
+        check_automatic(seat, origin, fake)
         check_inline(seat, origin, fake)
         check_fill(seat, origin, fake)
         check_cancellation(seat, origin, fake, "escape", lambda: seat.key("Escape"))
