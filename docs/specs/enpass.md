@@ -38,12 +38,12 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Username and password autofill
 
-- [ ] On a focused, visible sign-in page in a normal full-browser tab, automatically fill one empty username and current-password pair for a single exact origin match from an unlocked, paired Enpass vault. A configured PIN does not disable filling while unlocked. Leave submission to the user. Never overwrite typing or fill replaced fields, a different document, a private window, automation or Agent tabs (`logins_check.py::check_automatic`, `fill.test.js`).
+- [x] On a focused, visible sign-in page in a normal full-browser tab, automatically fill one empty username and current-password pair for a single exact origin match from an unlocked, paired Enpass vault. A configured PIN does not disable filling while unlocked. Leave submission to the user. Never overwrite typing or fill replaced fields, a different document, a private window, automation or Agent tabs (`logins_check.py::check_automatic`, `fill.test.js`).
 
 - [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show the Enpass GUI app mark (white E and violet dot) inside the field, with 8 CSS pixels between the mark and the right edge when space permits. This includes fields inside open shadow roots and modal dialogs. A screenshot must demonstrate the focused field and its icon.
 - [x] A trusted click on the in-field icon opens the existing native account picker. Page-script clicks must not open it.
 - [x] Open the native list, including **Use a passkey** when available, directly below the field that opened it. If there is not enough room below, open it just above the field. Keep the address-bar key's picker at the right below the toolbar.
-- [ ] On a combined sign-in form, selecting an account from the username or email field fills both original fields. Keep the picker anchored to the clicked field. Do not pair it with a new password, a different form or a replacement field (`logins_check.py::check_combined`).
+- [x] On a combined sign-in form, selecting an account from the username or email field fills both original fields. Keep the picker anchored to the clicked field. Do not pair it with a new password, a different form or a replacement field (`logins_check.py::check_combined`).
 - [x] For a username or email step without a matching password field, use the metadata-only `logins` request. Selecting an account fills the targeted field without pairing, displaying a pairing code, or requesting a password.
 - [x] For a manual password step, only a native account row selection may request its password. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
 

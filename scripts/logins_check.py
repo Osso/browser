@@ -26,11 +26,14 @@ from queue import Queue
 
 from enpass_check import (
     ENPASS,
+    PROMPT_REGION,
     TARGET,
     click_prompt_button,
     click_word,
     focus,
     prepare_vault,
+    text_positions,
+    wait_prompt,
     wait_text,
 )
 from layout import (
@@ -541,12 +544,12 @@ def check_pairing(seat, origin, name):
     image = open_real_picker(seat, f"{name}-browser-code")
     code = pairing_code(ocr(image, POPUP))
     select_real_account(seat, image)
-    focus(seat, "enpass-gui")
-    prompt = wait_text(seat, f"{name}-enpass-prompt", "PAIR BROWSER")
-    text = seat.text(prompt)
-    assert origin in text, prompt
-    assert pairing_code(text) == code, f"pairing code differs: {prompt}"
-    click_prompt_button(seat, prompt, "Pair and fill", "85x22+747+440", (790, 451))
+    prompt = wait_prompt(
+        seat, f"{name}-enpass-prompt", origin, "PAIR BROWSER", code=code.lower()
+    )
+    (deny,) = text_positions(prompt, "Deny", PROMPT_REGION)
+    y = deny[1] - 53
+    click_prompt_button(seat, prompt, "Pair and fill", f"85x22+747+{y - 11}", (790, y))
     focus(seat, "browser")
     check_filled_page(seat, f"{name}-paired-and-filled")
 
