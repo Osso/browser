@@ -50,6 +50,7 @@ pub(super) fn execute(
         Some("browser-cli-upload"),
         None,
     );
+    let allowed = allowed.to_owned();
     glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = pending
             .await
@@ -57,7 +58,7 @@ pub(super) fn execute(
             .and_then(|v| v.to_json(0))
             .and_then(|s| serde_json::from_str::<String>(&s).ok())
             .ok_or_else(|| "unavailable".to_owned())
-            .and_then(|s| checked_reply(s, allowed));
+            .and_then(|s| checked_reply(s, &allowed));
         super::answer(&reply, result);
     });
 }
