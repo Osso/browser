@@ -7,7 +7,7 @@
 //! The GPUI thread talks to it with [`Command`]s and receives [`Event`]s;
 //! neither side polls the other.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -2415,8 +2415,8 @@ fn connect_signals(
     connect_navigation_signals(tab, web_view, events, private);
     if !private {
         session_history::connect_history_signals(tab, web_view, events);
-        inline_favicon::connect(tab, web_view, events);
     }
+    connect_favicon_signals(tab, web_view, events, private);
     connect_state_signals(tab, web_view, events);
     tab_unload::connect_capture_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
@@ -2470,9 +2470,6 @@ fn connect_navigation_signals(
         ) {
             send_navigation(tab, web_view, &tx);
         }
-        if event == wpe_webkit::LoadEvent::Finished {
-            restore_cached_favicon(tab, web_view, &tx);
-        }
     });
 }
 
@@ -2489,12 +2486,34 @@ fn connect_state_signals(tab: TabId, web_view: &WebView, events: &UnboundedSende
     web_view.connect_is_muted_notify(move |web_view| {
         send_audio(tab, web_view, &tx);
     });
-    let tx = events.clone();
-    web_view.connect_page_icons_notify(move |web_view| {
-        send_favicon(tab, web_view, &tx);
-    });
     send_loading(tab, web_view, events);
     send_audio(tab, web_view, events);
+}
+
+fn connect_favicon_signals(
+    tab: TabId,
+    web_view: &WebView,
+    events: &UnboundedSender<Event>,
+    private: bool,
+) {
+    // The native icon request can finish after the page has selected an inline icon.
+    let inline = Rc::new(Cell::new(false));
+    if !private {
+        inline_favicon::connect(tab, web_view, events, inline.clone());
+    }
+    let tx = events.clone();
+    let active = inline.clone();
+    web_view.connect_load_changed(move |view, event| match event {
+        wpe_webkit::LoadEvent::Committed => active.set(false),
+        wpe_webkit::LoadEvent::Finished => restore_cached_favicon(tab, view, &tx, active.clone()),
+        _ => {}
+    });
+    let tx = events.clone();
+    web_view.connect_page_icons_notify(move |view| {
+        if !inline.get() {
+            send_favicon(tab, view, &tx);
+        }
+    });
     send_favicon(tab, web_view, events);
 }
 
@@ -2536,7 +2555,12 @@ fn send_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>)
     send_event(events, Event::Favicon { tab, uri, png });
 }
 
-fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+fn restore_cached_favicon(
+    tab: TabId,
+    web_view: &WebView,
+    events: &UnboundedSender<Event>,
+    inline: Rc<Cell<bool>>,
+) {
     // WebKit may not restore page-icons when returning to a cached page.
     let Some(uri) = web_view.uri() else {
         return;
@@ -2556,7 +2580,7 @@ fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSend
         let Some(view) = web_view.upgrade() else {
             return;
         };
-        if view.uri().as_ref() != Some(&uri) {
+        if inline.get() || view.uri().as_ref() != Some(&uri) {
             return;
         }
         // Prefer the current property if WebKit has supplied an icon meanwhile.

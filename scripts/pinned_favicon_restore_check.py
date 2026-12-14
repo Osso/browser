@@ -1,233 +1,127 @@
-"""Check that a pinned tab keeps its saved icon across a URL-only change and restart.
-
-Run: python scripts/pinned_favicon_restore_check.py OUT [--binary PATH]
-"""
+"""Check a pinned icon against a late native lookup, URL change and lazy restart."""
 
 import argparse
-import base64
-from collections import Counter
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import io
 import json
+from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Lock, Thread
-import time
+from threading import Event, Thread
 
 from PIL import Image
 
-from favicon_replacement_check import raster_data, wait_for_painted_icon
-from layout import ROOT
+from favicon_replacement_check import (
+    PageHandler,
+    REPLACEMENT,
+    raster_data,
+    wait_for_painted_icon,
+    wait_for_pixels,
+)
+from layout import FIRST_PINNED_TILE, ROOT
 from seat import Seat
-from session_check import close_window, profile_env, session_path
-from session_store import read_session
+from session_check import (
+    close_window,
+    profile_env,
+    session_path,
+    wait_until,
+    window_state,
+)
 
-COLOR = (24, 96, 232)
-ICON = "data:image/png;base64," + raster_data(COLOR, "PNG")
 
-
-class Handler(BaseHTTPRequestHandler):
+class Handler(PageHandler):
     def do_GET(self):
-        counts = self.server.counts
-        with self.server.lock:
-            counts[self.path.split("?")[0].split("#")[0]] += 1
-        if self.path == "/checked":
-            self.server.icon_checked.wait(timeout=25)
-            return self.respond("text/plain", b"", 204)
-        if self.path == "/changed-checked":
-            self.server.changed_checked.wait(timeout=25)
-            return self.respond("text/plain", b"", 204)
-        if self.path == "/pin.html":
-            return self.respond(
-                "text/html; charset=utf-8",
-                f"""<!doctype html><title>Pinned restore</title>
-<link rel="icon" type="image/png" href="{ICON}">
-<script>window.addEventListener('load', async () => {{
-  await fetch('/checked');
-  history.replaceState(null, '', '/changed.html#/route');
-  await fetch('/changed-checked');
-}});</script><p>Pinned fixture</p>""".encode(),
-            )
-        if self.path == "/other.html":
-            return self.respond(
-                "text/html", b"<!doctype html><title>Other</title><p>Other</p>"
-            )
-        if self.path == "/changed.html":
-            return self.respond(
+        if self.path == "/favicon.ico":
+            self.server.requested.set()
+            self.server.release.wait(timeout=20)
+            self.send_error(404)
+            self.server.finished.set()
+        elif self.path == "/select":
+            self.server.requested.wait(timeout=10)
+            self.respond("text/plain", b"ok")
+        elif self.path == "/route":
+            self.server.finished.wait(timeout=20)
+            self.respond("text/plain", b"ok")
+        elif self.path == "/other":
+            self.respond("text/html", b"<title>Other</title>")
+        else:
+            self.server.pin_requests.append(self.path)
+            self.respond(
                 "text/html",
-                b"<!doctype html><title>Changed</title><p>Changed</p>",
+                f"""<!doctype html><title>Pin</title>
+<script>onload = async () => {{
+    await fetch('/select');
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    icon.href = 'data:image/png;base64,{raster_data(REPLACEMENT, "PNG")}';
+    document.head.append(icon);
+    await fetch('/route');
+    history.replaceState(null, '', '/changed#/route');
+}};</script>""".encode(),
             )
-        return self.send_error(404)
-
-    def respond(self, content_type, body, status=200):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_args):
-        pass
 
 
-def pin_tab(profile):
-    return next(
-        tab
-        for tab in read_session(session_path(profile))["windows"][0]["tabs"]
-        if tab["pinned"]
-    )
+def restored_blue_pin(seat):
+    x, y = FIRST_PINNED_TILE
+    with Image.open(seat.screenshot("restored-pin")) as image:
+        red, green, blue = image.convert("RGB").getpixel((x, y))
+    # Unloaded tiles are dimmed. The globe and background are neutral.
+    return blue > green + 40 and green > red + 15
 
 
-def icon_matches(profile, key):
-    icon = session_path(profile).parent / "session-icons" / f"{key}.png"
-    with Image.open(icon) as image:
-        colors = image.convert("RGB").getcolors(32 * 32) or []
-    return any(color == COLOR and count >= 32 * 32 * 0.9 for count, color in colors)
-
-
-def wait_until(predicate, message, timeout=15):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            if result := predicate():
-                return result
-        except (FileNotFoundError, IndexError, KeyError, StopIteration, OSError):
-            pass
-        time.sleep(0.1)
-    raise AssertionError(message)
-
-
-def wait_saved_icon(profile, expected_url):
-    def saved():
-        tab = pin_tab(profile)
-        if tab["pinned"] and tab["url"] == expected_url and tab.get("favicon_key"):
-            key = tab["favicon_key"]
-            return key if icon_matches(profile, key) else None
-        return None
-
-    return wait_until(
-        saved, f"pinned icon not saved for {expected_url}; see {session_path(profile)}"
-    )
-
-
-def check(out, binary):
+def check(out, binary, server):
     profile = out / "profile"
-    initial = session_path(profile)
-    initial.parent.mkdir(parents=True, exist_ok=True)
-    image_bytes = base64.b64decode(ICON.split(",", 1)[1])
-    assert Image.open(io.BytesIO(image_bytes)).getpixel((0, 0)) == COLOR
+    session = session_path(profile)
+    session.parent.mkdir(parents=True, exist_ok=True)
+    origin = f"http://127.0.0.1:{server.server_port}"
+    pin = dict(id=1, panel="tabs", pinned=True, url=origin + "/pin", title="Pin")
+    other = dict(id=2, panel="tabs", url=origin + "/other", title="Other")
+    window = dict(
+        active_panel="tabs",
+        active_tab=1,
+        panels=[dict(id="tabs", active_tab=1)],
+        tabs=[pin, other],
+    )
+    session.write_text(json.dumps({"windows": [window]}))
+    changed = origin + "/changed#/route"
+    with Seat([str(binary)], out / "before", env=profile_env(profile), scale=1) as seat:
+        seat.wait_for_window("browser")
+        key = wait_for_pixels(session, pin["url"], REPLACEMENT, "inline")
+        wait_for_painted_icon(seat, REPLACEMENT, "inline")
+        assert server.requested.is_set(), "no native icon request"
+        server.release.set()
+        assert wait_for_pixels(session, changed, REPLACEMENT, "changed") == key
+        wait_for_painted_icon(seat, REPLACEMENT, "changed")
+        seat.key("Tab", ("ctrl",))
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        server.counts = Counter()
-        server.lock = Lock()
-        server.icon_checked = Event()
-        server.changed_checked = Event()
-        Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            origin = f"http://127.0.0.1:{server.server_port}"
-            pin_url = origin + "/pin.html"
-            changed_url = origin + "/changed.html#/route"
-            other_url = origin + "/other.html"
-            initial.write_text(
-                json.dumps(
-                    {
-                        "windows": [
-                            {
-                                "active_panel": "tabs",
-                                "active_tab": 1,
-                                "panels": [{"id": "tabs", "active_tab": 1}],
-                                "tabs": [
-                                    {
-                                        "id": 1,
-                                        "panel": "tabs",
-                                        "pinned": True,
-                                        "url": pin_url,
-                                        "title": "Pinned restore",
-                                    }
-                                ],
-                            }
-                        ]
-                    }
-                )
-            )
-            with Seat(
-                [str(binary)], out / "before", env=profile_env(profile), scale=1
-            ) as seat:
-                seat.wait_for_window("browser")
-                key = wait_saved_icon(profile, pin_url)
-                wait_for_painted_icon(seat, COLOR, "initial-pin")
-                server.icon_checked.set()
-                wait_until(
-                    lambda: (
-                        pin_tab(profile)["url"] == changed_url
-                        and pin_tab(profile)["favicon_key"] == key
-                    ),
-                    "replaceState did not save the new URL with the same icon key",
-                )
-                wait_for_painted_icon(seat, COLOR, "route-changed-pin")
-                assert icon_matches(profile, key), (
-                    "saved icon changed after route change"
-                )
-                assert (
-                    server.counts["/pin.html"] == 1
-                    and not server.counts["/changed.html"]
-                ), f"route change reloaded the pin: {dict(server.counts)}"
-                server.changed_checked.set()
+        def other_active():
+            saved = window_state(profile)
+            return saved["active_tab"] == saved["tabs"][1]["id"]
 
-                seat.key("t", ("ctrl",))
-                seat.navigate(other_url)
-                window = read_session(session_path(profile))["windows"][0]
-                other = next(
-                    tab
-                    for tab in window["tabs"]
-                    if tab["url"] == other_url and not tab["pinned"]
-                )
-                wait_until(
-                    lambda: (
-                        read_session(session_path(profile))["windows"][0]["active_tab"]
-                        == other["id"]
-                        and pin_tab(profile)["favicon_key"] == key
-                    ),
-                    "the other tab did not become active with the pin icon intact",
-                )
-                wait_for_painted_icon(seat, COLOR, "inactive-pin")
-                before_restart = dict(server.counts)
-                close_window(seat)
-
-            with Seat(
-                [str(binary)], out / "after", env=profile_env(profile), scale=1
-            ) as seat:
-                seat.wait_for_window("browser")
-                wait_for_painted_icon(seat, COLOR, "restored-unloaded-pin")
-                tab = pin_tab(profile)
-                assert tab["pinned"] and tab["url"] == changed_url, tab
-                assert tab["favicon_key"] == key, (key, tab)
-                assert icon_matches(profile, key), "restored saved icon pixels differ"
-                assert (
-                    dict(server.counts)["/pin.html"]
-                    == before_restart.get("/pin.html", 0)
-                    and not server.counts["/changed.html"]
-                ), (
-                    f"restart reloaded the pin: before={before_restart} "
-                    f"now={dict(server.counts)}"
-                )
-        finally:
-            server.icon_checked.set()
-            server.changed_checked.set()
-            server.shutdown()
-    print(f"PASS pinned icon {key} survived replaceState and unloaded restart")
-
-
-def default_binary():
-    release = ROOT / "target/release/browser"
-    return release if release.is_file() else ROOT / "target/debug/browser"
+        wait_until(other_active, "other tab did not activate")
+        close_window(seat)
+    with Seat([str(binary)], out / "after", env=profile_env(profile), scale=1) as seat:
+        seat.wait_for_window("browser")
+        wait_until(lambda: restored_blue_pin(seat), "unloaded pin lost its blue icon")
+        assert wait_for_pixels(session, changed, REPLACEMENT, "restored") == key
+        assert server.pin_requests == ["/pin"], server.pin_requests
+        close_window(seat)
+    print(
+        "PASS inline pin survived delayed native 404, route change and unloaded restart"
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", type=Path, default=default_binary())
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/browser")
     args = parser.parse_args()
-    check(args.out.resolve(), args.binary.resolve())
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.requested, server.release, server.finished = Event(), Event(), Event()
+        server.pin_requests = []
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            check(args.out.resolve(), args.binary.resolve(), server)
+        finally:
+            server.release.set()
+            server.shutdown()
 
 
 if __name__ == "__main__":

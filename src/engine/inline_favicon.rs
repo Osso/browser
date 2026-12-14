@@ -2,12 +2,19 @@ use super::{Event, TabId, encode_rgba_png, send_event, send_favicon};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::channel::mpsc::UnboundedSender;
 use glib::object::ObjectExt as _;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use wpe_webkit::{LoadEvent, WebView, WebViewExt as _};
 
 const WORLD: &str = "browser-inline-favicon";
 
-pub(super) fn connect(tab: TabId, view: &WebView, events: &UnboundedSender<Event>) {
+pub(super) fn connect(
+    tab: TabId,
+    view: &WebView,
+    events: &UnboundedSender<Event>,
+    active: Rc<Cell<bool>>,
+) {
     let manager = view
         .user_content_manager()
         .expect("WebView content manager");
@@ -25,24 +32,31 @@ pub(super) fn connect(tab: TabId, view: &WebView, events: &UnboundedSender<Event
             return;
         }
         let Some(pixels) = pixels else {
+            active.set(false);
             return send_favicon(tab, &view, &tx);
         };
-        match inline_png(&pixels) {
-            Ok(png) => send_event(
-                &tx,
-                Event::Favicon {
-                    tab,
-                    uri: Some(uri),
-                    png: Some(Arc::new(png)),
-                },
-            ),
-            Err(error) => log::warn!("tab {tab} inline favicon: {error}"),
-        }
+        let png = match inline_png(&pixels) {
+            Ok(png) => png,
+            Err(error) => return log::warn!("tab {tab} inline favicon: {error}"),
+        };
+        active.set(true);
+        send_event(
+            &tx,
+            Event::Favicon {
+                tab,
+                uri: Some(uri),
+                png: Some(Arc::new(png)),
+            },
+        );
     });
     if !manager.register_script_message_handler(&handler, Some(WORLD)) {
         log::error!("could not register inline favicon handler for tab {tab}");
         return;
     }
+    observe_document(tab, view, handler);
+}
+
+fn observe_document(tab: TabId, view: &WebView, handler: String) {
     view.connect_load_changed(move |view, event| {
         if event != LoadEvent::Finished {
             return;
