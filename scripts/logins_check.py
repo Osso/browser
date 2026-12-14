@@ -24,8 +24,6 @@ import time
 from pathlib import Path
 from queue import Queue
 
-from PIL import Image
-
 from enpass_check import (
     ENPASS,
     TARGET,
@@ -38,14 +36,15 @@ from enpass_check import (
 from layout import (
     ADDRESS_RIGHT,
     MENU_BG,
+    PAGE_MIDDLE,
+    ROOT,
     STAR_SIZE,
     STAR_X,
     TOOLBAR_CENTER_Y,
     TOOLBAR_HEIGHT,
-    PAGE_MIDDLE,
-    ROOT,
 )
 from links_check import navigate
+from PIL import Image
 from seat import FIXTURES, Seat, seat_processes, serve_fixtures
 from toolbar_check import icon_brightness, ocr
 
