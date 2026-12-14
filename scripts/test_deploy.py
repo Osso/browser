@@ -220,7 +220,7 @@ class HalcyonDeployTest(unittest.TestCase):
             missing = (
                 root
                 / "target/halcyon-engine/image"
-                / Path(tmp).name
+                / tmp.lstrip("/")
                 / ".local/libexec/browser/halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess"
             )
             missing.unlink()
@@ -266,7 +266,7 @@ class HalcyonDeployTest(unittest.TestCase):
         engine = (
             root
             / "target/halcyon-engine/image"
-            / Path(tmp).name
+            / tmp.lstrip("/")
             / ".local/libexec/browser/halcyon"
         )
         contents = {
