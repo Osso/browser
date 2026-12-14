@@ -6,16 +6,15 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 
-from PIL import Image
-
 from favicon_replacement_check import (
-    PageHandler,
     REPLACEMENT,
+    PageHandler,
     raster_data,
     wait_for_painted_icon,
     wait_for_pixels,
 )
 from layout import FIRST_PINNED_TILE, ROOT
+from PIL import Image
 from seat import Seat
 from session_check import (
     close_window,
@@ -71,14 +70,20 @@ def check(out, binary, server):
     session = session_path(profile)
     session.parent.mkdir(parents=True, exist_ok=True)
     origin = f"http://127.0.0.1:{server.server_port}"
-    pin = dict(id=1, panel="tabs", pinned=True, url=origin + "/pin", title="Pin")
-    other = dict(id=2, panel="tabs", url=origin + "/other", title="Other")
-    window = dict(
-        active_panel="tabs",
-        active_tab=1,
-        panels=[dict(id="tabs", active_tab=1)],
-        tabs=[pin, other],
-    )
+    pin = {
+        "id": 1,
+        "panel": "tabs",
+        "pinned": True,
+        "url": origin + "/pin",
+        "title": "Pin",
+    }
+    other = {"id": 2, "panel": "tabs", "url": origin + "/other", "title": "Other"}
+    window = {
+        "active_panel": "tabs",
+        "active_tab": 1,
+        "panels": [{"id": "tabs", "active_tab": 1}],
+        "tabs": [pin, other],
+    }
     session.write_text(json.dumps({"windows": [window]}))
     changed = origin + "/changed#/route"
     with Seat([str(binary)], out / "before", env=profile_env(profile), scale=1) as seat:
