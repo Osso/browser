@@ -204,28 +204,31 @@ struct TabState {
     site_connection: crate::engine::site_connection::SiteConnection,
 }
 
+fn same_web_origin(previous: &str, next: &str) -> bool {
+    let (Ok(previous), Ok(next)) = (url::Url::parse(previous), url::Url::parse(next)) else {
+        return false;
+    };
+    matches!(previous.scheme(), "http" | "https") && previous.origin() == next.origin()
+}
+
 impl TabState {
-    /// Records the view's committed URL and returns whether it changed. A
-    /// favicon kept for a restored URL is dropped once the view leaves it;
-    /// a new URL also drops page-specific state from the previous page.
     fn commit_uri(&mut self, uri: String) -> bool {
-        if self
-            .retain_favicon_for
-            .as_ref()
-            .is_some_and(|saved| saved != &uri)
-        {
+        if self.url == uri {
+            return false;
+        }
+        // A history update can change the URL without another icon notification.
+        // Keep the displayed icon and its session key together until WebKit replaces them.
+        let icon_url = self.retain_favicon_for.as_deref().unwrap_or(&self.url);
+        if icon_url != uri && !same_web_origin(icon_url, &uri) {
             self.retain_favicon_for = None;
             self.favicon = None;
-        }
-        let changed = self.url != uri;
-        if changed {
-            self.adornments.clear_title_idle();
-            self.clear_media_playback();
             self.cached_favicon = None;
-            self.session_history = None;
         }
+        self.adornments.clear_title_idle();
+        self.clear_media_playback();
+        self.session_history = None;
         self.url = uri;
-        changed
+        true
     }
 }
 
@@ -1719,6 +1722,26 @@ mod tests {
         assert!(moved.favicon.is_none() && moved.retain_favicon_for.is_none());
         assert!(moved.cached_favicon.is_none() && moved.session_history.is_none());
         assert!(!moved.media_paused);
+    }
+
+    #[test]
+    fn favicon_and_cache_key_follow_routes_but_not_other_origins() {
+        for destination in [
+            "https://a.test:444/",
+            "http://a.test/",
+            "https://b.test/",
+            "about:config",
+        ] {
+            let mut tab = restored("https://a.test/");
+            tab.retain_favicon_for = None;
+            let key = tab.cached_favicon.clone();
+            assert!(tab.commit_uri("https://a.test/app?tab=1#/home".into()));
+            assert_eq!(tab.cached_favicon, key);
+            assert!(tab.favicon.is_some());
+            assert!(tab.session_history.is_none());
+            assert!(tab.commit_uri(destination.into()));
+            assert!(tab.favicon.is_none() && tab.cached_favicon.is_none());
+        }
     }
 
     #[test]

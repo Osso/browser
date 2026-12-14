@@ -254,6 +254,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
 - [x] Middle-click closes a row; the close button appears on hover and closes a row (`smoke.py`: "middle-click closes a tab"; `sidebar_check.py`: `close_button`, `close_parents`)
 - [x] Drag a tree tab into the pinned grid above the tree; its favicon tile selects the page (`sidebar_check.py`: `pin`)
+- [ ] A pinned page that changes its path or fragment with `history.replaceState` keeps its favicon on the tile and in the saved session. Restarting with the pin inactive shows the icon without fetching the page (`pinned_favicon_restore_check.py`).
 - [x] When the page replaces its SVG favicon with an inline JPEG and changes the fragment from `#/` to `#/login`, the same pinned tile shows the JPEG. The saved tab references both the updated URL and the matching icon (`favicon_replacement_check.py`).
 - [x] Show the top document’s percent-encoded `data:image/svg+xml,` favicon on a pinned tab, including on a URL with a fragment (`favicon_replacement_check.py`).
 - [x] When the top document inserts and then replaces an inline PNG favicon after load, the same pinned tile shows first the red icon and then the blue icon without repinning. The saved session points to the matching PNG at each step (`favicon_replacement_check.py`).
