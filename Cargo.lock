@@ -736,6 +736,7 @@ name = "browser"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "base64 0.22.1",
  "chrono",
  "env_logger",
