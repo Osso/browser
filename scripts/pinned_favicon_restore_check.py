@@ -32,10 +32,10 @@ class Handler(BaseHTTPRequestHandler):
             counts[self.path.split("?")[0].split("#")[0]] += 1
         if self.path == "/checked":
             self.server.icon_checked.wait(timeout=25)
-            return self.respond(204, b"")
+            return self.respond("text/plain", b"", 204)
         if self.path == "/changed-checked":
             self.server.changed_checked.wait(timeout=25)
-            return self.respond(204, b"")
+            return self.respond("text/plain", b"", 204)
         if self.path == "/pin.html":
             return self.respond(
                 "text/html; charset=utf-8",
@@ -58,8 +58,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         return self.send_error(404)
 
-    def respond(self, status, body):
+    def respond(self, content_type, body, status=200):
         self.send_response(status)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
