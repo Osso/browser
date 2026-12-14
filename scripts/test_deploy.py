@@ -149,13 +149,13 @@ class AgentDeployTest(unittest.TestCase):
 
 
 class HalcyonDeployTest(unittest.TestCase):
-    EXECUTABLES = {
+    EXECUTABLES = (
         "bin/browser",
         "bin/browser-security-key",
         "halcyon/libexec/wpe-webkit-2.0/WPEWebProcess",
         "halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess",
         "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess",
-    }
+    )
 
     def test_managed_deployment(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,7 +225,10 @@ class HalcyonDeployTest(unittest.TestCase):
             )
             missing.unlink()
             result = subprocess.run(
-                [root / "deploy.sh", "--halcyon"], env=env, capture_output=True
+                [root / "deploy.sh", "--halcyon"],
+                env=env,
+                capture_output=True,
+                check=False,
             )
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertFalse((stage / "request.json").exists())
