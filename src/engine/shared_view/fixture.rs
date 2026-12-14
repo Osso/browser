@@ -26,7 +26,7 @@ fn serve() -> String {
             } else {
                 (
                     "200 OK",
-                    r#"<form><input type=file id=doc onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
+                    r#"<script>console.error('early'); throw new Error('initial exception')</script><form><input type=file id=doc onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
                 )
             };
             write!(socket,"HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
@@ -35,25 +35,28 @@ fn serve() -> String {
     origin
 }
 
+async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<String, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    execute(view, origin, command, tx);
+    for _ in 0..100 {
+        if let Ok(result) = rx.try_recv() {
+            return result;
+        }
+        glib::timeout_future(Duration::from_millis(30)).await;
+    }
+    panic!("page operation timed out")
+}
+
 #[cfg(feature = "panels")]
 async fn attach_dummy(view: &WebView, origin: &str) {
     use crate::shared_tab::upload::Operation;
-    async fn issue(view: &WebView, origin: &str, op: Operation) -> Result<String, String> {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        execute(view, origin, SharedCommand::Upload(op), tx);
-        for _ in 0..100 {
-            if let Ok(result) = rx.try_recv() {
-                return result;
-            }
-            glib::timeout_future(Duration::from_millis(30)).await;
-        }
-        panic!("upload timed out")
-    }
     let prep = Operation::Prepare {
         target: "#doc".into(),
         nonce: "dummy".into(),
     };
-    let ready = issue(view, origin, prep).await.unwrap();
+    let ready = issue(view, origin, SharedCommand::Upload(prep))
+        .await
+        .unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&ready).unwrap(),
         json!({"origin":origin,"multiple":false})
@@ -64,8 +67,17 @@ async fn attach_dummy(view: &WebView, origin: &str) {
         origin: origin.into(),
         files: vec![json!({"name":"dummy.txt","type":"text/plain","data":"YWJj"})],
     };
-    assert_eq!(issue(view, origin, attach()).await.unwrap(), "ok");
-    assert!(issue(view, origin, attach()).await.is_err());
+    assert_eq!(
+        issue(view, origin, SharedCommand::Upload(attach()))
+            .await
+            .unwrap(),
+        "ok"
+    );
+    assert!(
+        issue(view, origin, SharedCommand::Upload(attach()))
+            .await
+            .is_err()
+    );
     assert_eq!(view.title().as_deref(), Some("dummy.txt:3"));
 }
 
@@ -77,6 +89,7 @@ fn shared_document_fixture() {
         let view = fixture_view();
         #[cfg(feature = "panels")]
         super::upload::install(&view.user_content_manager().unwrap());
+        install_runtime(&view);
         let failed = FailedRequests::connect(&view);
         wait_for_load(&view, || view.load_uri(&origin)).await;
         let rows: Value = serde_json::from_str(&failed.snapshot_json()).unwrap();
@@ -84,9 +97,36 @@ fn shared_document_fixture() {
             rows,
             json!([{"url":format!("{origin}/missing"),"status":404,"method":"GET","error":null}])
         );
+        let console = issue(&view, &origin, SharedCommand::RuntimeConsole)
+            .await
+            .unwrap();
+        let errors = issue(&view, &origin, SharedCommand::RuntimeExceptions)
+            .await
+            .unwrap();
+        assert!(console.contains("early"), "{console}");
+        assert!(errors.contains("initial exception"), "{errors}");
+        let other = fixture_view();
+        wait_for_load(&other, || {
+            other.load_html("<title>ordinary</title>", Some(&origin))
+        })
+        .await;
+        assert!(
+            issue(&other, &origin, SharedCommand::RuntimeConsole)
+                .await
+                .is_err()
+        );
         #[cfg(feature = "panels")]
         attach_dummy(&view, &origin).await;
-        wait_for_load(&view, || view.load_html("<title>next</title>", None)).await;
+        wait_for_load(&view, || {
+            view.load_html("<title>next</title>", Some(&origin))
+        })
+        .await;
+        for command in [
+            SharedCommand::RuntimeConsole,
+            SharedCommand::RuntimeExceptions,
+        ] {
+            assert_eq!(issue(&view, &origin, command).await.unwrap(), "[]");
+        }
         assert_eq!(failed.snapshot_json(), "[]");
     });
 }

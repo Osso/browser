@@ -2453,6 +2453,13 @@ impl OpenHooks {
         };
         let page_context_menu =
             page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);
+        #[cfg(feature = "containers")]
+        let agent = self.container.as_deref() == Some(crate::containers::AGENT_CONTAINER);
+        #[cfg(not(feature = "containers"))]
+        let agent = !cfg!(feature = "panels");
+        if agent && !self.ephemeral() {
+            shared_view::install_runtime(&web_view);
+        }
         let failed_requests = failed_requests::FailedRequests::connect(&web_view);
         EngineTab {
             zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),

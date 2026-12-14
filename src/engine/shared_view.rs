@@ -83,6 +83,33 @@ default: throw new Error('unsupported operation');
 }
 "#;
 
+pub(super) fn install_runtime(view: &WebView) {
+    use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
+    if let Some(manager) = view.user_content_manager() {
+        manager.add_script(&UserScript::new(
+            include_str!("../../assets/runtime_capture.js"),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+}
+
+fn read_runtime(view: &WebView, source: &str, reply: SyncSender<Result<String, String>>) {
+    let pending = view.evaluate_javascript_future(source, None, None);
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let rows = pending
+            .await
+            .ok()
+            .and_then(|value| value.to_json(0))
+            .filter(|text| text.starts_with('['))
+            .map(|text| text.to_string())
+            .ok_or_else(|| "unavailable".to_string());
+        answer(&reply, rows);
+    });
+}
+
 /// Execute one page-scoped operation against the supplied WebView only.
 pub(super) fn execute(
     web_view: &WebView,
@@ -112,6 +139,12 @@ pub(super) fn execute(
         ),
         #[cfg(feature = "panels")]
         SharedCommand::Upload(op) => upload::execute(web_view, &committed, op, reply),
+        SharedCommand::RuntimeConsole => {
+            read_runtime(web_view, "globalThis.__browserRuntime('console')", reply)
+        }
+        SharedCommand::RuntimeExceptions => {
+            read_runtime(web_view, "globalThis.__browserRuntime('exceptions')", reply)
+        }
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
         SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),

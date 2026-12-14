@@ -26,6 +26,8 @@ const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum SharedCommand {
     List,
     FailedRequests,
+    RuntimeConsole,
+    RuntimeExceptions,
     #[cfg(feature = "panels")]
     Upload(upload::Operation),
     Url,
@@ -59,6 +61,8 @@ impl fmt::Debug for SharedCommand {
         match self {
             Self::List => formatter.write_str("List"),
             Self::FailedRequests => formatter.write_str("FailedRequests"),
+            Self::RuntimeConsole => formatter.write_str("RuntimeConsole"),
+            Self::RuntimeExceptions => formatter.write_str("RuntimeExceptions"),
             #[cfg(feature = "panels")]
             Self::Upload(_) => formatter.write_str("Upload(<redacted>)"),
             Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
@@ -295,7 +299,9 @@ fn handle_connection(
     let name = request.get("command").and_then(Value::as_str);
     if name == Some("capabilities") && request["tab"] == 0 && request["argument"] == "" {
         let result = capabilities(&stream).to_string();
-        let _ = write_response(&mut stream, Ok(result));
+        if let Err(error) = write_response(&mut stream, Ok(result)) {
+            log::debug!("capability reply failed: {error}");
+        }
         return;
     }
     #[cfg(feature = "panels")]
@@ -424,6 +430,8 @@ fn capabilities(stream: &UnixStream) -> Value {
         "fill",
         "type",
         "failed_requests",
+        "runtime_console",
+        "runtime_exceptions",
     ];
     if cli_peer::is_installed_cli(stream) {
         commands.push("enpass_fill");
@@ -460,6 +468,8 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
     let command = match name {
         "list" => SharedCommand::List,
         "failed_requests" if argument()?.is_empty() => SharedCommand::FailedRequests,
+        "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
+        "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
         "pick_files" | "attach" => return Err("unavailable".into()),
         "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
