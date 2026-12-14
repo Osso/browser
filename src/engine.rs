@@ -28,7 +28,7 @@ use wpe_webkit::{
 pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod cosmetic;
-pub(super) mod failed_requests;
+mod failed_requests;
 mod host_root;
 mod inline_favicon;
 mod page_context_menu;

@@ -102,6 +102,28 @@ impl EngineState {
             }
             return;
         }
+        #[cfg(feature = "panels")]
+        if let SharedCommand::Upload(mut op) = command {
+            use crate::shared_tab::upload::Operation;
+            let state = entry.passkeys.borrow();
+            let Some(document) = state.document_id.as_ref() else {
+                let _ = reply.send(Err("document changed".into()));
+                return;
+            };
+            // A history restore can revive the same JS world after a navigation.
+            let nonce = match &mut op {
+                Operation::Prepare { nonce, .. } | Operation::Attach { nonce, .. } => nonce,
+            };
+            nonce.push_str(document);
+            let origin = state.committed_origin.clone();
+            drop(state);
+            if let Some(origin) = origin {
+                shared_view::execute(&entry.web_view, &origin, SharedCommand::Upload(op), reply);
+            } else {
+                let _ = reply.send(Err("unavailable".into()));
+            }
+            return;
+        }
         let web_view = entry.web_view.downgrade();
         let document = Rc::downgrade(&entry.passkeys);
         glib::MainContext::default().spawn_local(async move {

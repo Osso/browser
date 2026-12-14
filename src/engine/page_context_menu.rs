@@ -184,7 +184,7 @@ pub(super) fn activate_native(item: ContextMenuItem) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver, future::Either};
     use glib::prelude::ObjectExt as _;
@@ -230,7 +230,7 @@ mod tests {
         <input value="editable text">
     "#;
 
-    fn fixture_view() -> WebView {
+    pub(in crate::engine) fn fixture_view() -> WebView {
         let display: Display =
             unsafe { glib::translate::from_glib_full(wpe_display_headless_new()) };
         DisplayExt::connect(&display).expect("connect headless display");
@@ -245,7 +245,7 @@ mod tests {
         web_view
     }
 
-    async fn wait_for_load(view: &WebView, trigger: impl FnOnce()) {
+    pub(in crate::engine) async fn wait_for_load(view: &WebView, trigger: impl FnOnce()) {
         let (tx, rx) = futures::channel::oneshot::channel();
         let tx = std::cell::Cell::new(Some(tx));
         let handler = view.connect_load_changed(move |_, event| {

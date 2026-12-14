@@ -41,6 +41,7 @@ struct Field {
 pub(super) fn available() -> bool {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
         && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && picker::available()
 }
 
 pub(super) fn start(

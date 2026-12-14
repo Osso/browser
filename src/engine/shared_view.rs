@@ -372,6 +372,9 @@ fn capture_viewport(web_view: &WebView, reply: SyncSender<Result<String, String>
 }
 
 #[cfg(test)]
+mod fixture;
+
+#[cfg(test)]
 mod tests {
     use super::{ClickRect, click_point, keyval, origin, page_result};
 
