@@ -73,7 +73,7 @@ def pin_tab(profile):
     return next(
         tab
         for tab in read_session(session_path(profile))["windows"][0]["tabs"]
-        if tab["id"] == 1
+        if tab["pinned"]
     )
 
 
@@ -176,7 +176,11 @@ def check(out, binary):
                 seat.key("t", ("ctrl",))
                 seat.navigate(other_url)
                 window = read_session(session_path(profile))["windows"][0]
-                other = next(tab for tab in window["tabs"] if tab["url"] == other_url)
+                other = next(
+                    tab
+                    for tab in window["tabs"]
+                    if tab["url"] == other_url and not tab["pinned"]
+                )
                 wait_until(
                     lambda: (
                         read_session(session_path(profile))["windows"][0]["active_tab"]
