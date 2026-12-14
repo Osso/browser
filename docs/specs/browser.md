@@ -31,12 +31,7 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 
 ## Automation
 
-### Shared Agent tab requests
-
-- [ ] `capabilities` on tab 0 with an empty argument returns a JSON array of supported command names as text. Do not advertise picker commands on a headless host or to an unregistered caller.
-- [ ] `failed_requests` with an empty argument returns a JSON array of HTTP failures (status ≥400) and network or TLS failures for the current document. Rows have `url` without credentials, query or fragment, `method`, nullable `status` and `error` (`null`, `network` or `tls`). Never include headers or bodies. An empty array means no failures were recorded.
-- [ ] On a desktop Agent tab, the installed CLI sends `pick_files` with tab, browser instance and JSON argument `{"target":"#file"}`. Show the destination origin in trusted UI. Only the user selects files. The response is JSON text `{"files":["opaque-id"],"expiresInMs":30000}`. No local paths, names or bytes go to the CLI.
-- [ ] The same open socket accepts one `attach` with the same tab, instance, target and ordered `files` IDs. Return `ok` only for the same document, origin and upload field. Never submit the form. Reject cancellation, expiry, disconnect, reuse or replaced fields. No path, URL or glob arguments. Return `unavailable` without a permission channel.
+### WebDriver
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. The first session request on a cold profile must succeed without a retry, with the same content filters as later requests. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.
 
@@ -46,17 +41,30 @@ A WebDriver close command or a JavaScript `window.close()` on a WebDriver-contro
 
 ### Shared browser
 
-An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. The socket reaches only tabs in the **Agent panel**. Other panels, private windows and native Enpass prompts are not listed, and their tab IDs are refused. Use `browser-cli tabs list` (default `--browser browser`) to obtain current target IDs, including unloaded Agent tabs. `tabs new [URL]` opens a background tab at the end of the Agent panel and returns its row (`id`, `title`, `url`, `loaded`, `instance`). `--tab ID` addresses a listed tab. Page requests also include `screenshot` (base64 PNG of the visible viewport at full size), `back`, `forward`, `reload` and `count` (matches of a CSS selector, used by `wait <selector>`). `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection.
+An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. In the full build, the socket reaches only tabs in the **Agent panel**. In the flat agent build, it reaches regular tabs. Neither build lists or accepts private tabs. Native Enpass prompts are not tab targets. WebDriver automation does not start this socket. Use `browser-cli tabs list` (default `--browser browser`) to obtain current target IDs, including unloaded Agent tabs. `tabs new [URL]` opens a background tab at the end of the Agent panel and returns its row (`id`, `title`, `url`, `loaded`, `instance`). `--tab ID` addresses a listed tab. Page requests also include `screenshot` (base64 PNG of the visible viewport at full size), `back`, `forward`, `reload` and `count` (matches of a CSS selector, used by `wait <selector>`). `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection.
 
-- [x] Every profile has one Agent panel (robot icon, orange). Layouts saved before it existed get it at startup. Its tabs use the permanent `agent` container: site rules never move them to another container, and the container cannot be removed. The panel can be renamed and hidden, but not removed or converted to bookmarks. Another tab panel always remains, so ordinary tabs never fall back into it (`panel_layout.rs`, `containers.rs`, `shared_tab_check.py`).
+- [x] Every full-browser profile has one Agent panel (robot icon, orange). Layouts saved before it existed get it at startup. Its tabs use the permanent `agent` container: site rules never move them to another container, and the container cannot be removed. The panel can be renamed and hidden, but not removed or converted to bookmarks. Another tab panel always remains, so ordinary tabs never fall back into it (`panel_layout.rs`, `containers.rs`, `shared_tab_check.py`).
 - [x] The nav, the hidden-panel picker, panel numbers and panel cycling omit the Agent panel while it is empty. It appears when an agent opens a tab (`panel_nav/plan.rs`, `panels_check.py`).
 - [x] Agent tabs keep their current URL in the saved session, but not their Back and Forward lists. These lists work only in memory. Agent visits do not enter browsing history (`browser.rs` `write_history`, `shared_tab_check.py`).
 
-`snapshot --interactive --compact` returns visible labeled links and buttons with their roles and CSS selectors, not a full accessibility tree. `eval SCRIPT` evaluates JavaScript on the selected Agent tab in a separate WebKit world. It can read and modify the document, but does not share page-script globals. Results are JSON values. Script errors fail the command. `scripts/shared_tab_check.py` checks title, child count, resource timing and native status availability, and refusal of ordinary tabs. The Halcyon build of WPE WebKit 2.54.3 does not expose `PerformanceResourceTiming.responseStatus`. An undefined status in a JSON array appears as `null`.
+`snapshot --interactive --compact` returns visible labeled links and buttons with their roles and CSS selectors, not a full accessibility tree. `eval SCRIPT` evaluates JavaScript on the selected Agent tab in a separate WebKit world. It can read and modify the document, but does not share page-script globals. Results are JSON values. Script errors fail the command. `scripts/shared_tab_check.py` checks title, child count, resource timing and native status availability, and refusal of ordinary tabs. The Halcyon build of WPE WebKit 2.54.3 does not expose `PerformanceResourceTiming.responseStatus`. An undefined status in a JSON array appears as `null`. The shared-tab `failed_requests` command uses native resource events, not this JavaScript property.
 
 The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab-selection tests](../../../../cli/browser-cli/src/tab_target.rs) define command behavior. `scripts/shared_tab_check.py` checks the installed CLI against this browser; it is not evidence for untested commands.
 
 ## What it must do
+
+### Shared-tab capabilities and request failures
+
+- [ ] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Query the socket in use: both builds list `failed_requests`, but only the desktop build with panels can list `pick_files` and `attach`. List those two commands only for the registered installed CLI when Wayland, the D-Bus session and a responding desktop FileChooser portal are available. A listed command does not grant access to a tab, file or credential.
+- [ ] `failed_requests` with a tab ID and an empty string `argument` returns a JSON array encoded as text. For that tab's current navigation, keep up to 256 completed HTTP(S) resource failures: HTTP status 400 or higher, or a network or TLS failure. Cancellation alone is not a failure. Start an empty list on navigation and ignore late callbacks from earlier navigations. This is not a persistent network log.
+- [ ] Each row has `url` without credentials, query or fragment; `method` (empty if unknown); nullable `status`; and `error` (`null`, `network` or `tls`). Do not include headers or bodies. `[]` means no failures have been recorded for this navigation. An invalid or inaccessible tab returns an error instead.
+
+### Desktop file selection and attachment
+
+- [ ] Only the registered installed CLI can request `pick_files`. Send the Agent tab ID, browser `instance` and a JSON string argument such as `{"target":"#file"}`. Before opening the picker, require a committed HTTPS origin (HTTP is allowed only on `localhost`) and exactly one visible, enabled file input that matches the CSS selector in the top-level document. Do not target frames or shadow DOM. If the input has a form, its action must resolve to the same origin before selection and again before attachment.
+- [ ] Use the desktop FileChooser portal, not page UI. Show `Share files with <origin>` and require the user to select files and click **Share**. Allow one exchange at a time and allow 120 seconds for selection and reading. Accept only portal-selected local regular files: one for a single-file input, up to 16 for a multiple input, with at most 16 MiB total. Reject directories, symbolic links at the selected path, and unreadable files. Do not accept local paths, file URLs or globs from the CLI.
+- [ ] Return only a receipt encoded as JSON text, `{"files":["opaque-id"],"expiresInMs":30000}`. Do not return local paths, names or bytes in the picker or attach reply. Within those 30 seconds, accept one `attach` on the same open connection, with the same tab ID, browser instance and target and the exact ordered `files` IDs. Reject cancellation, timeout, disconnect, reuse or a changed navigation, origin, input node or input multiplicity. A standalone `attach` or a request without the permission channel returns `unavailable`.
+- [ ] On success, set the bound input's files, send `input` and `change` events, and return `ok`. Do not submit the form. The selected page can read the attached files and react to those events; the receipt does not grant general filesystem access.
 
 ### Launch and certificate settings
 
@@ -632,6 +640,11 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Implementation inventory
 
+- `src/shared_tab.rs` and `src/shared_cli_peer.rs` — socket commands, caller checks and capability discovery.
+- `src/engine/failed_requests.rs` — per-navigation resource failure records.
+- `src/shared_tab/upload.rs` and `src/shared_tab/upload/picker.rs` — connection-bound receipt and desktop file approval.
+- `src/engine/cli_page.rs`, `src/engine/shared_view/upload.rs` and `assets/upload.js` — document and input binding for attachment.
+
 - `src/browser/commands.rs` — sidebar commands, active-tab history, and command dispatch.
 - `src/browser/mouse.rs` and `src/browser/mouse/wheel.rs` — click, hold, sweep, and wheel actions.
 - `src/prefs/{mouse,shortcuts}.rs` — mouse and shortcut defaults, choices, and shortcut validation.
@@ -689,6 +702,11 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- `src/shared_tab.rs` and `src/shared_tab/upload.rs` — unregistered capability discovery and the connection-bound grant exchange with a mock picker.
+- `src/shared_tab/upload/picker.rs` — combined size limit, invalid files and caller disconnect before the picker opens.
+- `assets/upload.test.js` — target eligibility, origin changes, one-use binding and file input events.
+- `src/engine/failed_requests.rs` and `src/engine/shared_view/fixture.rs` — URL sanitization and a local WPE fixture for HTTP 404, navigation reset and dummy-file attach. The WPE fixture is ignored by default and does not exercise the desktop portal.
+
 - [`scripts/agent_check.py`](../../scripts/agent_check.py) — exercises the installed CLI against the agent build in a private Cage session, separate from the deployed-unit smoke check.
 - [`scripts/identity_check.py`](../../scripts/identity_check.py) — checks full, automation and agent window IDs, profile separation for ordinary launches, and desktop icons.
 - `scripts/host_root_check.py` — review, cancellation, root selection, renewal across restart, scope, private rejection and removal. `src/engine/host_root.rs` checks intermediate rotation, dates, names, signatures and TLS purpose. See [Host CA roots](../wiki/systems/engine.md#host-ca-roots) for the WebKit session limits.
@@ -744,6 +762,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 
 ## Known gaps (current cycle)
+
+- [ ] Exercise discovery through the installed CLI on desktop and headless hosts, network and TLS failures, and the native Share flow end to end. The mock picker and WPE fixture do not cover the portal or installed caller check together.
 
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
