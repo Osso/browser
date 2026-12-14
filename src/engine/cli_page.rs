@@ -85,6 +85,10 @@ impl EngineState {
             let _ = reply.send(Err(error.into()));
             return;
         };
+        if let SharedCommand::FailedRequests = command {
+            let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
+            return;
+        }
         if let SharedCommand::EnpassFill {
             origin,
             username,

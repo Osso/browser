@@ -28,6 +28,7 @@ use wpe_webkit::{
 pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod cosmetic;
+pub(super) mod failed_requests;
 mod host_root;
 mod inline_favicon;
 mod page_context_menu;
@@ -1397,6 +1398,7 @@ struct EngineTab {
     close_handler: glib::SignalHandlerId,
     connection_signals: site_connection::ConnectionSignals,
     page_context_menu: page_context_menu::PageContextMenu,
+    failed_requests: failed_requests::FailedRequests,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
 }
@@ -2449,6 +2451,7 @@ impl OpenHooks {
         };
         let page_context_menu =
             page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);
+        let failed_requests = failed_requests::FailedRequests::connect(&web_view);
         EngineTab {
             zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),
             #[cfg(feature = "containers")]
@@ -2462,6 +2465,7 @@ impl OpenHooks {
             close_handler,
             connection_signals,
             page_context_menu,
+            failed_requests,
             passkeys,
             passkey_router: self.passkey_router.clone(),
         }
