@@ -318,7 +318,7 @@ can include the password.
 | `Event::Loading { tab, loading }` | WebKit `is-loading` property |
 | `Event::Audio { tab, playing, muted }` | `is-playing-audio` and `is-muted` properties |
 | `Command::SetMuted { tab, muted }` | Calls `set_is_muted` |
-| `Event::Favicon { tab, png }` | `page-icons` property or cached favicon database; select icon nearest 32 px, convert premultiplied native-endian BGRA to straight RGBA PNG; share bytes via `Arc` |
+| `Event::Favicon { tab, uri, png }` | `page-icons` property, cached favicon database, or successfully decoded inline icon; for native icons select the icon nearest 32 px, convert premultiplied native-endian BGRA to straight RGBA PNG; share bytes via `Arc` |
 | `Command::Back`, `Forward`, `Reload`, `Stop` | Calls corresponding WebKit methods on the tab |
 | `Event::Navigation { tab, can_back, can_forward }` | Reads WebKit history availability on signal hookup, URI changes, load commit and finish |
 | `Command::SetTrackingPrevention(bool)` | Calls `set_itp_enabled` on every panel session and logs all read-back values |
@@ -329,6 +329,12 @@ website data manager enables favicons. WebKit may not restore `page-icons`
 when navigating back to a cached page. On load finish, the engine queries the
 view's session favicon database asynchronously for its URI. It emits a cached
 icon only if the view still exists at that URI and has no current page icon.
+A same-origin route change keeps the displayed favicon and its cached
+reference together. It does not forget the cached reference. Leaving that
+origin clears the displayed favicon and the cached reference.
+A successfully decoded inline favicon blocks later native `page-icons`
+events and database results. The block ends when the inline favicon is
+removed or another document commits.
 The browser sends `SetTrackingPrevention` from its preference store at startup and on changes;
 ITP is not hard-coded in session creation.
 
