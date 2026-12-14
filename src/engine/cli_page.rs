@@ -103,26 +103,8 @@ impl EngineState {
             return;
         }
         #[cfg(feature = "panels")]
-        if let SharedCommand::Upload(mut op) = command {
-            use crate::shared_tab::upload::Operation;
-            let state = entry.passkeys.borrow();
-            let Some(document) = state.document_id.as_ref() else {
-                let _ = reply.send(Err("document changed".into()));
-                return;
-            };
-            // A history restore can revive the same JS world after a navigation.
-            let nonce = match &mut op {
-                Operation::Prepare { nonce, .. } | Operation::Attach { nonce, .. } => nonce,
-            };
-            nonce.push_str(document);
-            let origin = state.committed_origin.clone();
-            drop(state);
-            if let Some(origin) = origin {
-                shared_view::execute(&entry.web_view, &origin, SharedCommand::Upload(op), reply);
-            } else {
-                let _ = reply.send(Err("unavailable".into()));
-            }
-            return;
+        if let SharedCommand::Upload(op) = command {
+            return dispatch_upload(entry, op, reply);
         }
         let web_view = entry.web_view.downgrade();
         let document = Rc::downgrade(&entry.passkeys);
@@ -150,6 +132,26 @@ impl EngineState {
             let _ = reply.send(Err("target document is not ready".into()));
         });
     }
+}
+
+#[cfg(feature = "panels")]
+fn dispatch_upload(
+    entry: &EngineTab,
+    mut op: crate::shared_tab::upload::Operation,
+    reply: CliReply,
+) {
+    use crate::shared_tab::upload::Operation;
+    let state = entry.passkeys.borrow();
+    let (Some(document), Some(origin)) = (&state.document_id, &state.committed_origin) else {
+        let _ = reply.send(Err("document changed".into()));
+        return;
+    };
+    // A history restore can revive the same JS world after a navigation.
+    let nonce = match &mut op {
+        Operation::Prepare { nonce, .. } | Operation::Attach { nonce, .. } => nonce,
+    };
+    nonce.push_str(document);
+    shared_view::execute(&entry.web_view, origin, SharedCommand::Upload(op), reply);
 }
 
 fn start_agent_fill(
