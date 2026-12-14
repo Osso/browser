@@ -23,20 +23,39 @@ case "$#:${1-}" in
         app=browser-agent
         target="$PWD/target/agent"
         features=--no-default-features
+        runtime="$HOME/.local/libexec/browser-agent"
         ;;
     *) echo "Usage: $0 [--halcyon | --agent]" >&2; exit 2 ;;
 esac
 cargo build --release --bins $features --target-dir "$target"
 python3 scripts/build_browser_tls.py --target-dir "$target"
+if [ "$app" = browser-agent ]; then
+    stage="$HOME/.deploy-agent"
+    if [ -d "$stage" ]; then
+        [ ! -e "$stage/request.json" ] || { echo 'Agent deployment pending' >&2; exit 1; }
+        runtime=$stage
+    fi
+    # The helper is a sibling of the executable; the TLS module is one directory up.
+    install -Dm755 -t "$runtime/bin" "$target/release/browser" "$target/release/browser-security-key"
+    install -Dm644 "$target/browser-tls/libgiognutls.so" "$runtime/browser-tls/libgiognutls.so"
+    if [ "$runtime" = "$stage" ]; then
+        revision=$(git rev-parse HEAD)
+        exec python3 scripts/request_agent_deploy.py "$stage" "$revision"
+    fi
+fi
+
 # The theme can override the generic icon name "browser". Use the desktop entry's name.
 icon=$(awk -F= '$1 == "Icon" {print $2}' "assets/$app.desktop")
 theme="$HOME/.local/share/icons/hicolor"
 install -Dm644 "assets/$app.svg" "$theme/scalable/apps/${icon:?Missing desktop icon name}.svg"
 # GTK compares the theme root's timestamp with icon-theme.cache, not the subdirectory's.
 touch "$theme"
-install -Dm644 "assets/$app.desktop" ~/.local/share/applications/"$app.desktop"
+desktop="$HOME/.local/share/applications/$app.desktop"
 
 if [ "$app" = browser-agent ]; then
+    install -d "${desktop%/*}"
+    agent_browser="$runtime/bin/browser" envsubst '$agent_browser' <"assets/$app.desktop" >"$desktop"
+
     # Agents reach it only through browser-cli (`--browser agent`); use
     # `browser-cli screenshot` to see it. There is no VNC.
     unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -54,8 +73,8 @@ Environment=WLR_RENDERER=gles2
 Environment=WLR_LIBINPUT_NO_DEVICES=1
 Environment=WLR_HEADLESS_OUTPUTS=1
 Environment=RUST_LOG=browser=info,warn
-WorkingDirectory=$PWD
-ExecStart=/usr/bin/cage -d -- $target/release/browser
+WorkingDirectory=$runtime
+ExecStart=/usr/bin/cage -d -- "$runtime/bin/browser"
 Restart=on-failure
 RestartSec=3
 
@@ -68,6 +87,7 @@ EOF
     exit 0
 fi
 
+install -Dm644 "assets/$app.desktop" "$desktop"
 systemctl --user stop browser-gpui-try 2>/dev/null || true
 systemd-run --user --unit browser-gpui-try --collect \
     -E WAYLAND_DISPLAY=wayland-1 -E RUST_LOG=browser=info,warn,browser::passkey_receipt=debug \
