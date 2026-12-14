@@ -220,7 +220,7 @@ class HalcyonDeployTest(unittest.TestCase):
             missing = (
                 root
                 / "target/halcyon-engine/image"
-                / tmp.lstrip("/")
+                / "home/osso"
                 / ".local/libexec/browser/halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess"
             )
             missing.unlink()
@@ -234,6 +234,10 @@ class HalcyonDeployTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, stage, env = self.fixture(tmp)
             shutil.rmtree(stage)
+            lib = root / "target/halcyon-engine/prefix/lib"
+            lib.mkdir(parents=True)
+            for name in ("libWPEWebKit-2.0.so.1", "libwpe_webgpu_native.so"):
+                (lib / name).touch()
             result = subprocess.run(
                 [root / "deploy.sh", "--halcyon"], env=env, check=False
             )
@@ -254,20 +258,12 @@ class HalcyonDeployTest(unittest.TestCase):
         (root / "assets").mkdir()
         shutil.copy(repo / "assets/browser.desktop", root / "assets/browser.desktop")
         (root / "assets/browser.svg").touch()
-        for name in ("libWPEWebKit-2.0.so.1", "libwpe_webgpu_native.so"):
-            (root / f"target/halcyon-engine/prefix/lib/{name}").parent.mkdir(
-                parents=True, exist_ok=True
-            )
-            (root / f"target/halcyon-engine/prefix/lib/{name}").write_bytes(
-                name.encode()
-            )
         stage = root / ".deploy-aso"
         stage.mkdir()
         engine = (
             root
             / "target/halcyon-engine/image"
-            / tmp.lstrip("/")
-            / ".local/libexec/browser/halcyon"
+            / "home/osso/.local/libexec/browser/halcyon"
         )
         contents = {
             "halcyon/lib/libwpe_webgpu_native.so": b"halcyon/lib/libwpe_webgpu_native.so",

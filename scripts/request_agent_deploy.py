@@ -12,9 +12,7 @@ AGENT_ARTIFACTS = (
     "browser-tls/libgiognutls.so",
 )
 HALCYON_ARTIFACTS = (
-    "bin/browser",
-    "bin/browser-security-key",
-    "browser-tls/libgiognutls.so",
+    *AGENT_ARTIFACTS,
     "halcyon/lib/libWPEWebKit-2.0.so.1",
     "halcyon/lib/libwpe_webgpu_native.so",
     "halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so",

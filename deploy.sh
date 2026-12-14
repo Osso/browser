@@ -9,16 +9,21 @@ cd "$(dirname "$0")"
 app=browser
 target="$PWD/target"
 features=
+halcyon_stage=
 case "$#:${1-}" in
     0:) ;;
     1:--halcyon)
-        lib="$PWD/target/halcyon-engine/prefix/lib"
+        if [ -d "$HOME/.deploy-aso" ]; then
+            halcyon_stage="$HOME/.deploy-aso"
+            halcyon_source="$target/halcyon-engine/image/home/osso/.local/libexec/browser/halcyon"
+            lib="$halcyon_source/lib"
+        else
+            lib="$target/halcyon-engine/prefix/lib"
+        fi
         for name in libWPEWebKit-2.0.so.1 libwpe_webgpu_native.so; do
             [ -r "$lib/$name" ] || { echo "Missing private engine: $lib/$name" >&2; exit 1; }
         done
         set -- -E "LD_LIBRARY_PATH=$lib"
-        halcyon_stage=""
-        if [ -d "$HOME/.deploy-aso" ]; then halcyon_stage="$HOME/.deploy-aso"; fi
         ;;
     1:--agent)
         # A separate target directory keeps the full release binary in place.
@@ -46,12 +51,10 @@ if [ "$app" = browser-agent ]; then
     fi
 fi
 
-if [ -n "${halcyon_stage-}" ]; then
+if [ -n "$halcyon_stage" ]; then
     [ ! -e "$halcyon_stage/request.json" ] || { echo 'Halcyon deployment pending' >&2; exit 1; }
     # install dereferences symlinks (libWPEWebKit-2.0.so.1) and replaces any
     # destination symlink with a regular file, so staging holds regular files only.
-    halcyon_image="$PWD/target/halcyon-engine/image"
-    halcyon_source="$halcyon_image$HOME/.local/libexec/browser/halcyon"
     install -Dm755 -t "$halcyon_stage/bin" "$target/release/browser" "$target/release/browser-security-key"
     install -Dm644 "$target/browser-tls/libgiognutls.so" "$halcyon_stage/browser-tls/libgiognutls.so"
     install -Dm755 -t "$halcyon_stage/halcyon/libexec/wpe-webkit-2.0" \
