@@ -31,6 +31,13 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 
 ## Automation
 
+### Shared Agent tab requests
+
+- [ ] `capabilities` on tab 0 with an empty argument returns a JSON array of supported command names as text. Do not advertise picker commands on a headless host or to an unregistered caller.
+- [ ] `failed_requests` with an empty argument returns a JSON array of HTTP failures (status ≥400) and network or TLS failures for the current document. Rows have `url` without credentials, query or fragment, `method`, nullable `status` and `error` (`null`, `network` or `tls`). Never include headers or bodies. An empty array means no failures were recorded.
+- [ ] On a desktop Agent tab, the installed CLI sends `pick_files` with tab, browser instance and JSON argument `{"target":"#file"}`. Show the destination origin in trusted UI. Only the user selects files. The response is JSON text `{"files":["opaque-id"],"expiresInMs":30000}`. No local paths, names or bytes go to the CLI.
+- [ ] The same open socket accepts one `attach` with the same tab, instance, target and ordered `files` IDs. Return `ok` only for the same document, origin and upload field. Never submit the form. Reject cancellation, expiry, disconnect, reuse or replaced fields. No path, URL or glob arguments. Return `unavailable` without a permission channel.
+
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. The first session request on a cold profile must succeed without a retry, with the same content filters as later requests. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.
 
 A WebDriver close command or a JavaScript `window.close()` on a WebDriver-controlled view must close only that view immediately, independent of the tab-tree close policy. The browser must not wait for a tab-tree prompt or close the view's children. Other views keep their ordinary close policy. `python scripts/webdriver_close_check.py` checks the returned handles and session teardown.

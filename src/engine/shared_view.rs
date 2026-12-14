@@ -9,6 +9,9 @@ use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
+#[cfg(feature = "panels")]
+mod upload;
+
 const WORLD: &str = "browser-shared-view";
 const EVAL_WORLD: &str = "browser-cli-eval";
 
@@ -107,6 +110,8 @@ pub(super) fn execute(
             &reply,
             Err("navigation belongs to the browser window model".into()),
         ),
+        #[cfg(feature = "panels")]
+        SharedCommand::Upload(op) => upload::execute(web_view, &committed, op, reply),
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
         SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),

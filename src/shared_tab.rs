@@ -15,6 +15,8 @@ use std::time::Duration;
 
 #[cfg(feature = "panels")]
 pub(crate) mod desktop;
+#[cfg(feature = "panels")]
+pub(crate) mod upload;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
@@ -23,6 +25,9 @@ const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub enum SharedCommand {
     List,
+    FailedRequests,
+    #[cfg(feature = "panels")]
+    Upload(upload::Operation),
     Url,
     Title,
     Text(String),
@@ -53,6 +58,9 @@ impl fmt::Debug for SharedCommand {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::List => formatter.write_str("List"),
+            Self::FailedRequests => formatter.write_str("FailedRequests"),
+            #[cfg(feature = "panels")]
+            Self::Upload(_) => formatter.write_str("Upload(<redacted>)"),
             Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
@@ -107,8 +115,10 @@ pub(crate) fn listen(
         SyncSender<Result<String, String>>,
     ) -> Result<(), String>
     + Send
+    + Sync
     + 'static,
 ) -> anyhow::Result<SharedListener> {
+    let dispatch = Arc::new(dispatch);
     let path = socket_path()?;
     prepare_private_directory(path.parent().context("shared-tab socket has no parent")?)?;
     listen_at(path, move |stream| handle_connection(stream, &dispatch))
@@ -257,12 +267,17 @@ fn serve(listener: UnixListener, handle: impl Fn(UnixStream), stop: Arc<AtomicBo
 
 fn handle_connection(
     mut stream: UnixStream,
-    dispatch: &impl Fn(
-        u64,
-        Option<String>,
-        SharedCommand,
-        SyncSender<Result<String, String>>,
-    ) -> Result<(), String>,
+    dispatch: &Arc<
+        impl Fn(
+            u64,
+            Option<String>,
+            SharedCommand,
+            SyncSender<Result<String, String>>,
+        ) -> Result<(), String>
+        + Send
+        + Sync
+        + 'static,
+    >,
 ) {
     if stream.set_read_timeout(Some(IO_TIMEOUT)).is_err()
         || stream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
@@ -277,6 +292,26 @@ fn handle_connection(
             return;
         }
     };
+    let name = request.get("command").and_then(Value::as_str);
+    if name == Some("capabilities") && request["tab"] == 0 && request["argument"] == "" {
+        let result = capabilities(&stream).to_string();
+        let _ = write_response(&mut stream, Ok(result));
+        return;
+    }
+    #[cfg(feature = "panels")]
+    if name == Some("pick_files") {
+        let dispatch = Arc::clone(dispatch);
+        upload::start(stream, request, move |tab, instance, op| {
+            dispatch_command(
+                tab,
+                Some(instance),
+                SharedCommand::Upload(op),
+                dispatch.as_ref(),
+            )
+        });
+        return;
+    }
+    let dispatch = dispatch.as_ref();
     let parsed = parse_request(&request);
     let result = match parsed {
         Ok((
@@ -368,6 +403,38 @@ fn read_request(stream: &mut UnixStream) -> Result<Value, String> {
     }
 }
 
+fn capabilities(stream: &UnixStream) -> Value {
+    let mut commands = vec![
+        "capabilities",
+        "list",
+        "new",
+        "open",
+        "url",
+        "title",
+        "snapshot",
+        "screenshot",
+        "back",
+        "forward",
+        "reload",
+        "count",
+        "text",
+        "eval",
+        "click",
+        "press",
+        "fill",
+        "type",
+        "failed_requests",
+    ];
+    if cli_peer::is_installed_cli(stream) {
+        commands.push("enpass_fill");
+        #[cfg(feature = "panels")]
+        if upload::available() {
+            commands.extend(["pick_files", "attach"]);
+        }
+    }
+    json!(commands)
+}
+
 fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand), String> {
     let object = request.as_object().ok_or("request must be a JSON object")?;
     let tab = object
@@ -392,6 +459,8 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
     };
     let command = match name {
         "list" => SharedCommand::List,
+        "failed_requests" if argument()?.is_empty() => SharedCommand::FailedRequests,
+        "pick_files" | "attach" => return Err("unavailable".into()),
         "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
@@ -827,12 +896,31 @@ mod tests {
         client.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
         client.write_all(request).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
-        handle_connection(server, &|_, _, _, _| {
-            panic!("rejected request must not dispatch")
-        });
+        handle_connection(
+            server,
+            &Arc::new(|_, _, _, _| panic!("rejected request must not dispatch")),
+        );
         let mut response = String::new();
         BufReader::new(client).read_line(&mut response).unwrap();
         serde_json::from_str(&response).unwrap()
+    }
+
+    #[test]
+    fn unregistered_client_sees_network_but_no_picker_or_attach() {
+        let reply = rejected_request_response(
+            b"{\"tab\":0,\"command\":\"capabilities\",\"argument\":\"\"}\n",
+        );
+        let commands: Vec<String> =
+            serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
+        assert!(commands.iter().any(|name| name == "failed_requests"));
+        for name in ["pick_files", "attach"] {
+            assert!(!commands.iter().any(|command| command == name));
+            let request = format!("{{\"tab\":1,\"command\":\"{name}\",\"argument\":\"{{}}\"}}\n");
+            assert_eq!(
+                rejected_request_response(request.as_bytes())["error"],
+                "unavailable"
+            );
+        }
     }
 
     #[test]
