@@ -230,7 +230,7 @@ def inline_field_bounds(seat, image, label):
 
 def inline_key_center(field):
     _, top, right, bottom = field
-    return right - 15, (top + bottom - 1) // 2
+    return right - 21, (top + bottom - 1) // 2
 
 
 def check_inline_key(seat, label, screenshot_name, ready_text):

@@ -14,6 +14,8 @@
       let button = null;
       let markedInput = null;
       let visible = false;
+      const iconSize = 24;
+      const rightInset = 8;
 
       function autocompleteTokens(input) {
         return (input.getAttribute("autocomplete") ?? input.autocomplete).trim().toLowerCase().split(/\s+/);
@@ -72,7 +74,7 @@
         const style = doc.createElement("style");
         style.textContent = `
           :host { all: initial; position: fixed; z-index: 2147483647; pointer-events: none; }
-          button { all: initial; box-sizing: border-box; width: 24px; height: 24px;
+          button { all: initial; box-sizing: border-box; width: ${iconSize}px; height: ${iconSize}px;
             display: grid; place-items: center; border: 1px solid #68717d; border-radius: 4px;
             background: #fff; color: #202833; box-shadow: 0 1px 4px #0008;
             cursor: pointer; pointer-events: auto; }
@@ -146,8 +148,8 @@
         }
         mountButton(markedInput);
         adaptButtonToInput(markedInput);
-        host.style.left = `${Math.max(0, Math.min(innerWidth - 24, rect.right - 26))}px`;
-        host.style.top = `${Math.max(0, Math.min(innerHeight - 24, rect.top + (rect.height - 24) / 2))}px`;
+        host.style.left = `${Math.max(0, Math.min(innerWidth - iconSize, rect.right - iconSize - rightInset))}px`;
+        host.style.top = `${Math.max(0, Math.min(innerHeight - iconSize, rect.top + (rect.height - iconSize) / 2))}px`;
         host.style.display = "block";
         visible = true;
       }

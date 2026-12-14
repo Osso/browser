@@ -171,10 +171,10 @@ test("the button follows its field on scroll and resize", () => {
   const env = setup();
   const input = new Input("email");
   focus(env, input);
-  assert.equal(env.host.style.left, "194px");
+  assert.equal(env.host.style.left, "188px");
   input.rect = { left: 100, right: 400, top: 100, bottom: 132, width: 300, height: 32 };
   for (const fn of env.windowListeners.scroll ?? []) fn();
-  assert.equal(env.host.style.left, "374px");
+  assert.equal(env.host.style.left, "368px");
   input.rect = { ...input.rect, top: 200, bottom: 232 };
   for (const fn of env.windowListeners.resize ?? []) fn();
   assert.equal(env.host.style.top, "204px");
