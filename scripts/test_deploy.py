@@ -43,14 +43,14 @@ class DeployTest(unittest.TestCase):
         with managed_fixture(self, status='deployed', stale=True) as fixture:
             result = fixture.run_deploy()
             fixture.assert_staged_request()
-            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(fixture.broker.observed_status, 'deployed')
 
     def test_managed_agent_timeout_leaves_request_published(self):
         with managed_fixture(self, status=None) as fixture:
             result = fixture.run_deploy(env={'DEPLOY_AGENT_TIMEOUT': '1'})
             fixture.assert_staged_request()
-            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
     def assert_build_failure(self, failing_command, exit_code):
         with tempfile.TemporaryDirectory() as temp:
@@ -77,7 +77,7 @@ class DeployTest(unittest.TestCase):
         with managed_fixture(self, status=status) as fixture:
             result = fixture.run_deploy()
             fixture.assert_staged_request()
-            self.assertEqual(result.returncode, exit_code)
+            self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
             self.assertEqual(fixture.broker.observed_status, status)
 
 
@@ -184,9 +184,10 @@ class ManagedFixture:
 
     def write_artifacts(self):
         for rel, data in ARTIFACTS.items():
-            path = self.checkout / 'target' / 'agent' / 'release' / rel
             if rel == 'browser-tls/libgiognutls.so':
                 path = self.checkout / 'target' / 'agent' / rel
+            else:
+                path = self.checkout / 'target' / 'agent' / 'release' / Path(rel).name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
 
