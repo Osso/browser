@@ -37,7 +37,13 @@ For optional page-console diagnostics, apply `patch -d "$S" -p1 < "$P/probe-cons
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
 
-## Try it in the daily browser
+## Build for the managed aso desktop
+
+Use the source, native library and patches above with a fresh CMake build directory. Replace `-DCMAKE_INSTALL_PREFIX="$T/prefix"` with `-DCMAKE_INSTALL_PREFIX=/home/osso/.local/libexec/browser/halcyon -DUSE_LIBBACKTRACE=OFF`. WebKit compiles its process and sandbox paths into the release library. `WEBKIT_EXEC_PATH` is only available in developer builds. Changing the install directory after compilation does not relocate these paths.
+
+Use `DESTDIR="$T/image" cmake --build "$T/build" -j5 --target install` instead of installing directly. The resulting image contains the final absolute path below `$T/image`. Keep this image for `./deploy.sh --halcyon`. The local probes above expect a different prefix. Check process paths and library mappings on aso after the broker installs the image.
+
+## Try it in the daily browser (standalone checkout)
 
 After building the private engine and passing `probe_halcyon.py`, run `./deploy.sh --halcyon`. This restarts the `browser-gpui-try` user service with the normal profile and sets the library path for that service only. Open `https://halcyon-framework.org/` in the restarted window. Run `./deploy.sh` without the option to restart with stock WebKit. Neither command replaces system WebKit.
 
