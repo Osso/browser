@@ -25,6 +25,7 @@ const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub enum SharedCommand {
     List,
+    Close,
     FailedRequests,
     RuntimeConsole,
     RuntimeExceptions,
@@ -65,6 +66,7 @@ impl fmt::Debug for SharedCommand {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::List => formatter.write_str("List"),
+            Self::Close => formatter.write_str("Close"),
             Self::FailedRequests => formatter.write_str("FailedRequests"),
             Self::RuntimeConsole => formatter.write_str("RuntimeConsole"),
             Self::RuntimeExceptions => formatter.write_str("RuntimeExceptions"),
@@ -423,6 +425,7 @@ fn capabilities(stream: &UnixStream) -> Value {
     let mut commands = vec![
         "capabilities",
         "list",
+        "close",
         "new",
         "open",
         "url",
@@ -484,6 +487,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
     };
     let command = match name {
         "list" => SharedCommand::List,
+        "close" if argument()?.is_empty() => SharedCommand::Close,
         "failed_requests" if argument()?.is_empty() => SharedCommand::FailedRequests,
         "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
         "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
@@ -799,6 +803,17 @@ mod tests {
         assert!(matches!(command, SharedCommand::List));
         assert!(parse_request(&json!({"tab": 0, "instance": 1, "command": "list"})).is_err());
         assert!(parse_request(&json!({"tab": 9, "command": "email", "argument": "x"})).is_err());
+    }
+
+    #[test]
+    fn close_accepts_only_an_empty_argument() {
+        let mut request = json!({"tab":7,"instance":"fixture","command":"close","argument":""});
+        assert!(matches!(
+            parse_request(&request),
+            Ok((7, Some(_), SharedCommand::Close))
+        ));
+        request["argument"] = json!("all");
+        assert!(parse_request(&request).is_err());
     }
 
     #[test]

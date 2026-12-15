@@ -284,6 +284,7 @@ def check_runtime_targets(cli, seat, path, out, origin, agent_ids):
     for tab in ordinary:
         for action in [
             ("get", "title"),
+            ("close",),
             ("get", "text"),
             ("eval", "document.title"),
             ("snapshot", "--interactive", "--compact"),
@@ -343,6 +344,11 @@ def check(out):
             agent_ids = {str(decoy["id"]), str(created["id"])}
             check_runtime_targets(cli, seat, session_path, out, origin, agent_ids)
             check_private_exclusion(cli, seat, origin, agent_ids)
+            checked_output(cli_command(cli, seat, "--tab", str(created["id"]), "close"))
+            remaining = json.loads(
+                checked_output(cli_command(cli, seat, "--json", "tabs", "list"))
+            )
+            require([row["id"] for row in remaining] == [decoy["id"]], remaining)
             print(
                 "PASS Agent-panel scope (ordinary tabs unlisted and unreachable by ID), "
                 "compact snapshot, title/DOM/resource eval, script errors, unloaded-tab discovery, "

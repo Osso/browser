@@ -79,6 +79,8 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 - [ ] `scroll` applies relative offsets `x` and `y` as signed 32-bit integers in CSS pixels. An empty target scrolls the viewport; any other target must match exactly one element. Do not apply the click target checks. A successful request returns `ok` even if the target cannot scroll farther.
 - [ ] On the socket, `check`, `uncheck` and `hover` take the target directly as `argument`. `select` takes a JSON object encoded as a string with string fields `target` and `value`; `scroll` takes one with string field `target` and integer fields `x` and `y`. All five commands return `ok` as text on success.
 
+- [ ] `close` with an empty argument closes only the addressed Agent tab. Keep child tabs, ordinary tabs and private windows. If this was the last tab, open a blank replacement so the daemon stays available.
+
 ### Shared-tab runtime events
 
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.

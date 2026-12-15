@@ -72,6 +72,25 @@ impl Browser {
         serde_json::to_string(&row).map_err(|_| "cannot encode the new tab".into())
     }
 
+    fn close_cli_tab(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        // The daemon must still be available after closing its last tab.
+        if self.tabs.len() == 1 {
+            self.create_web_tab(self.active_panel, Placement::PanelEnd, window, cx)
+                .ok_or("unavailable")?;
+        }
+        self.retire_controlled_tab(id, window, cx);
+        if self.tabs.contains_key(&id) {
+            return Err("unavailable".into());
+        }
+        self.engine.send(Command::Close(id));
+        Ok("ok".into())
+    }
+
     pub(crate) fn run_cli_command(
         &mut self,
         id: TabId,
@@ -85,6 +104,10 @@ impl Browser {
             return;
         };
         match command {
+            SharedCommand::Close => {
+                let result = self.close_cli_tab(id, window, cx);
+                let _ = reply.send(result);
+            }
             SharedCommand::Open(url) => {
                 let destination = match web_url(&url) {
                     Ok(destination) => destination,
