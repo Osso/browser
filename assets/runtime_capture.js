@@ -180,16 +180,10 @@
   }
 
   function recordConsole(type, args) {
+    if (type === "assert" && args.length > 0 && args[0]) return;
     try {
-      var text;
-      var location;
-      if (type === "assert" && args.length > 0 && args[0]) {
-        text = "";
-        location = { url: undefined, lineNumber: undefined, columnNumber: undefined };
-      } else {
-        text = formatArgs(args);
-        location = currentLocation();
-      }
+      var text = type === "assert" ? formatArgs(args.slice(1)) : formatArgs(args);
+      var location = currentLocation();
       var entry = { type: type, text: truncate(text) };
       pushEntry(consoleEntries, withLocation(entry, location));
     } catch {
@@ -258,6 +252,15 @@
         var location = locationFromStack(readString(reason, "stack"));
         recordException(message, location.url, location.lineNumber, location.columnNumber);
         return;
+      } else if (reason !== null && typeof reason === "object") {
+        var name = readString(reason, "name");
+        var detail = readString(reason, "message");
+        if (name !== undefined && detail !== undefined) {
+          var errorLocation = locationFromStack(readString(reason, "stack"));
+          recordException(name + ": " + detail, errorLocation.url, errorLocation.lineNumber, errorLocation.columnNumber);
+          return;
+        }
+        message = "Uncaught (in promise)";
       } else {
         message = "Uncaught (in promise)";
       }
