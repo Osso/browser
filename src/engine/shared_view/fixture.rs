@@ -281,6 +281,7 @@ fn shared_document_fixture() {
         let origin = serve();
         let view = fixture_view();
         super::upload::install(&view.user_content_manager().unwrap());
+        install_controls(&view);
         install_runtime(&view);
         let failed = FailedRequests::connect(&view);
         wait_for_load(&view, || view.load_uri(&origin)).await;

@@ -39,7 +39,9 @@ pub(super) fn poll_document(
     answer(&reply, Ok(empty.into()));
 }
 
-pub(super) fn install_runtime(view: &WebView) {
+/// Element controls live in the isolated `WORLD`, invisible to the page, so
+/// every tab gets them: a user can share any tab with browser-cli.
+pub(super) fn install_controls(view: &WebView) {
     use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
     if let Some(manager) = view.user_content_manager() {
         manager.add_script(&UserScript::for_world(
@@ -50,6 +52,14 @@ pub(super) fn install_runtime(view: &WebView) {
             &[],
             &[],
         ));
+    }
+}
+
+/// Console and exception capture wraps main-world globals the page can see,
+/// so only browser-cli tabs get it.
+pub(super) fn install_runtime(view: &WebView) {
+    use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
+    if let Some(manager) = view.user_content_manager() {
         manager.add_script(&UserScript::new(
             include_str!("../../assets/runtime_capture.js"),
             UserContentInjectedFrames::TopFrame,

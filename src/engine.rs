@@ -2469,6 +2469,7 @@ impl OpenHooks {
         let agent = self.container.as_deref() == Some(crate::containers::AGENT_CONTAINER);
         #[cfg(not(feature = "containers"))]
         let agent = !cfg!(feature = "panels");
+        shared_view::install_controls(&web_view);
         let cli_driven = agent && !self.ephemeral();
         if cli_driven {
             shared_view::install_runtime(&web_view);
