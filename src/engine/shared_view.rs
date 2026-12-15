@@ -11,7 +11,6 @@ use crate::shared_tab::SharedCommand;
 
 mod pixels;
 
-#[cfg(feature = "panels")]
 pub(super) mod upload;
 
 const WORLD: &str = "browser-shared-view";
@@ -102,8 +101,7 @@ pub(super) fn execute(
             &reply,
             Err("navigation belongs to the browser window model".into()),
         ),
-        #[cfg(feature = "panels")]
-        SharedCommand::Upload(op) => upload::execute(web_view, &committed, op, reply),
+        SharedCommand::Attach(files) => upload::execute(web_view, &committed, files, reply),
         SharedCommand::RuntimeConsole => {
             read_runtime(web_view, "globalThis.__browserRuntime('console')", reply)
         }

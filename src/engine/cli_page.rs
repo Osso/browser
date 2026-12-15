@@ -118,12 +118,6 @@ pub(super) fn dispatch_when_ready(
     command: SharedCommand,
     reply: CliReply,
 ) {
-    // A receipt already names one document. Never wait for a replacement.
-    #[cfg(feature = "panels")]
-    if let SharedCommand::Upload(op @ crate::shared_tab::upload::Operation::Attach { .. }) = command
-    {
-        return dispatch_upload(view, &state.borrow(), op, reply);
-    }
     let web_view = view.downgrade();
     let document = Rc::downgrade(state);
     glib::MainContext::default().spawn_local(async move {
@@ -134,10 +128,6 @@ pub(super) fn dispatch_when_ready(
                 && let Some(url) = view.uri().and_then(|uri| url::Url::parse(&uri).ok())
                 && matches!(url.scheme(), "http" | "https")
             {
-                #[cfg(feature = "panels")]
-                if let SharedCommand::Upload(op) = command {
-                    return dispatch_upload(&view, &state.borrow(), op, reply);
-                }
                 shared_view::execute(&view, &url.origin().ascii_serialization(), command, reply);
                 return;
             }
@@ -148,26 +138,6 @@ pub(super) fn dispatch_when_ready(
         }
         let _ = reply.send(Err("target document is not ready".into()));
     });
-}
-
-#[cfg(feature = "panels")]
-fn dispatch_upload(
-    view: &WebView,
-    state: &ViewPasskeys,
-    mut op: crate::shared_tab::upload::Operation,
-    reply: CliReply,
-) {
-    use crate::shared_tab::upload::Operation;
-    let (Some(document), Some(origin)) = (&state.document_id, &state.committed_origin) else {
-        let _ = reply.send(Err("document changed".into()));
-        return;
-    };
-    // A history restore can revive the same JS world after a navigation.
-    let nonce = match &mut op {
-        Operation::Prepare { nonce, .. } | Operation::Attach { nonce, .. } => nonce,
-    };
-    nonce.push_str(document);
-    shared_view::execute(view, origin, SharedCommand::Upload(op), reply);
 }
 
 fn start_agent_fill(

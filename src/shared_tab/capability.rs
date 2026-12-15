@@ -1,4 +1,5 @@
-//! Pi signs the original payload bytes. Never derive authority from client labels.
+//! Pi signs the original payload bytes. Every socket request carries one
+//! single-use capability for its exact command, tab, instance and argument.
 use super::pin::Pin;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use openssl::{
@@ -6,6 +7,8 @@ use openssl::{
     sign::Verifier,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -15,12 +18,32 @@ use std::{
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Op {
-    pub instance: String,
+    pub command: String,
     pub tab: String,
-    pub target: String,
-    pub origin: String,
-    pub field: String,
-    pub challenge: String,
+    pub instance: String,
+    /// Lowercase hex SHA-256 of the exact `argument` string.
+    pub argument: String,
+}
+
+impl Op {
+    /// Absent fields sign as `none`; a non-string field signs as its JSON text.
+    pub(super) fn of(request: &Value) -> Self {
+        let text = |name: &str| match request.get(name) {
+            None => "none".to_owned(),
+            Some(Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+        };
+        let argument = request
+            .get("argument")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        Self {
+            command: text("command"),
+            tab: text("tab"),
+            instance: text("instance"),
+            argument: format!("{:x}", Sha256::digest(argument.as_bytes())),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -83,14 +106,14 @@ impl Claims {
         if self.host != pin.host || self.fingerprint != pin.fingerprint {
             return Err("Pi server pin mismatch".into());
         }
-        if self.verifier != "browser" || self.capability != "picker" {
+        if self.verifier != "browser" || self.capability != "browser" {
             return Err("wrong verifier or capability".into());
         }
         if self.session_id.is_empty() || self.session_name.is_empty() || self.root_ref.is_empty() {
             return Err("missing session identity".into());
         }
         if self.op != *op {
-            return Err("picker operation mismatch".into());
+            return Err("operation mismatch".into());
         }
         if self.issued_at_ms < start {
             return Err("capability predates Browser".into());
@@ -111,7 +134,7 @@ impl Claims {
     }
 }
 
-pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<String, String> {
+pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<(), String> {
     let claims = authenticate(token, pin)?;
     let mut used = USED.lock().map_err(|_| "nonce store unavailable")?;
     let time = now();
@@ -121,10 +144,7 @@ pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<String, String>
         return Err("capability nonce already used".into());
     }
     used.insert(claims.nonce, claims.expires_at_ms);
-    Ok(format!(
-        "Share files with {} — Pi {:?} ({:?}) — field {:?}, target {:?}",
-        op.origin, claims.session_name, claims.session_id, op.field, op.target
-    ))
+    Ok(())
 }
 
 #[cfg(test)]

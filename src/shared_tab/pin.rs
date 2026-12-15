@@ -6,7 +6,7 @@ use base64::{
 use sha2::{Digest as _, Sha256};
 use std::{
     fs,
-    io::{Read as _, Write as _},
+    io::Read as _,
     path::{Path, PathBuf},
 };
 
@@ -56,6 +56,7 @@ impl Pin {
         })
     }
 
+    #[cfg(any(feature = "panels", test))]
     fn encoded(&self) -> String {
         format!(
             "{}\ned25519 {} {}\n",
@@ -69,12 +70,14 @@ impl Pin {
         load_from(&pin_path())
     }
 
+    /// Only the desktop Certificates page saves a pin. Deployment provisions the Agent pin.
+    #[cfg(feature = "panels")]
     pub fn save(&self) -> Result<(), String> {
         save_to(&pin_path(), self)
     }
 }
 
-fn pin_path() -> PathBuf {
+pub(super) fn pin_path() -> PathBuf {
     crate::prefs::Prefs::default_path().with_file_name(PIN_FILE)
 }
 
@@ -97,7 +100,9 @@ fn load_from(path: &Path) -> Result<Option<Pin>, String> {
     Pin::parse(text).map(Some)
 }
 
-fn save_to(path: &Path, pin: &Pin) -> Result<(), String> {
+#[cfg(any(feature = "panels", test))]
+pub(super) fn save_to(path: &Path, pin: &Pin) -> Result<(), String> {
+    use std::io::Write as _;
     let content = pin.encoded();
     Pin::parse(&content)?;
     load_from(path).map_err(|_| "unreadable pin")?;

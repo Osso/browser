@@ -14,8 +14,6 @@ panels = []
 env_logger = "0.11"
 futures = "0.3"
 # Use GPUI's portal and async runtime for native upload approval and cancellation.
-async-io = "2.6"
-ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "file_chooser"] }
 gio = "0.22"
 glib = "0.22"
 # Tab sorting uses the desktop locale's numeric Unicode collation.

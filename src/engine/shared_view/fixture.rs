@@ -202,41 +202,30 @@ async fn check_screenshots(view: &WebView, origin: &str) {
     );
 }
 
-#[cfg(feature = "panels")]
-async fn attach_dummy(view: &WebView, origin: &str) {
-    use crate::shared_tab::upload::Operation;
-    let prep = Operation::Prepare {
-        target: "#doc".into(),
-        nonce: "dummy".into(),
-    };
-    let ready = issue(view, origin, SharedCommand::Upload(prep))
-        .await
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&ready).unwrap(),
-        json!({"origin":origin,"multiple":false})
-    );
-    let attach = || Operation::Attach {
-        target: "#doc".into(),
-        nonce: "dummy".into(),
-        origin: origin.into(),
+fn dummy_upload(target: &str) -> SharedCommand {
+    SharedCommand::Attach(crate::shared_tab::upload::Upload {
+        target: target.into(),
         files: vec![json!({"name":"dummy.txt","type":"text/plain","data":"YWJj"})],
-    };
+    })
+}
+
+async fn attach_dummy(view: &WebView, origin: &str) {
+    let other = "http://localhost:1";
     assert_eq!(
-        issue(view, origin, SharedCommand::Upload(attach()))
-            .await
-            .unwrap(),
-        "ok"
+        issue(view, other, dummy_upload("#doc")).await.unwrap_err(),
+        "document changed"
     );
-    assert!(
-        issue(view, origin, SharedCommand::Upload(attach()))
-            .await
-            .is_err()
+    assert_eq!(
+        issue(view, origin, dummy_upload(".dup")).await.unwrap_err(),
+        "target not found"
+    );
+    assert_eq!(
+        issue(view, origin, dummy_upload("#doc")).await.unwrap(),
+        "ok"
     );
     assert_eq!(view.title().as_deref(), Some("dummy.txt:3"));
 }
 
-#[cfg(feature = "panels")]
 fn serve_reloaded_form() -> (String, std::thread::JoinHandle<()>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
@@ -244,7 +233,10 @@ fn serve_reloaded_form() -> (String, std::thread::JoinHandle<()>) {
         server.local_addr().unwrap().port()
     );
     let worker = std::thread::spawn(move || {
-        for body in ["<title>old</title>", "<input type=file id=doc multiple>"] {
+        for body in [
+            "<title>old</title>",
+            "<input type=file id=doc multiple onchange=\"document.title='new:'+this.files.length\">",
+        ] {
             let (mut socket, _) = server.accept().unwrap();
             let mut buf = [0; 4096];
             let n = socket.read(&mut buf).unwrap();
@@ -255,10 +247,9 @@ fn serve_reloaded_form() -> (String, std::thread::JoinHandle<()>) {
     (url, worker)
 }
 
-#[cfg(feature = "panels")]
-async fn prepare_during_same_url_reload() {
+/// `open` returns before the replacement commits; `attach` must wait for it.
+async fn attach_during_same_url_reload() {
     use crate::engine::{cli_page, connect_enpass, unbounded};
-    use crate::shared_tab::upload::Operation;
     let (url, worker) = serve_reloaded_form();
     let view = fixture_view();
     super::upload::install(&view.user_content_manager().unwrap());
@@ -269,22 +260,18 @@ async fn prepare_during_same_url_reload() {
     view.load_uri(&url);
     assert!(view.is_loading());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let op = Operation::Prepare {
-        target: "#doc".into(),
-        nonce: "fixture".into(),
-    };
-    cli_page::dispatch_when_ready(&view, &state, SharedCommand::Upload(op), tx);
+    cli_page::dispatch_when_ready(&view, &state, dummy_upload("#doc"), tx);
     for _ in 0..120 {
         if let Ok(result) = rx.try_recv() {
-            let field: Value = serde_json::from_str(&result.unwrap()).unwrap();
-            assert_eq!(field["multiple"], true);
+            assert_eq!(result.unwrap(), "ok");
             assert_ne!(state.borrow().document_id.as_ref(), Some(&old));
+            assert_eq!(view.title().as_deref(), Some("new:1"));
             worker.join().unwrap();
             return;
         }
         glib::timeout_future(Duration::from_millis(30)).await;
     }
-    panic!("picker preparation timed out after same-URL navigation");
+    panic!("attach timed out after same-URL navigation");
 }
 
 #[test]
@@ -293,7 +280,6 @@ fn shared_document_fixture() {
     glib::MainContext::default().block_on(async {
         let origin = serve();
         let view = fixture_view();
-        #[cfg(feature = "panels")]
         super::upload::install(&view.user_content_manager().unwrap());
         install_runtime(&view);
         let failed = FailedRequests::connect(&view);
@@ -327,7 +313,6 @@ fn shared_document_fixture() {
                 "unavailable"
             );
         }
-        #[cfg(feature = "panels")]
         attach_dummy(&view, &origin).await;
         check_controls(&view, &origin).await;
         check_screenshots(&view, &origin).await;
@@ -342,7 +327,6 @@ fn shared_document_fixture() {
             assert_eq!(issue(&view, &origin, command).await.unwrap(), "[]");
         }
         assert_eq!(failed.snapshot_json(), "[]");
-        #[cfg(feature = "panels")]
-        prepare_during_same_url_reload().await;
+        attach_during_same_url_reload().await;
     });
 }

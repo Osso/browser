@@ -1,17 +1,19 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const test = require('node:test');
-const vm = require('node:vm');
-const source = fs.readFileSync(`${__dirname}/upload.js`, 'utf8');
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+const source = fs.readFileSync(`${__dirname}/upload.js`, "utf8");
 
 class FileMock {
   constructor(parts, name, options = {}) {
     this.parts = parts;
     this.name = name;
-    this.type = options.type ?? '';
+    this.type = options.type ?? "";
   }
   bytes() {
-    return Buffer.concat(this.parts.map((part) => Buffer.from(Array.from(part))));
+    return Buffer.concat(
+      this.parts.map((part) => Buffer.from(Array.from(part))),
+    );
   }
 }
 
@@ -27,10 +29,24 @@ class DataTransferMock {
 
 class Input {
   constructor({
-    type = 'file', multiple = false, disabled = false, form = null,
-    display, visibility, opacity, rect,
+    type = "file",
+    multiple = false,
+    disabled = false,
+    form = null,
+    display,
+    visibility,
+    opacity,
+    rect,
   } = {}) {
-    Object.assign(this, { type, multiple, disabled, form, display, visibility, opacity });
+    Object.assign(this, {
+      type,
+      multiple,
+      disabled,
+      form,
+      display,
+      visibility,
+      opacity,
+    });
     this.isConnected = true;
     this.files = null;
     this.events = [];
@@ -38,7 +54,7 @@ class Input {
     this.rect = rect ?? { width: 10, height: 10 };
   }
   matches(selector) {
-    return selector === ':disabled' && this.disabled;
+    return selector === ":disabled" && this.disabled;
   }
   getRootNode() {
     return this.ownerDocument;
@@ -57,14 +73,17 @@ function makeDocument(origin, bySelector) {
     documentElement: {},
     baseURI: `${origin}/`,
     querySelectorAll(selector) {
-      if (selector === '!!invalid') throw new SyntaxError('invalid selector');
+      if (selector === "!!invalid") throw new SyntaxError("invalid selector");
       return bySelector[selector] ?? [];
     },
   };
 }
 
 function page({
-  origin = 'https://example.test', inputs = [], bySelector = {}, subframe = false,
+  origin = "https://example.test",
+  inputs = [],
+  bySelector = {},
+  subframe = false,
 } = {}) {
   const documentMock = makeDocument(origin, bySelector);
   for (const input of inputs) input.ownerDocument = documentMock;
@@ -80,43 +99,34 @@ function page({
     File: FileMock,
     DataTransfer: DataTransferMock,
     getComputedStyle: (element) => ({
-      display: element.display ?? 'block',
-      visibility: element.visibility ?? 'visible',
-      opacity: element.opacity ?? '1',
+      display: element.display ?? "block",
+      visibility: element.visibility ?? "visible",
+      opacity: element.opacity ?? "1",
     }),
   });
-  const run = (args) => vm.runInContext(`${source}(...${JSON.stringify(args)})`, context);
+  const run = (args) =>
+    vm.runInContext(`${source}(...${JSON.stringify(args)})`, context);
   return {
-    context,
-    document: documentMock,
-    bySelector,
-    origin,
     run,
-    setDocument(next) {
-      context.document = next;
-    },
-    prepare(target = '#upload', nonce = 'nonce-1') {
-      return run(['prepare', origin, target, nonce, '', '[]']);
-    },
     attach({
-      target = '#upload', nonce = 'nonce-1', attachOrigin = origin,
-      files = [fileEntry('hello.txt', 'hello')],
+      target = "#upload",
+      files = [fileEntry("hello.txt", "hello")],
     } = {}) {
-      return run(['attach', origin, target, nonce, attachOrigin, JSON.stringify(files)]);
+      return run([origin, target, JSON.stringify(files)]);
     },
   };
 }
 
-const fileEntry = (name, text, type = 'text/plain') => ({
+const fileEntry = (name, text, type = "text/plain") => ({
   name,
   type,
-  data: Buffer.from(text).toString('base64'),
+  data: Buffer.from(text).toString("base64"),
 });
 
 const failure = (result) => JSON.parse(result)?.error;
 
 const formWithAction = (action) => ({
-  getAttribute: (name) => (name === 'action' ? action : null),
+  getAttribute: (name) => (name === "action" ? action : null),
 });
 
 function assertUntouched(input) {
@@ -124,287 +134,153 @@ function assertUntouched(input) {
   assert.deepEqual(input.events, []);
 }
 
-test('prepare binds the unique visible file input and returns origin and multiple', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  assert.deepEqual(JSON.parse(fixture.prepare()), {
-    origin: 'https://example.test',
-    multiple: false,
-  });
+const single = (options) => {
+  const input = new Input(options);
+  return {
+    input,
+    fixture: page({ inputs: [input], bySelector: { "#upload": [input] } }),
+  };
+};
+
+test("attach sets decoded files and dispatches only input and change", () => {
+  const { input, fixture } = single();
+  assert.equal(fixture.attach(), "ok");
+  assert.equal(input.files.length, 1);
+  assert.equal(input.files[0].name, "hello.txt");
+  assert.equal(input.files[0].type, "text/plain");
+  assert.equal(input.files[0].bytes().toString(), "hello");
+  assert.deepEqual(input.events, [
+    ["input", true],
+    ["change", true],
+  ]);
 });
 
-test('prepare reports multiple for a multiple file input', () => {
-  const input = new Input({ multiple: true });
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  assert.deepEqual(JSON.parse(fixture.prepare()), {
-    origin: 'https://example.test',
-    multiple: true,
-  });
+test("attach attaches every file, including arbitrary bytes, to a multiple input", () => {
+  const { input, fixture } = single({ multiple: true });
+  const binary = {
+    name: "blob.bin",
+    type: "application/octet-stream",
+    data: Buffer.from([0, 255, 10]).toString("base64"),
+  };
+  assert.equal(
+    fixture.attach({ files: [fileEntry("a.txt", "a"), binary] }),
+    "ok",
+  );
+  assert.deepEqual(
+    input.files.map((file) => file.name),
+    ["a.txt", "blob.bin"],
+  );
+  assert.deepEqual([...input.files[1].bytes()], [0, 255, 10]);
 });
 
-test('prepare rejects missing, hidden, disabled, disconnected and non-file targets', () => {
-  const cases = [
-    {},
-    { '#upload': [new Input({ display: 'none' })] },
-    { '#upload': [new Input({ visibility: 'hidden' })] },
-    { '#upload': [new Input({ opacity: '0' })] },
-    { '#upload': [new Input({ rect: { width: 0, height: 10 } })] },
-    { '#upload': [new Input({ disabled: true })] },
-    { '#upload': [new Input({ type: 'text' })] },
-  ];
-  for (const bySelector of cases) {
-    const inputs = Object.values(bySelector).flat();
-    const fixture = page({ inputs, bySelector });
-    assert.equal(failure(fixture.prepare()), 'file input not found');
-  }
+test("attach rejects missing, hidden, disabled, disconnected and non-file targets", () => {
   const disconnected = new Input();
   disconnected.isConnected = false;
-  const fixture = page({
-    inputs: [disconnected],
-    bySelector: { '#upload': [disconnected] },
-  });
-  assert.equal(failure(fixture.prepare()), 'file input not found');
+  const cases = [
+    [],
+    [new Input({ display: "none" })],
+    [new Input({ visibility: "hidden" })],
+    [new Input({ opacity: "0" })],
+    [new Input({ rect: { width: 0, height: 10 } })],
+    [new Input({ disabled: true })],
+    [new Input({ type: "text" })],
+    [disconnected],
+  ];
+  for (const inputs of cases) {
+    const fixture = page({ inputs, bySelector: { "#upload": inputs } });
+    assert.equal(failure(fixture.attach()), "file input not found");
+    inputs.forEach(assertUntouched);
+  }
 });
 
-test('prepare rejects when two visible file inputs match the target', () => {
-  const first = new Input();
-  const second = new Input();
-  const fixture = page({
+test("attach rejects two eligible matches but uses the only eligible one", () => {
+  const [first, second] = [new Input(), new Input()];
+  const both = page({
     inputs: [first, second],
-    bySelector: { '#upload': [first, second] },
+    bySelector: { "#upload": [first, second] },
   });
-  assert.equal(failure(fixture.prepare()), 'file input target is not unique');
-});
-
-test('prepare binds the only eligible input when another match is hidden', () => {
-  const hidden = new Input({ display: 'none' });
+  assert.equal(failure(both.attach()), "file input target is not unique");
+  assertUntouched(first);
+  const hidden = new Input({ display: "none" });
   const visible = new Input();
-  const fixture = page({
+  const one = page({
     inputs: [hidden, visible],
-    bySelector: { '#upload': [hidden, visible] },
+    bySelector: { "#upload": [hidden, visible] },
   });
-  assert.deepEqual(JSON.parse(fixture.prepare()), {
-    origin: 'https://example.test',
-    multiple: false,
-  });
+  assert.equal(one.attach(), "ok");
+  assertUntouched(hidden);
 });
 
-test('prepare rejects an invalid selector, an empty nonce and a changed origin', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  assert.equal(failure(fixture.prepare('!!invalid')), 'invalid file input selector');
-  assert.equal(failure(fixture.prepare('#upload', '')), 'upload nonce is invalid');
+test("attach rejects an invalid selector, another origin and a subframe", () => {
+  const { input, fixture } = single();
   assert.equal(
-    failure(fixture.run(['prepare', 'https://other.test', '#upload', 'n', '', '[]'])),
-    'document origin changed',
+    failure(fixture.attach({ target: "!!invalid" })),
+    "invalid file input selector",
   );
-});
-
-test('prepare is rejected in a subframe', () => {
-  const input = new Input();
-  const fixture = page({
+  assert.equal(
+    failure(fixture.run(["https://other.test", "#upload", "[]"])),
+    "document origin changed",
+  );
+  const frame = page({
     inputs: [input],
-    bySelector: { '#upload': [input] },
+    bySelector: { "#upload": [input] },
     subframe: true,
   });
-  assert.equal(failure(fixture.prepare()), 'document origin changed');
-});
-
-test('prepare accepts only same-origin forms before picker approval', () => {
-  const sameOrigin = new Input({ form: formWithAction('/upload') });
-  const same = page({ inputs: [sameOrigin], bySelector: { '#upload': [sameOrigin] } });
-  assert.deepEqual(JSON.parse(same.prepare()), {
-    origin: 'https://example.test',
-    multiple: false,
-  });
-
-  const crossOrigin = new Input({ form: formWithAction('https://other.test/upload') });
-  const cross = page({ inputs: [crossOrigin], bySelector: { '#upload': [crossOrigin] } });
-  assert.equal(failure(cross.prepare()), 'file input form is cross-origin');
-});
-
-test('attach sets decoded files and dispatches only input and change', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  assert.equal(fixture.attach(), 'ok');
-  assert.equal(input.files.length, 1);
-  assert.equal(input.files[0].name, 'hello.txt');
-  assert.equal(input.files[0].type, 'text/plain');
-  assert.equal(input.files[0].bytes().toString(), 'hello');
-  assert.deepEqual(input.events, [['input', true], ['change', true]]);
-});
-
-test('attach attaches every file, including arbitrary bytes, to a multiple input', () => {
-  const input = new Input({ multiple: true });
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  const binary = {
-    name: 'blob.bin',
-    type: 'application/octet-stream',
-    data: Buffer.from([0, 255, 10]).toString('base64'),
-  };
-  const result = fixture.attach({
-    files: [fileEntry('a.txt', 'a'), binary],
-  });
-  assert.equal(result, 'ok');
-  assert.deepEqual(input.files.map((file) => file.name), ['a.txt', 'blob.bin']);
-  assert.deepEqual([...input.files[1].bytes()], [0, 255, 10]);
-  assert.deepEqual(input.events, [['input', true], ['change', true]]);
-});
-
-for (const [reason, mutate] of Object.entries({
-  disconnected: (input) => { input.isConnected = false; },
-  disabled: (input) => { input.disabled = true; },
-  hidden: (input) => { input.display = 'none'; },
-  transparent: (input) => { input.opacity = '0'; },
-})) {
-  test(`attach rejects a target that became ${reason} after prepare`, () => {
-    const input = new Input();
-    const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-    fixture.prepare();
-    mutate(input);
-    assert.equal(failure(fixture.attach()), 'upload target is stale');
-    assertUntouched(input);
-  });
-}
-
-test('attach rejects a wrong nonce and a mismatched target without touching the input', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  assert.equal(failure(fixture.attach({ nonce: 'wrong' })), 'upload target is stale');
-  assert.equal(failure(fixture.attach({ target: '#other' })), 'upload target is stale');
+  assert.equal(failure(frame.attach()), "document origin changed");
   assertUntouched(input);
 });
 
-test('attach consumes the binding so a second attempt is stale', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  assert.equal(fixture.attach(), 'ok');
-  assert.equal(failure(fixture.attach()), 'upload target is stale');
-  assert.deepEqual(input.events, [['input', true], ['change', true]]);
-  assert.equal(input.files.length, 1);
-});
-
-test('attach rejects a replacement node instead of adopting it', () => {
-  const original = new Input();
-  const replacement = new Input();
-  const bySelector = { '#upload': [original] };
-  const fixture = page({ inputs: [original, replacement], bySelector });
-  fixture.prepare();
-  bySelector['#upload'] = [replacement];
-  assert.equal(failure(fixture.attach()), 'upload target is stale');
-  assertUntouched(original);
-  assertUntouched(replacement);
-});
-
-test('attach never attaches to a file input in a replaced document', () => {
-  const first = new Input();
-  const fixture = page({ inputs: [first], bySelector: { '#upload': [first] } });
-  fixture.prepare();
-  const second = new Input();
-  const nextDocument = makeDocument(fixture.origin, { '#upload': [second] });
-  second.ownerDocument = nextDocument;
-  fixture.setDocument(nextDocument);
-  assert.equal(failure(fixture.attach()), 'upload target is stale');
-  assertUntouched(first);
-  assertUntouched(second);
-});
-
-test('a new prepare replaces the pending binding for the document', () => {
-  const first = new Input();
-  const second = new Input();
-  const bySelector = { '#first': [first], '#second': [second] };
-  const fixture = page({ inputs: [first, second], bySelector });
-  fixture.prepare('#first', 'nonce-1');
-  fixture.prepare('#second', 'nonce-2');
+test("attach accepts only same-origin forms", () => {
+  const same = new Input({ form: formWithAction("/upload") });
   assert.equal(
-    failure(fixture.attach({ target: '#first', nonce: 'nonce-1' })),
-    'upload target is stale',
+    page({ inputs: [same], bySelector: { "#upload": [same] } }).attach(),
+    "ok",
   );
-  assertUntouched(first);
-  assert.equal(
-    fixture.attach({ target: '#second', nonce: 'nonce-2' }),
-    'ok',
-  );
-  assert.deepEqual(second.events, [['input', true], ['change', true]]);
-});
-
-test('attach rejects a file count that does not match the multiple attribute', () => {
-  const single = new Input();
-  const singleFixture = page({
-    inputs: [single],
-    bySelector: { '#upload': [single] },
+  const cross = new Input({
+    form: formWithAction("https://other.test/upload"),
   });
-  singleFixture.prepare();
+  const fixture = page({ inputs: [cross], bySelector: { "#upload": [cross] } });
+  assert.equal(failure(fixture.attach()), "file input form is cross-origin");
+  assertUntouched(cross);
+});
+
+test("attach rejects a file count that does not match the multiple attribute", () => {
+  const one = single();
+  const two = [fileEntry("a.txt", "a"), fileEntry("b.txt", "b")];
   assert.equal(
-    failure(singleFixture.attach({
-      files: [fileEntry('a.txt', 'a'), fileEntry('b.txt', 'b')],
-    })),
-    'file count does not match file input',
+    failure(one.fixture.attach({ files: two })),
+    "file count does not match file input",
   );
-  assertUntouched(single);
-
-  const multiple = new Input({ multiple: true });
-  const multipleFixture = page({
-    inputs: [multiple],
-    bySelector: { '#upload': [multiple] },
-  });
-  multipleFixture.prepare();
+  assertUntouched(one.input);
+  const many = single({ multiple: true });
   assert.equal(
-    failure(multipleFixture.attach({ files: [] })),
-    'file count does not match file input',
+    failure(many.fixture.attach({ files: [] })),
+    "file count does not match file input",
   );
-  assertUntouched(multiple);
+  assertUntouched(many.input);
 });
 
-test('attach rejects when the multiple attribute changes after prepare', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  input.multiple = true;
-  assert.equal(failure(fixture.attach()), 'file input changed since prepare');
-  assertUntouched(input);
-});
-
-test('attach rejects when the form action becomes cross-origin after prepare', () => {
-  let action = '/upload';
-  const form = { getAttribute: (name) => (name === 'action' ? action : null) };
-  const input = new Input({ form });
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  action = 'https://other.test/upload';
-  assert.equal(failure(fixture.attach()), 'file input form is cross-origin');
-  assertUntouched(input);
-});
-
-test('attach rejects a mismatched origin argument', () => {
-  const input = new Input();
-  const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-  fixture.prepare();
-  assert.equal(
-    failure(fixture.attach({ attachOrigin: 'https://other.test' })),
-    'upload origin changed',
-  );
-  assertUntouched(input);
-});
-
-test('attach rejects invalid base64 and malformed file entries', () => {
+test("attach rejects invalid base64 and malformed file entries", () => {
   const cases = [
-    [[{ name: 'x.txt', type: 'text/plain', data: '!!!' }], 'upload file data is invalid'],
-    [[{ name: 'x.txt', type: 'text/plain', data: 'aGk' }], 'upload file data is invalid'],
-    [[{ type: 'text/plain', data: 'aGk=' }], 'upload files are invalid'],
-    [[{ name: '', type: 'text/plain', data: 'aGk=' }], 'upload files are invalid'],
-    [[{ name: 'x.txt', data: 'aGk=' }], 'upload files are invalid'],
-    [[{ name: 'x.txt', type: 'text/plain' }], 'upload files are invalid'],
-    [['not-an-object'], 'upload files are invalid'],
+    [
+      [{ name: "x.txt", type: "text/plain", data: "!!!" }],
+      "upload file data is invalid",
+    ],
+    [
+      [{ name: "x.txt", type: "text/plain", data: "aGk" }],
+      "upload file data is invalid",
+    ],
+    [[{ type: "text/plain", data: "aGk=" }], "upload files are invalid"],
+    [
+      [{ name: "", type: "text/plain", data: "aGk=" }],
+      "upload files are invalid",
+    ],
+    [[{ name: "x.txt", data: "aGk=" }], "upload files are invalid"],
+    [[{ name: "x.txt", type: "text/plain" }], "upload files are invalid"],
+    [["not-an-object"], "upload files are invalid"],
   ];
   for (const [files, expected] of cases) {
-    const input = new Input();
-    const fixture = page({ inputs: [input], bySelector: { '#upload': [input] } });
-    fixture.prepare();
+    const { input, fixture } = single();
     assert.equal(failure(fixture.attach({ files })), expected);
     assertUntouched(input);
   }

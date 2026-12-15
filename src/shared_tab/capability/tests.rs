@@ -10,7 +10,7 @@ fn fingerprint(key: &PKey<Private>) -> String {
         STANDARD_NO_PAD.encode(Sha256::digest(key.raw_public_key().unwrap()))
     )
 }
-pub(in crate::shared_tab::upload) fn signer() -> (PKey<Private>, Pin) {
+pub(in crate::shared_tab) fn signer() -> (PKey<Private>, Pin) {
     let key = PKey::generate_ed25519().unwrap();
     let pin = Pin {
         host: "test".into(),
@@ -23,7 +23,7 @@ fn claims(key: &PKey<Private>, op: &Value) -> Value {
     let issued = now();
     let mut nonce = [0; 16];
     openssl::rand::rand_bytes(&mut nonce).unwrap();
-    json!({"v":1,"host":"test","fingerprint":fingerprint(key),"verifier":"browser","capability":"picker","sessionId":"s1","sessionName":"Fixture","rootRef":"test/s1","op":op,"nonce":B64.encode(nonce),"issuedAtMs":issued,"expiresAtMs":issued+60000})
+    json!({"v":1,"host":"test","fingerprint":fingerprint(key),"verifier":"browser","capability":"browser","sessionId":"s1","sessionName":"Fixture","rootRef":"test/s1","op":op,"nonce":B64.encode(nonce),"issuedAtMs":issued,"expiresAtMs":issued+60000})
 }
 fn signed(key: &PKey<Private>, body: &Value) -> String {
     let bytes = serde_json::to_vec_pretty(body).unwrap();
@@ -33,11 +33,13 @@ fn signed(key: &PKey<Private>, body: &Value) -> String {
         .unwrap();
     format!("pcap1.{}.{}", B64.encode(bytes), B64.encode(signature))
 }
-pub(in crate::shared_tab::upload) fn issue(key: &PKey<Private>, op: &Value) -> String {
+pub(in crate::shared_tab) fn issue(key: &PKey<Private>, op: &Value) -> String {
     signed(key, &claims(key, op))
 }
 fn operation() -> Value {
-    json!({"instance":"browser1","tab":"12","target":"#upload","origin":"https://fixture.test","field":"file","challenge":"current"})
+    json!(Op::of(
+        &json!({"tab":12,"instance":"browser1","command":"attach","argument":"{}"})
+    ))
 }
 #[test]
 fn authenticates_original_bytes_once_and_rejects_rotation() {
@@ -47,7 +49,7 @@ fn authenticates_original_bytes_once_and_rejects_rotation() {
     let token = issue(&key, &op);
     let pending = serde_json::from_value(op).unwrap();
     assert!(approve(&token, &pending, &signer().1).is_err());
-    assert!(approve(&token, &pending, &pin).unwrap().contains("Fixture"));
+    approve(&token, &pending, &pin).unwrap();
     assert_eq!(
         approve(&token, &pending, &pin).unwrap_err(),
         "capability nonce already used"
@@ -60,15 +62,7 @@ fn signed_fields_cannot_change_pending_destination_or_authority() {
     let op = operation();
     let pending = serde_json::from_value(op.clone()).unwrap();
     let original = claims(&key, &op);
-    for field in [
-        "instance",
-        "tab",
-        "target",
-        "origin",
-        "field",
-        "challenge",
-        "extra",
-    ] {
+    for field in ["command", "tab", "instance", "argument", "extra"] {
         let mut body = original.clone();
         body["op"][field] = json!("changed");
         assert!(
@@ -117,4 +111,20 @@ fn checks_clock_skew_expiry_and_browser_restart() {
     ] {
         assert_eq!(parsed.validate(&pin, &pending, start, time).is_ok(), valid);
     }
+}
+#[test]
+fn signs_absent_fields_as_none_and_hashes_the_exact_argument() {
+    let op = Op::of(&json!({"command":"list","tab":0}));
+    assert_eq!((op.tab.as_str(), op.instance.as_str()), ("0", "none"));
+    // SHA-256 of the empty string.
+    assert_eq!(
+        op.argument,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    let spaced = Op::of(&json!({"command":"open","tab":1,"argument":"a "}));
+    assert_ne!(
+        spaced.argument,
+        Op::of(&json!({"command":"open","tab":1,"argument":"a"})).argument
+    );
+    assert_eq!(Op::of(&json!({"argument":"x"})).command, "none");
 }

@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::{ConfigPage, style};
 use crate::ca_store::Authority;
 #[cfg(feature = "panels")]
-use crate::shared_tab::upload::pin::Pin;
+use crate::shared_tab::pin::Pin;
 
 const CERTIFICATE_SCOPE: &str = "This CA can validate TLS certificates for any site opened in this browser. It will not change system trust. Restart the browser to apply it.";
 
@@ -208,7 +208,7 @@ impl ConfigPage {
         let mut section = v_flex()
             .gap_2()
             .child(utility_heading("Pi server key"))
-            .child("Pi controls which sessions can request files. You select the files each time.");
+            .child("Pi decides which sessions can use this browser. Every browser-cli command needs a signature from this server.");
         if let Some(pin) = &self.certificates.pinned {
             section = section.child(format!(
                 "Trusted server: {}   {}",

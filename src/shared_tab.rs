@@ -13,9 +13,10 @@ use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+mod capability;
 #[cfg(feature = "panels")]
 pub(crate) mod desktop;
-#[cfg(feature = "panels")]
+pub(crate) mod pin;
 pub(crate) mod upload;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -30,8 +31,8 @@ pub enum SharedCommand {
     FailedRequests,
     RuntimeConsole,
     RuntimeExceptions,
-    #[cfg(feature = "panels")]
-    Upload(upload::Operation),
+    /// Attach caller-named files, already read, to one file input.
+    Attach(upload::Upload),
     Url,
     Title,
     Text(String),
@@ -73,8 +74,7 @@ impl fmt::Debug for SharedCommand {
             Self::FailedRequests => formatter.write_str("FailedRequests"),
             Self::RuntimeConsole => formatter.write_str("RuntimeConsole"),
             Self::RuntimeExceptions => formatter.write_str("RuntimeExceptions"),
-            #[cfg(feature = "panels")]
-            Self::Upload(_) => formatter.write_str("Upload(<redacted>)"),
+            Self::Attach(_) => formatter.write_str("Attach(<redacted>)"),
             Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
@@ -139,12 +139,14 @@ pub(crate) fn listen(
     + Sync
     + 'static,
 ) -> anyhow::Result<SharedListener> {
-    #[cfg(feature = "panels")]
-    upload::initialize();
+    capability::initialize();
     let dispatch = Arc::new(dispatch);
     let path = socket_path()?;
     prepare_private_directory(path.parent().context("shared-tab socket has no parent")?)?;
-    listen_at(path, move |stream| handle_connection(stream, &dispatch))
+    listen_at(path, move |stream| {
+        // An unreadable pin is treated like a missing one: every command is unavailable.
+        handle_connection(stream, pin::Pin::load().ok().flatten(), &dispatch)
+    })
 }
 
 fn listen_at(
@@ -290,6 +292,7 @@ fn serve(listener: UnixListener, handle: impl Fn(UnixStream), stop: Arc<AtomicBo
 
 fn handle_connection(
     mut stream: UnixStream,
+    pin: Option<pin::Pin>,
     dispatch: &Arc<
         impl Fn(
             u64,
@@ -315,25 +318,18 @@ fn handle_connection(
             return;
         }
     };
+    if let Err(error) = authorize(&request, pin.as_ref()) {
+        if let Err(error) = write_response(&mut stream, Err(error)) {
+            log::debug!("capability refusal reply failed: {error}");
+        }
+        return;
+    }
     let name = request.get("command").and_then(Value::as_str);
     if name == Some("capabilities") && request["tab"] == 0 && request["argument"] == "" {
         let result = capabilities(&stream).to_string();
         if let Err(error) = write_response(&mut stream, Ok(result)) {
             log::debug!("capability reply failed: {error}");
         }
-        return;
-    }
-    #[cfg(feature = "panels")]
-    if name == Some("pick_files") {
-        let dispatch = Arc::clone(dispatch);
-        upload::start(stream, request, move |tab, instance, op| {
-            dispatch_command(
-                tab,
-                Some(instance),
-                SharedCommand::Upload(op),
-                dispatch.as_ref(),
-            )
-        });
         return;
     }
     let dispatch = dispatch.as_ref();
@@ -376,6 +372,16 @@ fn handle_connection(
     if let Err(error) = write_limited_response(&mut stream, result, limit) {
         log::debug!("shared tab reply failed: {error}");
     }
+}
+
+/// Every request, including `capabilities`, needs a fresh Pi capability for its exact fields.
+fn authorize(request: &Value, pin: Option<&pin::Pin>) -> Result<(), String> {
+    let pin = pin.ok_or("unavailable")?;
+    let token = request
+        .get("capability")
+        .and_then(Value::as_str)
+        .ok_or("capability required")?;
+    capability::approve(token, &capability::Op::of(request), pin)
 }
 
 /// The CLI shuts down writing after its request, but still holds the read half for the reply.
@@ -467,13 +473,10 @@ fn capabilities(stream: &UnixStream) -> Value {
         "failed_requests",
         "runtime_console",
         "runtime_exceptions",
+        "attach",
     ];
     if cli_peer::is_installed_cli(stream) {
         commands.push("enpass_fill");
-    }
-    #[cfg(feature = "panels")]
-    if upload::available() {
-        commands.extend(["pick_files", "approve_pick", "attach"]);
     }
     json!(commands)
 }
@@ -506,7 +509,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "failed_requests" if argument()?.is_empty() => SharedCommand::FailedRequests,
         "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
         "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
-        "pick_files" | "approve_pick" | "attach" => return Err("unavailable".into()),
+        "attach" => SharedCommand::Attach(upload::parse(&argument()?)?),
         "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
@@ -719,6 +722,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
+        let (signer, _config) = Signer::pinned(directory.path());
         let listener = listen(|tab, instance, command, reply| {
             assert_eq!(tab, 9);
             assert_eq!(instance, None);
@@ -734,8 +738,9 @@ mod tests {
         );
         assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o600);
         let mut client = UnixStream::connect(&path).unwrap();
-        client.write_all(br#"{"tab":9,"command":"url"}"#).unwrap();
-        client.write_all(b"\n").unwrap();
+        client
+            .write_all(&signer.line(json!({"tab":9,"command":"url"})))
+            .unwrap();
         let mut response = String::new();
         BufReader::new(client).read_line(&mut response).unwrap();
         assert_eq!(
@@ -753,6 +758,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
+        let (signer, _config) = Signer::pinned(directory.path());
         let listener = listen(|tab, instance, command, reply| {
             assert_eq!(tab, 8);
             assert_eq!(instance.as_deref(), Some("browser-2"));
@@ -763,9 +769,8 @@ mod tests {
         .unwrap();
         let mut client = UnixStream::connect(&listener.path).unwrap();
         client
-            .write_all(br#"{"tab":8,"instance":"browser-2","command":"url"}"#)
+            .write_all(&signer.line(json!({"tab":8,"instance":"browser-2","command":"url"})))
             .unwrap();
-        client.write_all(b"\n").unwrap();
         let mut response = String::new();
         BufReader::new(client).read_line(&mut response).unwrap();
         assert_eq!(
@@ -780,9 +785,8 @@ mod tests {
         .unwrap();
         let mut client = UnixStream::connect(&listener.path).unwrap();
         client
-            .write_all(br#"{"tab":9,"command":"unknown","argument":"1+1"}"#)
+            .write_all(&signer.line(json!({"tab":9,"command":"unknown","argument":"1+1"})))
             .unwrap();
-        client.write_all(b"\n").unwrap();
         let mut response = String::new();
         BufReader::new(client).read_line(&mut response).unwrap();
         assert_eq!(
@@ -1022,12 +1026,17 @@ mod tests {
     }
 
     fn rejected_request_response(request: &[u8]) -> Value {
+        response_with_pin(request, None)
+    }
+
+    fn response_with_pin(request: &[u8], pin: Option<pin::Pin>) -> Value {
         let (mut client, server) = UnixStream::pair().unwrap();
         client.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
         client.write_all(request).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
         handle_connection(
             server,
+            pin,
             &Arc::new(|_, _, _, _| panic!("rejected request must not dispatch")),
         );
         let mut response = String::new();
@@ -1035,22 +1044,107 @@ mod tests {
         serde_json::from_str(&response).unwrap()
     }
 
+    struct Signer {
+        key: openssl::pkey::PKey<openssl::pkey::Private>,
+        pin: pin::Pin,
+    }
+
+    impl Signer {
+        fn new() -> Self {
+            capability::initialize();
+            let (key, pin) = capability::tests::signer();
+            Self { key, pin }
+        }
+
+        /// Saves the pin in a private config home; the caller holds ENV_LOCK.
+        fn pinned(directory: &Path) -> (Self, EnvVar) {
+            let signer = Self::new();
+            let config = EnvVar::set("XDG_CONFIG_HOME", &directory.join("config"));
+            pin::save_to(&pin::pin_path(), &signer.pin).unwrap();
+            (signer, config)
+        }
+
+        fn token(&self, request: &Value) -> String {
+            let op = json!(capability::Op::of(request));
+            capability::tests::issue(&self.key, &op)
+        }
+
+        fn line(&self, mut request: Value) -> Vec<u8> {
+            request["capability"] = json!(self.token(&request));
+            let mut line = serde_json::to_vec(&request).unwrap();
+            line.push(b'\n');
+            line
+        }
+    }
+
+    fn line(request: &Value) -> Vec<u8> {
+        let mut line = serde_json::to_vec(request).unwrap();
+        line.push(b'\n');
+        line
+    }
+
     #[test]
-    fn unpinned_profile_sees_network_but_no_picker_or_attach() {
-        let reply = rejected_request_response(
-            b"{\"tab\":0,\"command\":\"capabilities\",\"argument\":\"\"}\n",
-        );
+    fn every_command_needs_a_fresh_capability_for_its_exact_fields() {
+        let signer = Signer::new();
+        let pin = || Some(signer.pin.clone());
+        let capabilities = json!({"tab":0,"command":"capabilities","argument":""});
+        let reply = response_with_pin(&signer.line(capabilities.clone()), pin());
         let commands: Vec<String> =
             serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
-        assert!(commands.iter().any(|name| name == "failed_requests"));
-        for name in ["pick_files", "approve_pick", "attach"] {
-            assert!(!commands.iter().any(|command| command == name));
-            let request = format!("{{\"tab\":1,\"command\":\"{name}\",\"argument\":\"{{}}\"}}\n");
-            assert_eq!(
-                rejected_request_response(request.as_bytes())["error"],
-                "unavailable"
-            );
+        assert!(commands.iter().any(|name| name == "attach"));
+        assert!(!commands.iter().any(|name| name == "pick_files"));
+
+        let url = json!({"tab":1,"command":"url"});
+        for (request, pin, error) in [
+            (line(&capabilities), None, "unavailable"),
+            (signer.line(url.clone()), None, "unavailable"),
+            (line(&url), pin(), "capability required"),
+            (
+                line(&json!({"tab":1,"command":"url","capability":"x"})),
+                pin(),
+                "invalid capability format",
+            ),
+        ] {
+            assert_eq!(response_with_pin(&request, pin)["error"], error);
         }
+
+        let mut changed = url.clone();
+        changed["capability"] = json!(signer.token(&json!({"tab":2,"command":"url"})));
+        assert_eq!(
+            response_with_pin(&line(&changed), pin())["error"],
+            "operation mismatch"
+        );
+        let mut argument = json!({"tab":1,"command":"open","argument":"https://a.test/"});
+        argument["capability"] =
+            json!(signer.token(&json!({"tab":1,"command":"open","argument":"https://b.test/"})));
+        assert_eq!(
+            response_with_pin(&line(&argument), pin())["error"],
+            "operation mismatch"
+        );
+
+        let mut replay = capabilities.clone();
+        replay["capability"] = json!(signer.token(&capabilities));
+        assert_eq!(response_with_pin(&line(&replay), pin())["ok"], true);
+        assert_eq!(
+            response_with_pin(&line(&replay), pin())["error"],
+            "capability nonce already used"
+        );
+        let other = Signer::new();
+        assert_eq!(
+            response_with_pin(&other.line(url), pin())["error"],
+            "invalid signature for pinned Pi server"
+        );
+    }
+
+    #[test]
+    fn signed_attach_reads_files_before_dispatch() {
+        let signer = Signer::new();
+        let missing = json!({"target":"#f","files":["/nonexistent/browser-attach"]}).to_string();
+        let request = json!({"tab":1,"command":"attach","argument":missing});
+        assert_eq!(
+            response_with_pin(&signer.line(request), Some(signer.pin.clone()))["error"],
+            "file unavailable"
+        );
     }
 
     #[test]
@@ -1094,11 +1188,10 @@ mod tests {
 
     #[test]
     fn denies_account_request_from_unregistered_client() {
-        let mut request =
-            serde_json::to_vec(&account_request("https://example.test", "alice")).unwrap();
-        request.push(b'\n');
+        let signer = Signer::new();
+        let request = signer.line(account_request("https://example.test", "alice"));
         assert_eq!(
-            rejected_request_response(&request),
+            response_with_pin(&request, Some(signer.pin.clone())),
             json!({"ok": false, "error": "denied"})
         );
     }
@@ -1399,33 +1492,46 @@ mod tests {
         assert_eq!(result.unwrap(), "done");
     }
 
-    struct RuntimeDir {
+    struct EnvVar {
+        name: &'static str,
         previous: Option<std::ffi::OsString>,
     }
 
-    impl RuntimeDir {
-        fn set(path: &Path) -> Self {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-            Self::replace(Some(path))
+    impl EnvVar {
+        fn set(name: &'static str, path: &Path) -> Self {
+            Self::replace(name, Some(path))
         }
 
-        fn replace(path: Option<&Path>) -> Self {
-            let previous = std::env::var_os("XDG_RUNTIME_DIR");
-            // Tests run serially in this module to keep this process-global variable isolated.
+        fn replace(name: &'static str, path: Option<&Path>) -> Self {
+            let previous = std::env::var_os(name);
+            // Tests run serially in this module to keep process-global variables isolated.
             match path {
-                Some(path) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", path) },
-                None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+                Some(path) => unsafe { std::env::set_var(name, path) },
+                None => unsafe { std::env::remove_var(name) },
             }
-            Self { previous }
+            Self { name, previous }
         }
     }
 
-    impl Drop for RuntimeDir {
+    impl Drop for EnvVar {
         fn drop(&mut self) {
             match self.previous.take() {
-                Some(value) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", value) },
-                None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+                Some(value) => unsafe { std::env::set_var(self.name, value) },
+                None => unsafe { std::env::remove_var(self.name) },
             }
+        }
+    }
+
+    struct RuntimeDir;
+
+    impl RuntimeDir {
+        fn set(path: &Path) -> EnvVar {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            EnvVar::set("XDG_RUNTIME_DIR", path)
+        }
+
+        fn replace(path: Option<&Path>) -> EnvVar {
+            EnvVar::replace("XDG_RUNTIME_DIR", path)
         }
     }
 }
