@@ -112,6 +112,7 @@ impl ConfigPage {
         let editor = cx.new(|cx| InputState::new(window, cx));
         let multiline_editor =
             cx.new(|cx| TextareaState::new(window, cx).rows(4).submit_on_enter(true));
+        let pin_text = cx.new(|cx| TextareaState::new(window, cx).rows(2));
         let utilities = ConfigUtilities::new(window, cx);
         let subscriptions = vec![
             utilities.observe_text(window, cx),
@@ -122,6 +123,12 @@ impl ConfigPage {
             }),
             observe_editor_submit(&editor, true, window, cx),
             observe_editor_submit(&multiline_editor, false, window, cx),
+            cx.subscribe_in(&pin_text, window, |page, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && page.certificates.invalidate_pin_review()
+                {
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             prefs,
@@ -129,7 +136,7 @@ impl ConfigPage {
             editor,
             multiline_editor,
             utilities,
-            certificates: Certificates::default(),
+            certificates: Certificates::new(pin_text),
             menu_editor: None,
             focus: cx.focus_handle(),
             modified_only: false,
