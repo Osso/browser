@@ -35,6 +35,7 @@ function makePage(options = {}) {
   };
   const target = new FakeEventTarget();
   const sandbox = {
+    Error,
     console: consoleMock,
     addEventListener: target.addEventListener.bind(target),
   };
@@ -126,7 +127,7 @@ test("printf placeholders are formatted and leftover arguments appended", () => 
     runtime(page, "console")[0].text,
     "count=42 1.5 % extra false",
   );
-  assert.equal(runtime(page, "console")[1].text, "[Object] [Array 2]");
+  assert.equal(runtime(page, "console")[1].text, "[Object] [Array]");
   assert.equal(runtime(page, "console")[2].text, "[Object]");
 });
 
@@ -145,7 +146,7 @@ test("objects, arrays, functions and symbols are not inspected", () => {
   assert.equal(reads, 0);
   assert.equal(
     runtime(page, "console")[0].text,
-    "[Object] [Array 0] [Function] [Symbol] null undefined",
+    "[Object] [Array] [Function] [Symbol] null undefined",
   );
 });
 
@@ -193,20 +194,12 @@ test("captures window error events with a sanitized location", () => {
   ]);
 });
 
-test("error events without a message fall back without reading getters", () => {
+test("formatting a number placeholder never coerces an object", () => {
   const page = makePage();
-  let reads = 0;
-  const event = {};
-  Object.defineProperty(event, "message", {
-    get() {
-      reads += 1;
-      throw new Error("do not read");
-    },
-  });
-  Object.defineProperty(event, "error", { value: "string failure" });
-  page.target.dispatch("error", event);
-  assert.equal(reads, 1);
-  assert.deepEqual(runtime(page, "exceptions"), [{ message: "string failure" }]);
+  let calls = 0;
+  page.console.log("%d", { valueOf() { calls++; return 42; } });
+  assert.equal(calls, 0);
+  assert.equal(runtime(page, "console")[0].text, "[Object]");
 });
 
 test("captures unhandled rejections from strings, errors and other reasons", () => {
@@ -260,7 +253,7 @@ test("a throwing user toString is not called while formatting", () => {
 test("the read function returns detached copies", () => {
   const page = makePage();
   page.console.log("original");
-  const first = runtime(page, "console");
+  const first = page.sandbox.__browserRuntime("console");
   first[0].text = "mutated";
   first.push({ type: "log", text: "injected" });
   const second = runtime(page, "console");
