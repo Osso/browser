@@ -2273,7 +2273,10 @@ impl EngineState {
             .entry(window)
             .or_default()
             .resize_view(&engine_tab.view);
-        if !engine_tab.renders_in_background {
+        // A new view starts unmapped; only browser-cli tabs are mapped here.
+        if engine_tab.renders_in_background {
+            engine_tab.view.map();
+        } else {
             engine_tab.view.unmap();
         }
         engine_tab.window = Some(window);
