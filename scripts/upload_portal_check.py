@@ -53,7 +53,11 @@ def fixture(binary, path):
         None,
     )
     assert reply.unpack() == (1,)
-    env = dict(os.environ, UPLOAD_TEST_BUS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    env = dict(
+        os.environ,
+        UPLOAD_TEST_BUS=os.environ["DBUS_SESSION_BUS_ADDRESS"],
+        XDG_CONFIG_HOME=str(path.parent / "config"),
+    )
     with subprocess.Popen(
         [binary, "private_portal_selection", "--ignored", "--nocapture"], env=env
     ) as proc:
@@ -73,11 +77,11 @@ def fixture(binary, path):
         assert proc.wait() == 0
     assert calls == [
         (
-            'Share files with https://fixture.test — Pi "Fixture" ("s1") — field "file", target "#doc"',
+            f'Share files with https://fixture.test — Pi "Fixture" ("s1") — field "{field}", target "#doc"',
             "Share",
             multiple,
         )
-        for multiple in [False, True]
+        for multiple, field in [(False, "file"), (True, "file (multiple)")]
     ]
 
 

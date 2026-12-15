@@ -205,6 +205,63 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
 
     #[test]
+    #[ignore = "scripts/upload_portal_check.py provides a private bus and config directory"]
+    fn private_portal_selection() {
+        assert_eq!(
+            std::env::var("UPLOAD_TEST_BUS").unwrap(),
+            std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap()
+        );
+        assert!(!std::path::Path::new(&std::env::var("XDG_CONFIG_HOME").unwrap()).exists());
+        initialize();
+        assert!(!available());
+        let (signer, pin) = capability::tests::signer();
+        pin.save().unwrap();
+        assert!(available());
+        let mut previous = None;
+        for case in ["accept", "other connection", "cancel"] {
+            let multiple = case == "cancel";
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let request = json!({"tab":1,"instance":"current","command":"pick_files","argument":r##"{"target":"#doc"}"##});
+            start(server, request, move |_, _, op| match op {
+                Operation::Prepare { .. } => {
+                    Ok(json!({"origin":"https://fixture.test","multiple":multiple}).to_string())
+                }
+                Operation::Attach { files, .. } => {
+                    assert_eq!(files[0]["name"], "synthetic.txt");
+                    assert_eq!(files[0]["data"], "YWJj");
+                    Ok("ok".into())
+                }
+            });
+            let reply = read_request(&mut client).unwrap();
+            let mut body: Value = serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
+            if case == "other connection" {
+                body["op"] = previous.take().unwrap();
+            }
+            let token = capability::tests::issue(&signer, &body["op"]);
+            previous = Some(body["op"].take());
+            let approval = json!({"command":"approve_pick","tab":1,"instance":"current","argument":json!({"token":token}).to_string()});
+            writeln!(client, "{approval}").unwrap();
+            let reply = read_request(&mut client).unwrap();
+            match case {
+                "other connection" => assert_eq!(reply["error"], "picker operation mismatch"),
+                "cancel" => assert_eq!(reply["error"], "denied"),
+                _ => {
+                    let receipt: Value =
+                        serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
+                    let argument = json!({"target":"#doc","files":receipt["files"]});
+                    let attach = json!({"command":"attach","instance":"current","tab":1,"argument":argument.to_string()});
+                    writeln!(client, "{attach}").unwrap();
+                    client.shutdown(std::net::Shutdown::Write).unwrap();
+                    assert_eq!(read_request(&mut client).unwrap()["result"], "ok");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn grant_is_single_connection_bound_and_never_returns_file_metadata() {
         for mismatch in ["none", "tab", "instance", "target", "files", "path"] {
             let (mut client, mut server) = UnixStream::pair().unwrap();

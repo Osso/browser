@@ -149,21 +149,6 @@ mod tests {
             assert_eq!(snapshot(&[invalid], MAX_BYTES).unwrap_err(), UNAVAILABLE);
         }
     }
-    #[test]
-    #[ignore = "run only through scripts/upload_portal_check.py on its private D-Bus"]
-    fn private_portal_selection() {
-        assert_eq!(
-            std::env::var("UPLOAD_TEST_BUS").unwrap(),
-            std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap()
-        );
-        let (_client, server) = UnixStream::pair().unwrap();
-        assert!(available());
-        let title = "Share files with https://fixture.test — Pi \"Fixture\" (\"s1\") — field \"file\", target \"#doc\"";
-        let selected = pick("https://fixture.test", title, false, &server).unwrap();
-        assert_eq!(selected[0]["name"], "synthetic.txt");
-        assert_eq!(selected[0]["data"], "YWJj");
-        assert!(pick("https://fixture.test", title, true, &server).is_err());
-    }
 
     #[test]
     fn disconnected_caller_cannot_open_the_picker() {
