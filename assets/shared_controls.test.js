@@ -273,7 +273,8 @@ test("fixture shape: redacted values, select caption, li context, stable ref, st
 
   editButton.isConnected = false;
   const replacement = el(doc, "button", { id: "edit" }, ["Saved"]);
-  li.childrenArr = [text("Item B"), replacement];
+  li.childrenArr = [replacement, area];
+  li.childNodes = [text("Item B"), replacement, area];
   replacement.parentElement = li;
   assert.deepEqual(plain(controls.resolve(reference)), {
     error: "stale reference",
