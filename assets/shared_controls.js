@@ -47,11 +47,7 @@
     if (root.nodeType === 1) {
       visit(root);
       if (root.shadowRoot) eachElement(root.shadowRoot, visit);
-      if (
-        root.localName === "iframe" &&
-        root.contentDocument &&
-        isVisible(root)
-      )
+      if (root.localName === "iframe" && root.contentDocument)
         eachElement(root.contentDocument, visit);
     }
     for (const child of root.children) eachElement(child, visit);
@@ -175,6 +171,8 @@
   const isVisible = (el) => {
     const rect = el.getBoundingClientRect();
     if (!el.isConnected || !rect.width || !rect.height) return false;
+    const frame = el.ownerDocument.defaultView.frameElement;
+    if (frame && !isVisible(frame)) return false;
     for (let node = el; node; node = node.parentElement) {
       const style = node.ownerDocument.defaultView.getComputedStyle(node);
       if (

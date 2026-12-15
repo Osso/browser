@@ -325,6 +325,13 @@ test("shadow root and same-origin iframe controls carry boundary context and res
   assert.equal(controls.resolve("role=button[name=Apply]").found.length, 2);
   const frameRef = applies.find((r) => r.context.includes("Settings")).ref;
   assert.equal(controls.resolve(frameRef).found[0], frameApply);
+  frame.styleOverride = {
+    display: "block",
+    visibility: "visible",
+    opacity: "0",
+  };
+  assert.equal(controls.resolve("role=button[name=Apply]").found.length, 2);
+  assert.equal(snap(controls).filter((row) => row.label === "Apply").length, 1);
   frameApply.isConnected = false;
   assert.deepEqual(plain(controls.resolve(frameRef)), {
     error: "stale reference",
