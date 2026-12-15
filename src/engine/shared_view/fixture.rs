@@ -110,11 +110,15 @@ fn shared_document_fixture() {
             other.load_html("<title>ordinary</title>", Some(&origin))
         })
         .await;
-        assert!(
-            issue(&other, &origin, SharedCommand::RuntimeConsole)
-                .await
-                .is_err()
-        );
+        for command in [
+            SharedCommand::RuntimeConsole,
+            SharedCommand::RuntimeExceptions,
+        ] {
+            assert_eq!(
+                issue(&other, &origin, command).await.unwrap_err(),
+                "unavailable"
+            );
+        }
         #[cfg(feature = "panels")]
         attach_dummy(&view, &origin).await;
         wait_for_load(&view, || {

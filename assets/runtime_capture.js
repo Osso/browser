@@ -37,7 +37,7 @@
     switch (typeof value) {
       case 'symbol': return '[Symbol]';
       case 'function': return '[Function]';
-      case 'object': return Array.isArray(value) ? '[Array]' : '[Object]';
+      case 'object': return '[Object]';
       default: return String(value);
     }
   }
@@ -61,12 +61,7 @@
     console[type] = function (...args) {
       const result = original.apply(this, args);
       if (type === 'assert' && args.shift()) return result;
-      try {
-        record('console', { type, text: truncate(format(args)), ...stackLocation(new Error().stack, true) });
-      } catch {
-        // A revoked proxy can throw even on Array.isArray. Never retry a console call.
-        record('console', { type, text: '[unavailable]' });
-      }
+      record('console', { type, text: truncate(format(args)), ...stackLocation(new Error().stack, true) });
       return result;
     };
   }

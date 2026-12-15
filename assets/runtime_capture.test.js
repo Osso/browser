@@ -127,7 +127,7 @@ test("printf placeholders are formatted and leftover arguments appended", () => 
     runtime(page, "console")[0].text,
     "count=42 1.5 % extra false",
   );
-  assert.equal(runtime(page, "console")[1].text, "[Object] [Array]");
+  assert.equal(runtime(page, "console")[1].text, "[Object] [Object]");
   assert.equal(runtime(page, "console")[2].text, "[Object]");
 });
 
@@ -141,12 +141,13 @@ test("objects, arrays, functions and symbols are not inspected", () => {
       throw new Error("do not read");
     },
   });
-  const evilArray = [];
-  page.console.log(hostile, evilArray, () => {}, Symbol("s"), null, undefined);
+  const array = Proxy.revocable([], {});
+  array.revoke();
+  page.console.log(hostile, array.proxy, () => {}, Symbol("s"), null, undefined);
   assert.equal(reads, 0);
   assert.equal(
     runtime(page, "console")[0].text,
-    "[Object] [Array] [Function] [Symbol] null undefined",
+    "[Object] [Object] [Function] [Symbol] null undefined",
   );
 });
 
