@@ -81,6 +81,8 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 - [ ] `close` with an empty argument closes only the addressed tab: an Agent-panel tab in the full build or a regular tab in the flat agent build. Keep child tabs, ordinary tabs in the full build, and private windows. If the addressed tab is the only tab in its window, open a blank replacement so the daemon stays available.
 
+A scroll that does not move returns `unavailable`. On unmapped background views WebKit changes the offset but delays the scroll event until presentation. Browser dispatches a synthetic scroll event after verifying movement in those views. Remove this workaround when WPE delivers background scroll events without mapping the surface.
+
 ### Shared-tab runtime events
 
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.

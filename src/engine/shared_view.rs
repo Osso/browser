@@ -144,6 +144,12 @@ fn execute_script(
     let args = glib::VariantDict::new(None);
     args.insert("allowed", committed);
     args.insert("operation", operation);
+    if operation == "scroll" {
+        args.insert(
+            "mapped",
+            web_view.wpe_view().is_some_and(|view| view.is_mapped()),
+        );
+    }
     args.insert("target", target.as_str());
     args.insert("value", value.as_str());
     // Keep user scripts separate from the globals used by fixed page operations.

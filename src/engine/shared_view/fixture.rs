@@ -178,6 +178,12 @@ async fn check_controls(view: &WebView, origin: &str) {
             .unwrap(),
         r#"[80,"80"]"#
     );
+    assert_eq!(
+        issue(view, origin, Scroll(String::new(), 0, 0))
+            .await
+            .unwrap_err(),
+        "unavailable"
+    );
     surface.map();
 }
 
