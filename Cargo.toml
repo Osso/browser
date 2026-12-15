@@ -28,6 +28,8 @@ libc = "0.2"
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 anyhow = "1"
 base64 = "0.22"
+# Public-domain 8x8 bitmap font for screenshot labels, with no dependencies.
+font8x8 = { version = "0.3", default-features = false }
 chrono = "0.4"
 log = "0.4"
 # Verify TLS server chains and hostnames against one approved CA without system trust paths.
