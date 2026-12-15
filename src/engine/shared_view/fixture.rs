@@ -213,7 +213,7 @@ async fn attach_dummy(view: &WebView, origin: &str) {
     let other = "http://localhost:1";
     assert_eq!(
         issue(view, other, dummy_upload("#doc")).await.unwrap_err(),
-        "document changed"
+        "current page origin does not match the allowed origin"
     );
     assert_eq!(
         issue(view, origin, dummy_upload(".dup")).await.unwrap_err(),
