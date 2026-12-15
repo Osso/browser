@@ -119,9 +119,6 @@ struct Target {
     imported: HashMap<usize, Imported>,
     front: Option<usize>,
     needs_seed: bool,
-    /// Whether the UI shows `surface`. A hidden surface may get no frame
-    /// callback, so its frames are held instead of committed.
-    shown: bool,
     /// The committed buffer whose frame callback is outstanding.
     pending: Option<(u64, wpe_platform::Buffer)>,
 }
@@ -132,6 +129,8 @@ pub struct Presenter {
     dmabuf: ZwpLinuxDmabufV1,
     targets: HashMap<usize, Target>,
     pending: HashSet<usize>,
+    /// The `wl_surface`s the UI shows, by pointer.
+    shown: HashSet<usize>,
     stats: FrameStats,
     frame_serial: u64,
 }
@@ -160,6 +159,7 @@ impl Presenter {
             dmabuf,
             targets: HashMap::new(),
             pending: HashSet::new(),
+            shown: HashSet::new(),
             stats: FrameStats::new("present"),
             frame_serial: 0,
         })
@@ -178,7 +178,6 @@ impl Presenter {
                 imported: HashMap::new(),
                 front: None,
                 needs_seed: false,
-                shown: false,
                 pending: None,
             },
         );
@@ -211,20 +210,33 @@ impl Presenter {
             .expect("move validated the target");
         target.surface = surface;
         target.needs_seed = true;
-        target.shown = false;
     }
 
-    /// Commits the newly shown surface, seeding it with the frame drawn while
-    /// it was hidden or moved.
-    pub fn show(&mut self, view: &wpe_platform::View) -> Result<(), String> {
-        let key = view_key(view);
-        let Some(target) = self.targets.get_mut(&key) else {
-            return Ok(());
+    /// Records that the UI showed or hid `surface`. A hidden surface may get
+    /// no frame callback, so its outstanding frame is finished at once and
+    /// later frames are held. A shown surface is committed again, seeded with
+    /// the frame drawn while it was hidden or moved.
+    pub fn set_shown(
+        &mut self,
+        surface: WaylandObject,
+        visible: bool,
+    ) -> Result<Option<Notify>, String> {
+        let key = self
+            .targets
+            .iter()
+            .find_map(|(&key, target)| (surface_key(&target.surface) == surface.0).then_some(key));
+        if !visible {
+            self.shown.remove(&surface.0);
+            return Ok(key.and_then(|key| self.targets.get_mut(&key)?.finish_frame()));
+        }
+        self.shown.insert(surface.0);
+        let Some(key) = key else {
+            return Ok(None);
         };
-        target.shown = true;
         self.seed_moved_surface(key)?;
         self.targets[&key].surface.commit();
-        self.flush()
+        self.flush()?;
+        Ok(None)
     }
 
     /// Registers a page-created view before the UI has made its surface.
@@ -267,13 +279,14 @@ impl Presenter {
             return Err("view has no surface".into());
         }
         let target = self.targets.get(&key).ok_or("view has no surface")?;
+        let shown = self.shown.contains(&surface_key(&target.surface));
         let buffer_key = buffer_key(buffer);
         let wl_buffer = match target.imported.get(&buffer_key) {
             Some(imported) => imported.wl_buffer.clone(),
             None => self.import(key, buffer)?,
         };
         let target = &mut self.targets.get_mut(&key).ok_or("view has no surface")?;
-        if !target.shown {
+        if !shown {
             return Ok(target.hold_hidden_frame(buffer_key));
         }
         target.surface.attach(Some(&wl_buffer), 0, 0);
@@ -370,21 +383,10 @@ impl Presenter {
         target.retain_webkit_buffers(current);
     }
 
-    /// Holds `view`'s later frames until [`Presenter::show`], and finishes
-    /// its outstanding frame, since the hidden surface may get no callback.
-    pub fn hide(&mut self, view: &wpe_platform::View) -> Option<Notify> {
-        self.targets.get_mut(&view_key(view))?.shown = false;
-        self.finish_frame(view)
-    }
-
     /// Tells WebKit at once that `view`'s outstanding frame was shown, for a
-    /// view whose surface is being hidden or removed.
+    /// view whose surface is being removed.
     pub fn finish_frame(&mut self, view: &wpe_platform::View) -> Option<Notify> {
-        let target = self.targets.get_mut(&view_key(view))?;
-        Some(Notify::Rendered(
-            target.view.clone(),
-            target.pending.take()?.1,
-        ))
+        self.targets.get_mut(&view_key(view))?.finish_frame()
     }
 
     /// The WebKit call an event leads to, made by the caller once this
@@ -407,6 +409,10 @@ impl Presenter {
                 .find_map(|target| target.release_reader(&id)),
         }
     }
+}
+
+fn surface_key(surface: &WlSurface) -> usize {
+    surface.id().as_ptr() as usize
 }
 
 fn add_planes(params: &ZwpLinuxBufferParamsV1, dmabuf: &wpe_platform::BufferDMABuf) {

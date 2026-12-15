@@ -142,18 +142,10 @@ impl Page {
                 default_prevented: true,
             }
         })?;
-        let platform = surface.platform_surface()?;
-        platform.set_visible(false)?;
-        let handle = platform
-            .platform_handle()?
-            .downcast::<RawWindowHandle>()
-            .ok()
-            .context("native surface handle is not a RawWindowHandle")?;
-        let RawWindowHandle::Wayland(handle) = *handle else {
-            anyhow::bail!("native surface is not a Wayland surface");
-        };
+        surface.platform_surface()?.set_visible(false)?;
+        let wl_surface = wayland_surface(&surface)?;
         self.surfaces.insert(tab, surface);
-        Ok(WaylandObject(handle.surface.as_ptr() as usize))
+        Ok(wl_surface)
     }
 
     pub fn activate(&mut self, tab: TabId, covered: bool, cx: &mut Context<Self>) {
@@ -227,7 +219,7 @@ impl Page {
                 // Write the current page bounds after that, before SurfaceShown.
                 platform.set_bounds(self.device_bounds)?;
             }
-            Ok(())
+            wayland_surface(surface)
         });
         match shown {
             // gpui-fast recreates the wl_subsurface each time a surface is
@@ -237,7 +229,7 @@ impl Page {
             // sidebar and toolbar. Retire when gpui-fast keeps the subsurface
             // across hide/show, or the compositor applies a parent-committed
             // position to a surface that does not commit.
-            Ok(()) => self.engine.send(Command::SurfaceShown { tab, visible }),
+            Ok(surface) => self.engine.send(Command::SurfaceShown { surface, visible }),
             Err(error) => log::error!("tab {tab} surface: {error:#}"),
         }
     }
@@ -494,6 +486,19 @@ impl Render for Page {
                 .size_full(),
             )
     }
+}
+
+fn wayland_surface(surface: &WindowCompositionSurface) -> anyhow::Result<WaylandObject> {
+    let handle = surface
+        .platform_surface()?
+        .platform_handle()?
+        .downcast::<RawWindowHandle>()
+        .ok()
+        .context("native surface handle is not a RawWindowHandle")?;
+    let RawWindowHandle::Wayland(handle) = *handle else {
+        anyhow::bail!("native surface is not a Wayland surface");
+    };
+    Ok(WaylandObject(handle.surface.as_ptr() as usize))
 }
 
 #[cfg(test)]

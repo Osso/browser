@@ -169,12 +169,12 @@ pub enum Command {
         tab: TabId,
         muted: bool,
     },
-    /// The UI showed or hid the tab's surface. A shown surface is committed
+    /// The UI showed or hid a tab surface. A shown surface is committed
     /// again, without a new frame: the UI sends this after creating the
     /// surface's subsurface, and both share one Wayland connection, so the
     /// commit follows it. A hidden surface holds the page's frames.
     SurfaceShown {
-        tab: TabId,
+        surface: WaylandObject,
         visible: bool,
     },
     /// WebKit Intelligent Tracking Prevention on every session.
@@ -1743,19 +1743,12 @@ impl EngineState {
         Ok(state)
     }
 
-    fn surface_shown(&self, tab: TabId, visible: bool) {
-        let Some(engine_tab) = self.tabs.get(&tab) else {
-            return;
-        };
-        let mut presenter = self.presenter.borrow_mut();
-        if !visible {
-            let finished = presenter.hide(&engine_tab.view);
-            drop(presenter);
-            if let Some(notify) = finished {
-                notify.send();
-            }
-        } else if let Err(error) = presenter.show(&engine_tab.view) {
-            log::error!("tab {tab} recommit: {error}");
+    fn surface_shown(&self, surface: WaylandObject, visible: bool) {
+        let shown = self.presenter.borrow_mut().set_shown(surface, visible);
+        match shown {
+            Ok(Some(notify)) => notify.send(),
+            Ok(None) => {}
+            Err(error) => log::error!("surface shown: {error}"),
         }
     }
 
@@ -1853,7 +1846,7 @@ impl EngineState {
                 height,
                 scale,
             } => self.resize(window, width as i32, height as i32, scale),
-            Command::SurfaceShown { tab, visible } => self.surface_shown(tab, visible),
+            Command::SurfaceShown { surface, visible } => self.surface_shown(surface, visible),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::SetWebsiteAppearance(appearance) => {
                 if let Err(error) = wpe_display::set_website_appearance(&self.display, appearance) {
