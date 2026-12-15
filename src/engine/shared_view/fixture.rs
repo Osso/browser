@@ -164,7 +164,7 @@ async fn check_controls(view: &WebView, origin: &str) {
     issue(
         view,
         origin,
-        Eval("scrollTo(0,0); window.onscroll=()=>document.title=String(scrollY)".into()),
+        Eval("scrollTo(0,0); window.onscroll=()=>document.title=String(scrollY); true".into()),
     )
     .await
     .unwrap();
