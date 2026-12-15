@@ -108,46 +108,56 @@ impl EngineState {
             }
             return;
         }
-        #[cfg(feature = "panels")]
-        if let SharedCommand::Upload(op) = command {
-            return dispatch_upload(entry, op, reply);
-        }
-        let web_view = entry.web_view.downgrade();
-        let document = Rc::downgrade(&entry.passkeys);
-        glib::MainContext::default().spawn_local(async move {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
-                if !view.is_loading()
-                    && state.borrow().document_id.is_some()
-                    && let Some(url) = view.uri().and_then(|uri| url::Url::parse(&uri).ok())
-                    && matches!(url.scheme(), "http" | "https")
-                {
-                    shared_view::execute(
-                        &view,
-                        &url.origin().ascii_serialization(),
-                        command,
-                        reply,
-                    );
-                    return;
-                }
-                if Instant::now() >= deadline {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(40)).await;
-            }
-            let _ = reply.send(Err("target document is not ready".into()));
-        });
+        dispatch_when_ready(&entry.web_view, &entry.passkeys, command, reply);
     }
+}
+
+pub(super) fn dispatch_when_ready(
+    view: &WebView,
+    state: &super::ViewPasskeyState,
+    command: SharedCommand,
+    reply: CliReply,
+) {
+    // A receipt already names one document. Never wait for a replacement.
+    #[cfg(feature = "panels")]
+    if let SharedCommand::Upload(op @ crate::shared_tab::upload::Operation::Attach { .. }) = command
+    {
+        return dispatch_upload(view, &state.borrow(), op, reply);
+    }
+    let web_view = view.downgrade();
+    let document = Rc::downgrade(state);
+    glib::MainContext::default().spawn_local(async move {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
+            if !view.is_loading()
+                && state.borrow().document_id.is_some()
+                && let Some(url) = view.uri().and_then(|uri| url::Url::parse(&uri).ok())
+                && matches!(url.scheme(), "http" | "https")
+            {
+                #[cfg(feature = "panels")]
+                if let SharedCommand::Upload(op) = command {
+                    return dispatch_upload(&view, &state.borrow(), op, reply);
+                }
+                shared_view::execute(&view, &url.origin().ascii_serialization(), command, reply);
+                return;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(40)).await;
+        }
+        let _ = reply.send(Err("target document is not ready".into()));
+    });
 }
 
 #[cfg(feature = "panels")]
 fn dispatch_upload(
-    entry: &EngineTab,
+    view: &WebView,
+    state: &ViewPasskeys,
     mut op: crate::shared_tab::upload::Operation,
     reply: CliReply,
 ) {
     use crate::shared_tab::upload::Operation;
-    let state = entry.passkeys.borrow();
     let (Some(document), Some(origin)) = (&state.document_id, &state.committed_origin) else {
         let _ = reply.send(Err("document changed".into()));
         return;
@@ -157,7 +167,7 @@ fn dispatch_upload(
         Operation::Prepare { nonce, .. } | Operation::Attach { nonce, .. } => nonce,
     };
     nonce.push_str(document);
-    shared_view::execute(&entry.web_view, origin, SharedCommand::Upload(op), reply);
+    shared_view::execute(view, origin, SharedCommand::Upload(op), reply);
 }
 
 fn start_agent_fill(

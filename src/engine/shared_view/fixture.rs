@@ -236,6 +236,48 @@ async fn attach_dummy(view: &WebView, origin: &str) {
     assert_eq!(view.title().as_deref(), Some("dummy.txt:3"));
 }
 
+#[cfg(feature = "panels")]
+async fn prepare_during_same_url_reload() {
+    use crate::engine::{cli_page, connect_enpass, unbounded};
+    use crate::shared_tab::upload::Operation;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/form", server.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        for body in ["<title>old</title>", "<input type=file id=doc multiple>"] {
+            let (mut socket, _) = server.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = socket.read(&mut buf).unwrap();
+            assert!(buf[..n].starts_with(b"GET /form "));
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let view = fixture_view();
+    super::upload::install(&view.user_content_manager().unwrap());
+    let (events, _rx) = unbounded();
+    let state = connect_enpass(1, &view, &Default::default(), &events, false);
+    wait_for_load(&view, || view.load_uri(&url)).await;
+    let old = state.borrow().document_id.clone().unwrap();
+    view.load_uri(&url);
+    assert!(view.is_loading());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let op = Operation::Prepare {
+        target: "#doc".into(),
+        nonce: "fixture".into(),
+    };
+    cli_page::dispatch_when_ready(&view, &state, SharedCommand::Upload(op), tx);
+    for _ in 0..120 {
+        if let Ok(result) = rx.try_recv() {
+            let field: Value = serde_json::from_str(&result.unwrap()).unwrap();
+            assert_eq!(field["multiple"], true);
+            assert_ne!(state.borrow().document_id.as_ref(), Some(&old));
+            worker.join().unwrap();
+            return;
+        }
+        glib::timeout_future(Duration::from_millis(30)).await;
+    }
+    panic!("picker preparation timed out after same-URL navigation");
+}
+
 #[test]
 #[ignore = "requires WPE headless graphics and local networking"]
 fn shared_document_fixture() {
@@ -291,5 +333,7 @@ fn shared_document_fixture() {
             assert_eq!(issue(&view, &origin, command).await.unwrap(), "[]");
         }
         assert_eq!(failed.snapshot_json(), "[]");
+        #[cfg(feature = "panels")]
+        prepare_during_same_url_reload().await;
     });
 }
