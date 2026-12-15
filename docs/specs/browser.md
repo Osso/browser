@@ -79,7 +79,7 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 - [ ] `scroll` applies relative offsets `x` and `y` as signed 32-bit integers in CSS pixels. An empty target scrolls the viewport; any other target must match exactly one element. Do not apply the click target checks. A successful request returns `ok` even if the target cannot scroll farther.
 - [ ] On the socket, `check`, `uncheck` and `hover` take the target directly as `argument`. `select` takes a JSON object encoded as a string with string fields `target` and `value`; `scroll` takes one with string field `target` and integer fields `x` and `y`. All five commands return `ok` as text on success.
 
-- [ ] `close` with an empty argument closes only the addressed Agent tab. Keep child tabs, ordinary tabs and private windows. If this was the last tab, open a blank replacement so the daemon stays available.
+- [ ] `close` with an empty argument closes only the addressed tab: an Agent-panel tab in the full build or a regular tab in the flat agent build. Keep child tabs, ordinary tabs in the full build, and private windows. If the addressed tab is the only tab in its window, open a blank replacement so the daemon stays available.
 
 ### Shared-tab runtime events
 
