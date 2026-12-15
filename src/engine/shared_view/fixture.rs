@@ -158,13 +158,27 @@ async fn check_controls(view: &WebView, origin: &str) {
         issue(view, origin, read()).await.unwrap(),
         r#"["it",false]"#
     );
+    use wpe_platform::ViewExt as _;
+    let surface = view.wpe_view().unwrap();
+    surface.unmap();
+    issue(
+        view,
+        origin,
+        Eval("scrollTo(0,0); window.onscroll=()=>document.title=String(scrollY)".into()),
+    )
+    .await
+    .unwrap();
     issue(view, origin, Scroll(String::new(), 0, 80))
         .await
         .unwrap();
-    assert_ne!(
-        issue(view, origin, Eval("scrollY".into())).await.unwrap(),
-        "0"
+    glib::timeout_future(Duration::from_millis(500)).await;
+    assert_eq!(
+        issue(view, origin, Eval("[scrollY,document.title]".into()))
+            .await
+            .unwrap(),
+        r#"[80,"80"]"#
     );
+    surface.map();
 }
 
 #[cfg(feature = "panels")]
