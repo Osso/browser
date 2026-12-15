@@ -83,8 +83,12 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ### Shared-tab screenshots
 
-- [ ] `screenshot_element` accepts one visible CSS, role or reference target inside the viewport. Return its pixel crop as base64 PNG. Reject ambiguous or stale targets.
-- [ ] `screenshot_annotated` takes an empty argument. Outline visible controls and print their current snapshot references on a copy of the viewport. Do not change the DOM, scroll position or diff baseline. The CLI handles format conversion and JPEG quality.
+- [ ] Both commands appear in `capabilities` and use the shared-tab target rules above. Both return base64 PNG on the socket, regardless of the CLI output format.
+- [ ] `screenshot_element` takes a CSS selector, role target or `@` reference as its `argument`. Require exactly one match before checking visibility. Reject stale references and targets that are hidden or whose bounding rectangle is not fully inside the viewport. Return the crop in screenshot pixels without scrolling.
+- [ ] `screenshot_annotated` takes an empty `argument`. On a copy of the full viewport image, outline visible interactive controls whose bounding rectangles are fully inside the viewport. Label them with the same `@` references as `snapshot`, without requiring an earlier snapshot. Do not change the DOM, scroll position or snapshot diff baseline.
+- [ ] Successful socket replies to `screenshot`, `screenshot_element` and `screenshot_annotated` have a 32 MiB limit. Other successful replies and all error replies have a 1 MiB limit. Measure the serialized JSON reply, including the base64 text and JSON envelope, before the trailing newline. An oversized success returns `reply exceeds size limit`.
+
+The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop dimensions for one `@` target, a change in the annotated image, an unchanged plain screenshot after annotation, and an empty snapshot diff. It calls the view directly and does not exercise the socket or its screenshot reply limit.
 
 ### Shared-tab runtime events
 
