@@ -1036,14 +1036,14 @@ mod tests {
     }
 
     #[test]
-    fn unregistered_client_sees_network_but_no_picker_or_attach() {
+    fn unpinned_profile_sees_network_but_no_picker_or_attach() {
         let reply = rejected_request_response(
             b"{\"tab\":0,\"command\":\"capabilities\",\"argument\":\"\"}\n",
         );
         let commands: Vec<String> =
             serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
         assert!(commands.iter().any(|name| name == "failed_requests"));
-        for name in ["pick_files", "attach"] {
+        for name in ["pick_files", "approve_pick", "attach"] {
             assert!(!commands.iter().any(|command| command == name));
             let request = format!("{{\"tab\":1,\"command\":\"{name}\",\"argument\":\"{{}}\"}}\n");
             assert_eq!(

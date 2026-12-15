@@ -44,10 +44,7 @@ struct Field {
 }
 
 pub(super) fn available() -> bool {
-    cfg!(test)
-        && std::env::var_os("UPLOAD_TEST_BUS").is_some()
-        && matches!(Pin::load(), Ok(Some(_)))
-        && picker::available()
+    matches!(Pin::load(), Ok(Some(_))) && picker::available()
 }
 
 pub(super) fn start(
