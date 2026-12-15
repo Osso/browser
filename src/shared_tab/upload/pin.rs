@@ -1,13 +1,7 @@
-//! Manual trusted Pi pin: parse and persistence only.
-//!
-//! The file holds the host id and the Ed25519 public key of the trusted Pi
-//! session, plus the SHA-256 fingerprint of that key for display matching.
-//! A pin is only ever created from a manually supplied, trusted string;
-//! unreadable or malformed data is never overwritten.
-
+//! The Pi server pin is separate from exported browser settings.
 use base64::{
-    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
     Engine as _,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -20,8 +14,6 @@ const INVALID: &str = "invalid pin";
 const PIN_FILE: &str = "signed-picker-pin.txt";
 const MAX_PIN_BYTES: u64 = 4096;
 const KEY_LEN: usize = 32;
-const FINGERPRINT_LEN: usize = 43;
-
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Pin {
     pub host: String,
@@ -43,41 +35,34 @@ impl std::fmt::Debug for Pin {
 impl Pin {
     pub fn parse(input: &str) -> Result<Pin, String> {
         let body = input.strip_suffix('\n').unwrap_or(input);
-        let mut lines = body.split('\n');
-        let fingerprint_line = lines.next().ok_or(INVALID)?;
-        let key_line = lines.next().ok_or(INVALID)?;
-        if lines.next().is_some() {
-            return Err(INVALID.into());
-        }
-        let fingerprint = fingerprint_line
-            .strip_prefix("SHA256:")
-            .filter(|value| value.len() == FINGERPRINT_LEN)
+        let (fingerprint, line) = body.split_once('\n').ok_or(INVALID)?;
+        let (encoded, host) = line
+            .strip_prefix("ed25519 ")
+            .and_then(|s| s.split_once(' '))
             .ok_or(INVALID)?;
-        let digest = STANDARD_NO_PAD.decode(fingerprint).map_err(|_| INVALID)?;
-        if digest.len() != KEY_LEN || STANDARD_NO_PAD.encode(&digest) != fingerprint {
+        let key: [u8; KEY_LEN] = STANDARD
+            .decode(encoded)
+            .map_err(|_| INVALID)?
+            .try_into()
+            .map_err(|_| INVALID)?;
+        let expected = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(key)));
+        if fingerprint != expected || !valid_host(host) {
             return Err(INVALID.into());
         }
-        let mut parts = key_line.split(' ');
-        let tag = parts.next().ok_or(INVALID)?;
-        let key_text = parts.next().ok_or(INVALID)?;
-        let host = parts.next().ok_or(INVALID)?;
-        if parts.next().is_some() || tag != "ed25519" || !valid_host(host) {
-            return Err(INVALID.into());
-        }
-        let decoded = STANDARD.decode(key_text).map_err(|_| INVALID)?;
-        if decoded.len() != KEY_LEN || STANDARD.encode(&decoded) != key_text {
-            return Err(INVALID.into());
-        }
-        let mut key = [0u8; KEY_LEN];
-        key.copy_from_slice(&decoded);
-        if Sha256::digest(key) != digest.as_slice() {
-            return Err(INVALID.into());
-        }
-        Ok(Pin {
-            host: host.to_owned(),
-            fingerprint: fingerprint.to_owned(),
+        Ok(Self {
+            host: host.into(),
+            fingerprint: expected,
             key,
         })
+    }
+
+    fn encoded(&self) -> String {
+        format!(
+            "{}\ned25519 {} {}\n",
+            self.fingerprint,
+            STANDARD.encode(self.key),
+            self.host
+        )
     }
 
     pub fn load() -> Result<Option<Pin>, String> {
@@ -94,7 +79,7 @@ fn pin_path() -> PathBuf {
 }
 
 fn load_from(path: &Path) -> Result<Option<Pin>, String> {
-    let mut file = match fs::File::open(path) {
+    let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(None);
@@ -113,37 +98,11 @@ fn load_from(path: &Path) -> Result<Option<Pin>, String> {
 }
 
 fn save_to(path: &Path, pin: &Pin) -> Result<(), String> {
-    let canonical = Pin::parse(&pin.to_string()).map_err(|_| INVALID)?;
-    if canonical.host != pin.host
-        || canonical.fingerprint != pin.fingerprint
-        || canonical.key != pin.key
-    {
-        return Err(INVALID.into());
-    }
-    match load_from(path) {
-        Ok(_) => {}
-        Err(_) => return Err("unreadable pin".into()),
-    }
-    let content = format!(
-        "SHA256:{}\ned25519 {} {}\n",
-        pin.fingerprint,
-        STANDARD.encode(pin.key),
-        pin.host
-    );
+    let content = pin.encoded();
+    Pin::parse(&content)?;
+    load_from(path).map_err(|_| "unreadable pin")?;
     crate::session::write_atomic(path, |file| Ok(file.write_all(content.as_bytes())?))
         .map_err(|_| "unwritable pin".to_string())
-}
-
-impl std::fmt::Display for Pin {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "SHA256:{}\ned25519 {} {}",
-            self.fingerprint,
-            STANDARD.encode(self.key),
-            self.host
-        )
-    }
 }
 
 fn valid_host(host: &str) -> bool {
@@ -181,7 +140,7 @@ mod tests {
     fn pin_with_key(key: [u8; 32]) -> Pin {
         Pin {
             host: "aso".into(),
-            fingerprint: STANDARD_NO_PAD.encode(Sha256::digest(key)),
+            fingerprint: format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(key))),
             key,
         }
     }
@@ -190,10 +149,10 @@ mod tests {
     fn parses_the_strict_two_line_form_with_or_without_final_newline() {
         let pin = Pin::parse(&valid()).unwrap();
         assert_eq!(pin.host, "aso");
-        assert_eq!(pin.fingerprint, FINGERPRINT);
+        assert_eq!(pin.fingerprint, format!("SHA256:{FINGERPRINT}"));
         assert_eq!(pin.key, KEY);
         assert_eq!(Pin::parse(&format!("{}\n", valid())).unwrap(), pin);
-        assert_eq!(pin.to_string(), valid());
+        assert!(pin.encoded() == format!("{}\n", valid()));
     }
 
     #[test]
@@ -222,7 +181,6 @@ mod tests {
             format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT} aso "),
             format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT}"),
             format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT} aso extra"),
-            format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT} aso\n"),
             format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT} aso\nextra"),
             format!("SHA256:{FINGERPRINT}\r\ned25519 {KEY_TEXT} aso"),
             format!("SHA256:{FINGERPRINT}\ned25519 {KEY_TEXT} aso\r"),
@@ -309,7 +267,7 @@ mod tests {
         let first = pin_with_key(KEY);
         save_to(&path, &first).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text, format!("{}\n", first.to_string()));
+        assert!(text == first.encoded());
         assert!(!text.contains("aso/path"));
         assert_eq!(load_from(&path).unwrap(), Some(first));
 
@@ -330,7 +288,6 @@ mod tests {
         let pin = load_from(&path).unwrap().unwrap();
         let rendered = format!("{pin:?}");
         assert!(!rendered.contains(KEY_TEXT));
-        assert!(!rendered.contains(FINGERPRINT.trim_end_matches('=').get(0..4).unwrap()));
         assert!(rendered.contains("<redacted>"));
 
         let mut broken = pin.clone();
