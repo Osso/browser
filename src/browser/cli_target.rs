@@ -100,7 +100,7 @@ impl Browser {
             SharedCommand::Url => {
                 let _ = reply.send(Ok(tab.url.clone()));
             }
-            SharedCommand::Title => {
+            SharedCommand::Title if self.is_unloaded(id) || tab.url.is_empty() => {
                 let _ = reply.send(Ok(tab.title.to_string()));
             }
             SharedCommand::Back | SharedCommand::Forward | SharedCommand::Reload => {

@@ -42,6 +42,7 @@ pub enum SharedCommand {
     Reload,
     /// Number of elements matching a CSS selector, for `wait <selector>`.
     Count(String),
+    WaitState(String, String),
     Click(String),
     Press(String),
     Open(String),
@@ -74,6 +75,7 @@ impl fmt::Debug for SharedCommand {
             Self::Back => formatter.write_str("Back"),
             Self::Forward => formatter.write_str("Forward"),
             Self::Reload => formatter.write_str("Reload"),
+            Self::WaitState(..) => formatter.write_str("WaitState(<redacted>)"),
             Self::Count(_) => formatter.debug_tuple("Count").field(&"<redacted>").finish(),
             Self::Text(_) => formatter.debug_tuple("Text").field(&"<redacted>").finish(),
             Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
@@ -423,6 +425,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "forward",
         "reload",
         "count",
+        "wait_state",
         "text",
         "eval",
         "click",
@@ -480,6 +483,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "forward" => SharedCommand::Forward,
         "reload" => SharedCommand::Reload,
         "count" => SharedCommand::Count(argument()?),
+        "wait_state" => parse_wait(&argument()?)?,
         "text" => SharedCommand::Text(argument()?),
         "eval" => SharedCommand::Eval(argument()?),
         "click" => SharedCommand::Click(argument()?),
@@ -501,6 +505,26 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
 
 #[path = "shared_cli_peer.rs"]
 mod cli_peer;
+
+fn parse_wait(argument: &str) -> Result<SharedCommand, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Condition {
+        kind: String,
+        target: String,
+    }
+    let Condition { kind, target } =
+        serde_json::from_str(argument).map_err(|_| "invalid argument")?;
+    let valid = match kind.as_str() {
+        "visible" | "attached" | "ready" | "text" | "url" => !target.trim().is_empty(),
+        "load" => matches!(target.as_str(), "interactive" | "complete"),
+        _ => false,
+    };
+    if !valid {
+        return Err("invalid argument".into());
+    }
+    Ok(SharedCommand::WaitState(target, kind))
+}
 
 fn parse_enpass_fill(argument: &str) -> Result<SharedCommand, String> {
     #[derive(serde::Deserialize)]

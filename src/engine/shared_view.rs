@@ -17,71 +17,26 @@ const EVAL_WORLD: &str = "browser-cli-eval";
 
 // Command values stay data in the isolated world. This code never builds JS
 // source from a selector, key, or value.
-const PAGE_OPERATION: &str = r#"
-if (self.origin !== allowed) throw new Error('document origin changed');
-const visible = element => {
-    if (!(element instanceof Element) || !element.isConnected) return false;
-    const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
-    return style.display !== 'none' && style.visibility !== 'hidden'
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
-};
-const label = element => (element.getAttribute('aria-label') || element.innerText
-    || element.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 500);
-const cssSelector = element => {
-    if (element.id) {
-        const selector = `#${CSS.escape(element.id)}`;
-        if (document.querySelectorAll(selector).length === 1) return selector;
+const PAGE_OPERATION: &str = include_str!("../../assets/shared_page.js");
+
+pub(super) fn poll_document(
+    entry: &super::EngineTab,
+    command: SharedCommand,
+    reply: SyncSender<Result<String, String>>,
+) {
+    let committed = entry.passkeys.borrow().document_id.is_some();
+    let current = entry.web_view.uri().as_deref().and_then(origin);
+    if committed && let Some(allowed) = current {
+        execute_script(&entry.web_view, &allowed, command, reply);
+        return;
     }
-    const parts = [];
-    for (let current = element; current && current.nodeType === Node.ELEMENT_NODE;
-         current = current.parentElement) {
-        if (current === document.documentElement) { parts.unshift('html'); break; }
-        const siblings = [...(current.parentElement?.children || [])]
-            .filter(sibling => sibling.localName === current.localName);
-        parts.unshift(`${current.localName}:nth-of-type(${siblings.indexOf(current) + 1})`);
-    }
-    return parts.join(' > ');
-};
-switch (operation) {
-case 'url': return location.href;
-case 'title': return document.title;
-case 'eval': {
-    const result = (0, eval)(target);
-    return JSON.stringify(result ?? null);
+    let empty = if matches!(command, SharedCommand::Count(_)) {
+        "0"
+    } else {
+        "false"
+    };
+    answer(&reply, Ok(empty.into()));
 }
-case 'count': return String(document.querySelectorAll(target).length);
-case 'text': return target ? (document.querySelector(target)?.innerText || '') : document.body.innerText;
-case 'click': {
-    const element = document.querySelector(target);
-    if (!element) throw new Error('Element not found');
-    element.scrollIntoView({behavior: 'instant', block: 'center', inline: 'center'});
-    const rect = element.getBoundingClientRect();
-    return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
-}
-case 'snapshot': {
-    const controls = [...document.querySelectorAll(
-        'a[href], button, input[type=button], input[type=submit], [role=button], [role=link]'
-    )].filter(element => visible(element) && label(element));
-    return JSON.stringify(controls.map(element => ({
-        label: label(element),
-        role: element.getAttribute('role') || (element.matches('a[href]') ? 'link' : 'button'),
-        selector: cssSelector(element),
-        disabled: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true'),
-    })));
-}
-case 'fill':
-case 'type': {
-    const element = document.querySelector(target);
-    if (!element) throw new Error('Element not found');
-    element.focus();
-    element.value = operation === 'type' ? element.value + value : value;
-    element.dispatchEvent(new Event('input', {bubbles: true}));
-    return true;
-}
-default: throw new Error('unsupported operation');
-}
-"#;
 
 pub(super) fn install_runtime(view: &WebView) {
     use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
@@ -165,6 +120,7 @@ fn execute_script(
         SharedCommand::Eval(script) => ("eval", script, String::new()),
         SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
         SharedCommand::Count(selector) => ("count", selector, String::new()),
+        SharedCommand::WaitState(target, kind) => ("wait_state", target, kind),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
         SharedCommand::Fill(selector, value) => ("fill", selector, value),
         SharedCommand::Type(selector, value) => ("type", selector, value),
@@ -214,6 +170,9 @@ fn page_result(
     view: Option<&wpe_platform::View>,
     zoom: f64,
 ) -> Result<String, String> {
+    if let Some(error) = value.get("error").and_then(serde_json::Value::as_str) {
+        return Err(error.to_owned());
+    }
     match operation {
         "click" => {
             let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;

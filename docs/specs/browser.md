@@ -53,6 +53,11 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ## What it must do
 
+### Shared-tab waits and actions
+
+- [ ] Poll `wait_state` with JSON `{kind,target}` for `visible`, `attached`, `ready`, `text`, `url` or `load`. Return `true` or `false` as text. `interactive` includes `complete`. Read the committed document even while a subresource is loading. Before commit, return false or a zero count.
+- [ ] Require one visible, stable, enabled target that receives the click. Reject ambiguous, blocked or read-only edits without changing any value. Read the loaded document title rather than the previous cached title.
+
 ### Shared-tab runtime events
 
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.

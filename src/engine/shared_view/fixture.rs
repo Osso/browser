@@ -26,7 +26,7 @@ fn serve() -> String {
             } else {
                 (
                     "200 OK",
-                    r#"<script>console.error('early'); throw new Error('initial exception')</script><form><input type=file id=doc onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
+                    r#"<title>Loaded</title><input id=locked readonly><button disabled>Stop</button><input class=dup><input class=dup><script>console.error('early'); throw new Error('initial exception')</script><form><input type=file id=doc onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
                 )
             };
             write!(socket,"HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
@@ -45,6 +45,31 @@ async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<S
         glib::timeout_future(Duration::from_millis(30)).await;
     }
     panic!("page operation timed out")
+}
+
+async fn check_readiness(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    assert_eq!(issue(view, origin, Title).await.unwrap(), "Loaded");
+    for (kind, target, expected) in [
+        ("attached", "#locked", "true"),
+        ("ready", "button", "false"),
+        ("load", "interactive", "true"),
+        ("text", "Stop", "true"),
+        ("visible", "#locked", "true"),
+        ("url", origin, "true"),
+    ] {
+        let state = issue(view, origin, WaitState(target.into(), kind.into()))
+            .await
+            .unwrap();
+        assert_eq!(state, expected, "{kind}");
+    }
+    for (op, reason) in [
+        (Click("button".into()), "disabled"),
+        (Fill("#locked".into(), "x".into()), "not editable"),
+        (Type(".dup".into(), "x".into()), "ambiguous target"),
+    ] {
+        assert_eq!(issue(view, origin, op).await.unwrap_err(), reason);
+    }
 }
 
 #[cfg(feature = "panels")]
@@ -92,6 +117,7 @@ fn shared_document_fixture() {
         install_runtime(&view);
         let failed = FailedRequests::connect(&view);
         wait_for_load(&view, || view.load_uri(&origin)).await;
+        check_readiness(&view, &origin).await;
         let rows: Value = serde_json::from_str(&failed.snapshot_json()).unwrap();
         assert_eq!(
             rows,

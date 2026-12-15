@@ -85,6 +85,12 @@ impl EngineState {
             let _ = reply.send(Err(error.into()));
             return;
         };
+        if matches!(
+            command,
+            SharedCommand::Count(_) | SharedCommand::WaitState(..)
+        ) {
+            return shared_view::poll_document(entry, command, reply);
+        }
         if let SharedCommand::FailedRequests = command {
             let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
             return;
