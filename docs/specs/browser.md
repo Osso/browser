@@ -55,18 +55,23 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ### Shared-tab runtime events
 
-- [ ] `runtime_console` and `runtime_exceptions` accept an empty argument. Return JSON array text for the selected Agent tab’s current top-level document, including calls during initial load. Return `[]` for available capture without events and an error if unavailable. Do not instrument private or ordinary desktop tabs.
-- [ ] Console rows include `type` and `text`; uncaught errors and unhandled rejections include `message`. Include `url`, `lineNumber` and `columnNumber` when available. Treat these page-reported diagnostics as untrusted. Keep at most 128 events per kind.
+- [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. A console read on a view without capture returns an error.
+- [x] The page script records `log`, `debug`, `info`, `warn`, `error`, `trace` and failed `assert` calls as rows with `type` and `text`. It forwards the original calls and arguments, including passing assertions. Formatting does not inspect object properties or call object coercion methods.
+- [x] The page script keeps the latest 128 rows per kind and truncates text, messages and location URLs to 1024 characters. It records caller location for the tested stack format, and records a `message` and optional `url`, `lineNumber` and `columnNumber` for the tested error and rejection events. It does not record events in subframes.
+- [ ] Both socket commands accept an empty argument and return JSON array text for the selected Agent tab's current top-level document. Capture is not installed in private or ordinary desktop tabs. The WPE fixture calls the view directly; it does not verify socket parsing, tab selection or capture installation in live tabs.
+
+Treat all page-reported runtime diagnostics as untrusted.
 
 ### Shared-tab capabilities and request failures
 
-- [ ] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Query the socket in use: both builds list `failed_requests`, but only the desktop build with panels can list `pick_files` and `attach`. Do not advertise or run either upload command without a verified requesting Pi session, a registered CLI, and a working native FileChooser. Production upload is disabled until Pi can attest the requesting session. A listed command does not grant access to a tab, file or credential.
+- [ ] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Both builds list `failed_requests`, `runtime_console` and `runtime_exceptions`. A listed command does not grant access to a tab, file or credential.
+- [ ] Production builds omit `pick_files` and `attach` from `capabilities` and return `unavailable` for both commands. Keep them disabled until the browser can authenticate the requesting Pi session. Only the desktop build with panels and a working native FileChooser can offer uploads in the future.
 - [ ] `failed_requests` with a tab ID and an empty string `argument` returns a JSON array encoded as text. For that tab's current navigation, keep up to 256 completed HTTP(S) resource failures: HTTP status 400 or higher, or a network or TLS failure. Cancellation alone is not a failure. Start an empty list on navigation and ignore late callbacks from earlier navigations. This is not a persistent network log.
 - [ ] Each row has `url` without credentials, query or fragment; `method` (empty if unknown); nullable `status`; and `error` (`null`, `network` or `tls`). Do not include headers or bodies. `[]` means no failures have been recorded for this navigation. An invalid or inaccessible tab returns an error instead.
 
 ### Desktop file selection and attachment
 
-- [ ] Verify the requesting Pi session independently of the CLI's own arguments. The installed CLI alone does not prove session identity. Only a verified session using the registered CLI can request `pick_files`. Send the Agent tab ID, browser `instance` and a JSON string argument such as `{"target":"#file"}`. Before opening the picker, require a committed HTTPS origin (HTTP is allowed only on `localhost`) and exactly one visible, enabled file input that matches the CSS selector in the top-level document. Do not target frames or shadow DOM. If the input has a form, its action must resolve to the same origin before selection and again before attachment.
+- [ ] Authenticate the requesting Pi session independently of the client's arguments before allowing `pick_files`. The session validation mechanism is undecided. Do not use `/proc/<caller>/exe` or require approval of the caller's executable for the future picker. Send the Agent tab ID, browser `instance` and a JSON string argument such as `{"target":"#file"}`. Before opening the picker, require a committed HTTPS origin (HTTP is allowed only on `localhost`) and exactly one visible, enabled file input that matches the CSS selector in the top-level document. Do not target frames or shadow DOM. If the input has a form, its action must resolve to the same origin before selection and again before attachment.
 - [ ] Use the desktop FileChooser portal, not page UI. Show `Share files with <origin>` and require the user to select files and click **Share**. Allow one exchange at a time and allow 120 seconds for selection and reading. Accept only portal-selected local regular files: one for a single-file input, up to 16 for a multiple input, with at most 16 MiB total. Reject directories, symbolic links at the selected path, and unreadable files. Do not accept local paths, file URLs or globs from the CLI.
 - [ ] Return only a receipt encoded as JSON text, `{"files":["opaque-id"],"expiresInMs":30000}`. Do not return local paths, names or bytes in the picker or attach reply. Within those 30 seconds, accept one `attach` on the same open connection, with the same tab ID, browser instance and target and the exact ordered `files` IDs. Reject cancellation, timeout, disconnect, reuse or a changed navigation, origin, input node or input multiplicity. A standalone `attach` or a request without the permission channel returns `unavailable`.
 - [ ] On success, set the bound input's files, send `input` and `change` events, and return `ok`. Do not submit the form. The selected page can read the attached files and react to those events; the receipt does not grant general filesystem access.
@@ -647,6 +652,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - `src/shared_tab.rs` and `src/shared_cli_peer.rs` — socket commands, caller checks and capability discovery.
 - `src/engine/failed_requests.rs` — per-navigation resource failure records.
+- `src/engine.rs`, `src/engine/shared_view.rs` and `assets/runtime_capture.js` — capture installation, runtime reads and bounded document records.
 - `src/shared_tab/upload.rs` and `src/shared_tab/upload/picker.rs` — connection-bound receipt and desktop file approval.
 - `src/engine/cli_page.rs`, `src/engine/shared_view/upload.rs` and `assets/upload.js` — document and input binding for attachment.
 
@@ -710,7 +716,10 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/shared_tab.rs` and `src/shared_tab/upload.rs` — unregistered capability discovery and the connection-bound grant exchange with a mock picker.
 - `src/shared_tab/upload/picker.rs` — combined size limit, invalid files and caller disconnect before the picker opens.
 - `assets/upload.test.js` — target eligibility, origin changes, one-use binding and file input events.
-- `src/engine/failed_requests.rs` and `src/engine/shared_view/fixture.rs` — URL sanitization and a local WPE fixture for HTTP 404, navigation reset and dummy-file attach. The WPE fixture is ignored by default and does not exercise the desktop portal.
+- `src/engine/failed_requests.rs` and `src/engine/shared_view/fixture.rs` — URL sanitization and a local WPE fixture for HTTP 404, runtime reads, navigation reset and desktop dummy-file attach. The fixture is ignored by default and does not exercise the desktop portal or shared-tab socket.
+- `assets/runtime_capture.test.js` — page-script checks for console formatting and forwarding, error and rejection events, location fields, bounds and subframe exclusion.
+
+Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 16 passes. `target/runtime-desktop-wpe.log` and `target/runtime-headless-wpe.log` each record one pass of `shared_document_fixture`. `target/runtime-desktop-unit.log` records 42 passes and one ignored private-portal test; `target/runtime-headless-unit.log` records 38 passes. Both unit logs show that an unregistered client cannot discover or call the upload commands. They do not verify production upload refusal for a registered caller or runtime command discovery and dispatch through the socket.
 
 - [`scripts/agent_check.py`](../../scripts/agent_check.py) — exercises the installed CLI against the agent build in a private Cage session, separate from the deployed-unit smoke check.
 - [`scripts/identity_check.py`](../../scripts/identity_check.py) — checks full, automation and agent window IDs, profile separation for ordinary launches, and desktop icons.
@@ -768,7 +777,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Known gaps (current cycle)
 
-- [ ] Exercise discovery through the installed CLI on desktop and headless hosts, network and TLS failures, and the native Share flow end to end. The mock picker and WPE fixture do not cover the portal or installed caller check together.
+- [ ] Exercise runtime command discovery and tab targeting through the installed CLI on desktop and headless hosts. Verify capture stays off in ordinary desktop and private tabs.
+- [ ] Exercise network and TLS failures. Verify the native Share flow end to end after the Pi session validation decision and implementation.
 
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
