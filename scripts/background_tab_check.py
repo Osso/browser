@@ -17,21 +17,29 @@ from pathlib import Path
 
 from seat import TARGET, Seat, serve_fixtures
 
+# browser-cli eval runs in an isolated script world, so the page reports
+# through DOM attributes, which both worlds share.
 PROBE = """<!doctype html><title>Probe</title>
-<button id=open aria-expanded=false style="height:40px">Open</button>
+<button id=opener aria-expanded=false style="height:40px">Open</button>
 <div id=box style="width:50px;height:50px;background:teal"></div>
 <script>
-let frames = 0, seen = false, resized = 0;
-new IntersectionObserver(e => { seen = e.some(x => x.isIntersecting); }).observe(box);
-new ResizeObserver(() => { resized++; }).observe(box);
-(function tick() { frames++; requestAnimationFrame(tick); })();
-open.onclick = () => requestAnimationFrame(() => requestAnimationFrame(() =>
-  open.setAttribute("aria-expanded", "true")));
+const state = document.body.dataset;
+const opener = document.getElementById("opener");
+state.frames = 0; state.seen = false; state.resized = 0;
+new IntersectionObserver(e => { state.seen = e.some(x => x.isIntersecting); })
+  .observe(document.getElementById("box"));
+new ResizeObserver(() => { state.resized++; }).observe(document.getElementById("box"));
+(function tick() { state.frames++; requestAnimationFrame(tick); })();
+opener.onclick = () => requestAnimationFrame(() => requestAnimationFrame(() =>
+  opener.setAttribute("aria-expanded", "true")));
 </script>"""
 
 STATE = (
-    "JSON.stringify({visibility: document.visibilityState, frames, seen, resized,"
-    " expanded: open.getAttribute('aria-expanded')})"
+    "JSON.stringify({visibility: document.visibilityState,"
+    " frames: +document.body.dataset.frames,"
+    " seen: document.body.dataset.seen === 'true',"
+    " resized: +document.body.dataset.resized,"
+    " expanded: document.getElementById('opener').getAttribute('aria-expanded')})"
 )
 
 
@@ -162,15 +170,18 @@ def check(out: Path, binary: Path, renderer: str):
                 )
             )
             tab = row["id"]
+            # eval replies with the JSON encoding of the script's string result.
             state = lambda: json.loads(
-                call(
-                    seat,
-                    signer,
-                    {
-                        "tab": tab,
-                        "command": "eval",
-                        "argument": STATE,
-                    },
+                json.loads(
+                    call(
+                        seat,
+                        signer,
+                        {
+                            "tab": tab,
+                            "command": "eval",
+                            "argument": STATE,
+                        },
+                    )
                 )
             )
             first = wait_for(
@@ -184,7 +195,7 @@ def check(out: Path, binary: Path, renderer: str):
                 raise AssertionError(f"animation frames stalled: {first} then {second}")
             if not second["seen"] or second["resized"] < 1:
                 raise AssertionError(f"observers did not run: {second}")
-            call(seat, signer, {"tab": tab, "command": "click", "argument": "#open"})
+            call(seat, signer, {"tab": tab, "command": "click", "argument": "#opener"})
             wait_for(
                 state, lambda s: s["expanded"] == "true", "rAF click handler stalled"
             )
