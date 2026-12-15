@@ -17,6 +17,7 @@ const visible = (element) => {
   );
 };
 
+if (typeof target !== "string") return fail("invalid argument");
 if (operation === "eval") return JSON.stringify((0, eval)(target) ?? null);
 const { resolve: resolveMatches } = globalThis.__browserControls;
 
