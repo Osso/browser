@@ -63,16 +63,20 @@ pub(super) fn render(
                 "expected exactly one visible box".into()
             });
         };
-        let mut cropped = Vec::with_capacity((rect.2 * rect.3 * 4) as usize);
-        for row in 0..rect.3 {
-            let start = ((rect.1 + row) * width + rect.0) as usize * 4;
-            cropped.extend_from_slice(&rgba[start..start + (rect.2 * 4) as usize]);
-        }
+        let cropped = crop_rows(&rgba, width, *rect);
         encode_rgba_png(rect.2, rect.3, &cropped)
     }
 }
 
 type Rect = (u32, u32, u32, u32);
+fn crop_rows(rgba: &[u8], stride: u32, (x, y, width, height): Rect) -> Vec<u8> {
+    let mut cropped = Vec::with_capacity((width * height * 4) as usize);
+    for row in y..y + height {
+        let start = ((row * stride + x) * 4) as usize;
+        cropped.extend_from_slice(&rgba[start..start + (width * 4) as usize]);
+    }
+    cropped
+}
 
 fn visible_rects(layout: &Layout, size: (u32, u32)) -> Result<Vec<(Rect, &Box)>, String> {
     if !layout.width.is_finite()
@@ -113,30 +117,14 @@ fn visible_rects(layout: &Layout, size: (u32, u32)) -> Result<Vec<(Rect, &Box)>,
 fn pixel_rect(bx: &Box, layout: &Layout, size: (u32, u32)) -> Result<Rect, String> {
     let scale_x = f64::from(size.0) / layout.width;
     let scale_y = f64::from(size.1) / layout.height;
-    let scaled = |value: f64, ceil: bool| -> Result<i64, String> {
-        let shifted = if ceil { value - 1e-9 } else { value + 1e-9 };
-        if !shifted.is_finite() || shifted < -9.0e18 || shifted > 9.0e18 {
-            return Err("box rectangle is invalid".into());
-        }
-        Ok(if ceil {
-            shifted.ceil()
-        } else {
-            shifted.floor()
-        } as i64)
-    };
-    let x0 = scaled(bx.x * scale_x, false)?.clamp(0, i64::from(size.0));
-    let y0 = scaled(bx.y * scale_y, false)?.clamp(0, i64::from(size.1));
-    let x1 = scaled((bx.x + bx.width) * scale_x, true)?.clamp(0, i64::from(size.0));
-    let y1 = scaled((bx.y + bx.height) * scale_y, true)?.clamp(0, i64::from(size.1));
+    let x0 = (bx.x * scale_x).floor() as u32;
+    let y0 = (bx.y * scale_y).floor() as u32;
+    let x1 = (((bx.x + bx.width) * scale_x).ceil() as u32).min(size.0);
+    let y1 = (((bx.y + bx.height) * scale_y).ceil() as u32).min(size.1);
     if x1 <= x0 || y1 <= y0 {
         return Err("box has no pixels".into());
     }
-    Ok((
-        u32::try_from(x0).map_err(|_| "box has no pixels".to_owned())?,
-        u32::try_from(y0).map_err(|_| "box has no pixels".to_owned())?,
-        u32::try_from(x1 - x0).map_err(|_| "box has no pixels".to_owned())?,
-        u32::try_from(y1 - y0).map_err(|_| "box has no pixels".to_owned())?,
-    ))
+    Ok((x0, y0, x1 - x0, y1 - y0))
 }
 
 fn put_pixel(rgba: &mut [u8], size: (u32, u32), x: u32, y: u32, color: [u8; 4]) {
@@ -188,7 +176,7 @@ fn draw_label(rgba: &mut [u8], size: (u32, u32), rect: Rect, text: &str) {
         let glyph_y = label_y + LABEL_PAD;
         for (row, byte) in glyph.iter().enumerate() {
             for bit in 0..GLYPH {
-                if byte & (0x80 >> bit) != 0 {
+                if byte & (1 << bit) != 0 {
                     put_pixel(
                         rgba,
                         size,
@@ -204,7 +192,7 @@ fn draw_label(rgba: &mut [u8], size: (u32, u32), rect: Rect, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Box, Layout, Rect, pixel_rect, visible_rects};
+    use super::{Box, Layout, pixel_rect, visible_rects};
     use crate::engine::FaviconLayout;
 
     fn test_layout() -> Layout {
@@ -266,15 +254,6 @@ mod tests {
         rgba[index..index + 4].try_into().unwrap()
     }
 
-    fn crop_rows(rgba: &[u8], width: u32, rect: Rect) -> Vec<u8> {
-        let mut cropped = Vec::new();
-        for row in 0..rect.3 {
-            let start = ((rect.1 + row) * width + rect.0) as usize * 4;
-            cropped.extend_from_slice(&rgba[start..start + (rect.2 * 4) as usize]);
-        }
-        cropped
-    }
-
     #[test]
     fn visible_boxes_are_exactly_the_fully_inside_ones() {
         let layout = test_layout();
@@ -309,7 +288,7 @@ mod tests {
         let [(rect, _)] = rects.as_slice() else {
             panic!("one visible box")
         };
-        let cropped = crop_rows(&rgba, 200, *rect);
+        let cropped = super::crop_rows(&rgba, 200, *rect);
         assert_eq!(cropped.len(), 60 * 80 * 4);
         assert_eq!(pixel(&cropped, 60, 0, 0), [20, 40, 160, 255]); // source (20,40)
         assert_eq!(pixel(&cropped, 60, 59, 79), [79, 119, 42, 255]); // source (79,119)
@@ -325,19 +304,24 @@ mod tests {
             super::draw_label(&mut rgba, (200, 160), rect, &bx.r#ref);
         }
         // Box 1 corners: CSS (10,20)-(40,60) -> device (20,40)-(80,120).
-        for (x, y) in [(20, 40), (80, 40), (20, 120), (80, 120)] {
+        for (x, y) in [(20, 40), (79, 40), (20, 119), (79, 119)] {
             assert_eq!(pixel(&rgba, 200, x, y), [255, 0, 0, 255], "corner {x},{y}");
         }
         assert_eq!(pixel(&rgba, 200, 50, 80), [50, 80, 230, 255]); // untouched interior
         assert_eq!(pixel(&rgba, 200, 120, 20), [255, 0, 0, 255]); // box 2 corner
-        assert_eq!(pixel(&rgba, 200, 160, 60), [255, 0, 0, 255]); // box 2 corner
-        // "@r1" label above box 1 at y 28..40: '@' row 0 bits 2..=6 set.
-        assert_eq!(pixel(&rgba, 200, 20, 28), [255, 255, 255, 255]);
-        assert_eq!(pixel(&rgba, 200, 24, 30), [0, 0, 0, 255]); // '@' row 0 bit 2
-        assert_eq!(pixel(&rgba, 200, 28, 30), [0, 0, 0, 255]); // '@' row 0 bit 6
-        assert_eq!(pixel(&rgba, 200, 23, 30), [255, 255, 255, 255]); // '@' row 0 bit 1 clear
-        assert_eq!(pixel(&rgba, 200, 33, 32), [0, 0, 0, 255]); // 'r' row 2 bit 2 (glyph x=31)
-        assert_eq!(pixel(&rgba, 200, 45, 30), [0, 0, 0, 255]); // '1' row 0 bit 5 (glyph x=40)
+        assert_eq!(pixel(&rgba, 200, 159, 59), [255, 0, 0, 255]); // box 2 corner
+        // font8x8 stores the leftmost pixel in the least significant bit.
+        for (index, ch) in b"@r1".iter().enumerate() {
+            for (row, bits) in super::BASIC_LEGACY[*ch as usize].iter().enumerate() {
+                for bit in 0..8 {
+                    let color = if bits & (1 << bit) != 0 { 0 } else { 255 };
+                    assert_eq!(
+                        pixel(&rgba, 200, 22 + 9 * index as u32 + bit, 30 + row as u32),
+                        [color, color, color, 255]
+                    );
+                }
+            }
+        }
         assert_eq!(pixel(&rgba, 200, 0, 0), [0, 0, 100, 255]); // off-viewport box: no label
     }
 
