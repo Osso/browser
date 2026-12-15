@@ -55,8 +55,13 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ### Shared-tab waits and actions
 
-- [ ] Poll `wait_state` with JSON `{kind,target}` for `visible`, `attached`, `ready`, `text`, `url` or `load`. Return `true` or `false` as text. `interactive` includes `complete`. Read the committed document even while a subresource is loading. Before commit, return false or a zero count.
-- [ ] Require one visible, stable, enabled target that receives the click. Reject ambiguous, blocked or read-only edits without changing any value. Read the loaded document title rather than the previous cached title.
+- [ ] List `wait_state` in `capabilities`. Take one sample per `wait_state` socket request. The `argument` is a string containing a JSON object with exactly two string fields: `kind` and `target`. Accept `attached`, `visible`, `ready`, `text` and `url` with a nonblank target, and `load` with `interactive` or `complete` only. Return `"true"` or `"false"` as text on success.
+- [ ] For `attached` and `visible`, check for at least one connected or visible CSS match, respectively. For `text` and `url`, find a case-sensitive substring in the body’s `innerText` or the document’s full URL, respectively. For `load`, `interactive` accepts either `interactive` or `complete`; `complete` accepts only `complete`. An invalid CSS selector is an error when evaluated, including for `ready`.
+- [ ] Let `wait_state` and `count` read the committed HTTP(S) document without waiting for its load to finish. If there is no committed document ID or the view has no HTTP(S) origin, return `"false"` for `wait_state` and `"0"` for `count`.
+- [ ] For `ready` and `click`, require exactly one visible, enabled match. Scroll it into view, then check that the same element still matches, its rectangle is unchanged after the 50 ms wait, and the top hit at its center is the element or its descendant. `ready` can scroll the page but does not click; an unmet action check returns `"false"`. `fill` and `type` instead require exactly one visible, enabled, editable match. They reject native `readonly` controls and content-editable targets with `aria-readonly="true"` before changing the value. They do not check stability or whether another element covers the target.
+- [ ] For an unloaded tab or a tab with an empty URL, return the tab model’s cached `title`. Otherwise, wait up to three seconds for a committed HTTP(S) document that is no longer loading, then read `document.title`. If the document does not become ready in time, return `target document is not ready`.
+
+`assets/shared_page.test.js` covers script-level conditions and action checks. The ignored WPE fixture in `src/engine/shared_view/fixture.rs` calls the view directly after load. It does not cover socket parsing, polling before commit or during load, or the tab model’s title selection.
 
 ### Shared-tab runtime events
 
