@@ -130,6 +130,12 @@ fn execute_script(
         SharedCommand::Count(selector) => ("count", selector, String::new()),
         SharedCommand::WaitState(target, kind) => ("wait_state", target, kind),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
+        SharedCommand::Hover(selector) => ("hover", selector, String::new()),
+        SharedCommand::Check(selector, checked) => ("check", selector, checked.to_string()),
+        SharedCommand::Select(selector, value) => ("select", selector, value),
+        SharedCommand::Scroll(selector, x, y) => {
+            ("scroll", selector, serde_json::json!([x, y]).to_string())
+        }
         SharedCommand::Fill(selector, value) => ("fill", selector, value),
         SharedCommand::Type(selector, value) => ("type", selector, value),
         _ => return answer(&reply, Err("unsupported page operation".into())),
@@ -182,13 +188,21 @@ fn page_result(
         return Err(error.to_owned());
     }
     match operation {
-        "click" => {
+        "click" | "hover" => {
             let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;
             let rect: ClickRect = serde_json::from_value(value)
                 .map_err(|_| "click target rectangle is invalid".to_owned())?;
             let (x, y) = click_point(rect, zoom)?;
-            dispatch_click(view, x, y);
-            Ok("✓ Clicked".into())
+            if operation == "hover" {
+                super::dispatch_input(
+                    view,
+                    crate::input::PageInput::PointerMove { x, y, modifiers: 0 },
+                );
+                Ok("ok".into())
+            } else {
+                dispatch_click(view, x, y);
+                Ok("✓ Clicked".into())
+            }
         }
         "fill" => Ok("✓ Filled".into()),
         "type" => Ok("✓ Typed".into()),

@@ -120,6 +120,49 @@ async fn check_snapshots(view: &WebView, origin: &str) {
     );
 }
 
+async fn check_controls(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let html = r#"<select id=land><option value=x>it</option><option value=it>Italy</option></select><input id=news type=checkbox><button id=preview onpointerenter=\"this.textContent='Hover'\">Preview</button><div style='height:1800px'></div>"#;
+    issue(
+        view,
+        origin,
+        Eval(format!(
+            "document.body.insertAdjacentHTML('beforeend',`{html}`)"
+        )),
+    )
+    .await
+    .unwrap();
+    for op in [
+        Select("#land".into(), "it".into()),
+        Check("#news".into(), true),
+        Check("#news".into(), true),
+        Hover("#preview".into()),
+    ] {
+        assert_eq!(issue(view, origin, op).await.unwrap(), "ok");
+    }
+    let read = || {
+        Eval(
+            "[document.querySelector('#land').value,document.querySelector('#news').checked]"
+                .into(),
+        )
+    };
+    assert_eq!(issue(view, origin, read()).await.unwrap(), r#"["it",true]"#);
+    issue(view, origin, Check("#news".into(), false))
+        .await
+        .unwrap();
+    assert_eq!(
+        issue(view, origin, read()).await.unwrap(),
+        r#"["it",false]"#
+    );
+    issue(view, origin, Scroll(String::new(), 0, 80))
+        .await
+        .unwrap();
+    assert_ne!(
+        issue(view, origin, Eval("scrollY".into())).await.unwrap(),
+        "0"
+    );
+}
+
 #[cfg(feature = "panels")]
 async fn attach_dummy(view: &WebView, origin: &str) {
     use crate::shared_tab::upload::Operation;
@@ -196,6 +239,7 @@ fn shared_document_fixture() {
         }
         #[cfg(feature = "panels")]
         attach_dummy(&view, &origin).await;
+        check_controls(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))
         })

@@ -59,7 +59,8 @@ const pointerRect = (element, rect) => {
     node = root.defaultView?.frameElement;
     if (!node || node.contentDocument !== root) return null;
     const frame = node.getBoundingClientRect();
-    if (frame.width !== node.offsetWidth || frame.height !== node.offsetHeight) return null;
+    if (frame.width !== node.offsetWidth || frame.height !== node.offsetHeight)
+      return null;
     x += frame.x + node.clientLeft;
     y += frame.y + node.clientTop;
   }
@@ -193,6 +194,35 @@ switch (operation) {
         return fail("invalid argument");
     }
   }
+  case "scroll": {
+    const [x, y] = JSON.parse(value);
+    const resolved = target ? uniqueTarget(target) : { element: window };
+    if (resolved.error) return resolved;
+    resolved.element.scrollBy({ left: x, top: y, behavior: "instant" });
+    return "ok";
+  }
+  case "select":
+  case "check": {
+    const result = await actionableTarget(target);
+    if (result.error) return result;
+    const el = result.element;
+    if (operation === "select") {
+      if (el.localName !== "select") return fail("invalid argument");
+      const option = [...el.options].find((item) => item.value === value);
+      if (!option) return fail("target not found");
+      if (option.matches(":disabled")) return fail("disabled");
+      el.selectedIndex = option.index;
+      for (const event of ["input", "change"])
+        el.dispatchEvent(new Event(event, { bubbles: true }));
+      return "ok";
+    }
+    if (!el.matches("input[type=checkbox],input[type=radio]"))
+      return fail("invalid argument");
+    const checked = value === "true";
+    if (el.checked !== checked) el.click();
+    return el.checked === checked ? "ok" : fail("invalid argument");
+  }
+  case "hover":
   case "click": {
     const actionable = await actionableTarget(target);
     if (actionable.error) return actionable;
@@ -200,7 +230,10 @@ switch (operation) {
     return { x, y, width, height };
   }
   case "snapshot":
-    return globalThis.__browserControls.snapshot(target || null, value === "true");
+    return globalThis.__browserControls.snapshot(
+      target || null,
+      value === "true",
+    );
   case "fill":
   case "type": {
     if (typeof value !== "string") return fail("invalid argument");

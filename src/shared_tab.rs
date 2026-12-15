@@ -44,6 +44,10 @@ pub enum SharedCommand {
     Count(String),
     WaitState(String, String),
     Click(String),
+    Hover(String),
+    Check(String, bool),
+    Select(String, String),
+    Scroll(String, i32, i32),
     Press(String),
     Open(String),
     /// Open a background Agent-panel tab; an empty argument leaves it blank.
@@ -78,6 +82,10 @@ impl fmt::Debug for SharedCommand {
             Self::WaitState(..) => formatter.write_str("WaitState(<redacted>)"),
             Self::Count(_) => formatter.debug_tuple("Count").field(&"<redacted>").finish(),
             Self::Text(_) => formatter.debug_tuple("Text").field(&"<redacted>").finish(),
+            Self::Hover(_) => formatter.write_str("Hover(<redacted>)"),
+            Self::Check(..) => formatter.write_str("Check(<redacted>)"),
+            Self::Select(..) => formatter.write_str("Select(<redacted>)"),
+            Self::Scroll(..) => formatter.write_str("Scroll(<redacted>)"),
             Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
@@ -430,6 +438,11 @@ fn capabilities(stream: &UnixStream) -> Value {
         "text",
         "eval",
         "click",
+        "select",
+        "check",
+        "uncheck",
+        "hover",
+        "scroll",
         "press",
         "fill",
         "type",
@@ -488,6 +501,29 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "text" => SharedCommand::Text(argument()?),
         "eval" => SharedCommand::Eval(argument()?),
         "click" => SharedCommand::Click(argument()?),
+        "hover" => SharedCommand::Hover(argument()?),
+        "check" | "uncheck" => SharedCommand::Check(argument()?, name == "check"),
+        "select" => {
+            #[derive(serde::Deserialize)]
+            struct Selection {
+                target: String,
+                value: String,
+            }
+            let Selection { target, value } =
+                serde_json::from_str(&argument()?).map_err(|_| "invalid argument")?;
+            SharedCommand::Select(target, value)
+        }
+        "scroll" => {
+            #[derive(serde::Deserialize)]
+            struct Scroll {
+                target: String,
+                x: i32,
+                y: i32,
+            }
+            let Scroll { target, x, y } =
+                serde_json::from_str(&argument()?).map_err(|_| "invalid argument")?;
+            SharedCommand::Scroll(target, x, y)
+        }
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
         "new" => SharedCommand::New(argument()?),

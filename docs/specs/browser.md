@@ -73,6 +73,8 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 `assets/shared_page.test.js` covers script-level conditions and action checks. The ignored WPE fixture in `src/engine/shared_view/fixture.rs` calls the view directly after load. It does not cover socket parsing, polling before commit or during load, or the tab model’s title selection.
 
+- [ ] `select` uses the exact option value, not the label. `check` and `uncheck` change a checkbox only when necessary. `hover` moves the page pointer without clicking. `scroll` uses signed CSS pixel offsets; an empty target means the viewport.
+
 ### Shared-tab runtime events
 
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.
