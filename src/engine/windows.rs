@@ -164,14 +164,9 @@ impl EngineState {
     }
 
     fn unmap_tab(&self, tab: TabId) {
-        let Some(tab) = self.tabs.get(&tab) else {
+        let Some(tab) = self.tabs.get(&tab).filter(|tab| !tab.renders_in_background) else {
             return;
         };
-        // A hidden subsurface may never receive its outstanding frame callback.
-        let finished = self.presenter.borrow_mut().finish_frame(&tab.view);
-        if let Some(notify) = finished {
-            notify.send();
-        }
         tab.view.unmap();
     }
 

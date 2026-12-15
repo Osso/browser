@@ -47,6 +47,16 @@ impl Target {
         self.needs_seed = false;
     }
 
+    /// Keeps a frame drawn on a hidden surface as the front buffer, for
+    /// [`Presenter::show`] to attach, and lets WebKit draw the next one.
+    pub(super) fn hold_hidden_frame(&mut self, key: usize) -> Vec<Notify> {
+        self.needs_seed = true;
+        let rendered = Notify::Rendered(self.view.clone(), self.imported[&key].buffer.clone());
+        let old = self.front.replace(key).filter(|&old| old != key);
+        let released = old.and_then(|old| self.release_if_idle(old));
+        std::iter::once(rendered).chain(released).collect()
+    }
+
     pub(super) fn present_front(&mut self, key: usize) -> Option<Notify> {
         self.imported
             .get_mut(&key)

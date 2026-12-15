@@ -90,7 +90,7 @@ pub fn render(
 ) -> Result<(), String> {
     let presenter = installed()?;
     let notify = presenter.borrow_mut().render(view, buffer, damage)?;
-    if let Some(notify) = notify {
+    for notify in notify {
         notify.send();
     }
     Ok(())
@@ -119,6 +119,9 @@ struct Target {
     imported: HashMap<usize, Imported>,
     front: Option<usize>,
     needs_seed: bool,
+    /// Whether the UI shows `surface`. A hidden surface may get no frame
+    /// callback, so its frames are held instead of committed.
+    shown: bool,
     /// The committed buffer whose frame callback is outstanding.
     pending: Option<(u64, wpe_platform::Buffer)>,
 }
@@ -175,6 +178,7 @@ impl Presenter {
                 imported: HashMap::new(),
                 front: None,
                 needs_seed: false,
+                shown: false,
                 pending: None,
             },
         );
@@ -207,14 +211,17 @@ impl Presenter {
             .expect("move validated the target");
         target.surface = surface;
         target.needs_seed = true;
+        target.shown = false;
     }
 
-    /// Commits the newly shown surface, seeding it if the view was moved.
-    pub fn recommit(&mut self, view: &wpe_platform::View) -> Result<(), String> {
+    /// Commits the newly shown surface, seeding it with the frame drawn while
+    /// it was hidden or moved.
+    pub fn show(&mut self, view: &wpe_platform::View) -> Result<(), String> {
         let key = view_key(view);
-        if !self.targets.contains_key(&key) {
+        let Some(target) = self.targets.get_mut(&key) else {
             return Ok(());
-        }
+        };
+        target.shown = true;
         self.seed_moved_surface(key)?;
         self.targets[&key].surface.commit();
         self.flush()
@@ -250,12 +257,12 @@ impl Presenter {
         view: &wpe_platform::View,
         buffer: &wpe_platform::Buffer,
         damage: &[wpe_platform::ffi::WPERectangle],
-    ) -> Result<Option<Notify>, String> {
+    ) -> Result<Vec<Notify>, String> {
         let started = Instant::now();
         let key = view_key(view);
         if !self.targets.contains_key(&key) {
             if self.pending.contains(&key) {
-                return Ok(Some(Notify::Unpresented(view.clone(), buffer.clone())));
+                return Ok(vec![Notify::Unpresented(view.clone(), buffer.clone())]);
             }
             return Err("view has no surface".into());
         }
@@ -266,6 +273,9 @@ impl Presenter {
             None => self.import(key, buffer)?,
         };
         let target = &mut self.targets.get_mut(&key).ok_or("view has no surface")?;
+        if !target.shown {
+            return Ok(target.hold_hidden_frame(buffer_key));
+        }
         target.surface.attach(Some(&wl_buffer), 0, 0);
         if damage.is_empty() {
             target
@@ -286,7 +296,7 @@ impl Presenter {
         let released = target.present_front(buffer_key);
         self.flush()?;
         self.stats.record(started.elapsed());
-        Ok(released)
+        Ok(released.into_iter().collect())
     }
 
     fn flush(&self) -> Result<(), String> {
@@ -360,8 +370,15 @@ impl Presenter {
         target.retain_webkit_buffers(current);
     }
 
+    /// Holds `view`'s later frames until [`Presenter::show`], and finishes
+    /// its outstanding frame, since the hidden surface may get no callback.
+    pub fn hide(&mut self, view: &wpe_platform::View) -> Option<Notify> {
+        self.targets.get_mut(&view_key(view))?.shown = false;
+        self.finish_frame(view)
+    }
+
     /// Tells WebKit at once that `view`'s outstanding frame was shown, for a
-    /// view whose surface is being hidden and may get no frame callback.
+    /// view whose surface is being hidden or removed.
     pub fn finish_frame(&mut self, view: &wpe_platform::View) -> Option<Notify> {
         let target = self.targets.get_mut(&view_key(view))?;
         Some(Notify::Rendered(

@@ -56,7 +56,7 @@ Channels are `futures` unbounded channels; neither side polls.
 2. `wpe_display.rs` registers `BrowserWPEDisplay` (subclass of `WPEDisplay`) and `BrowserWPEView` (subclass of `WPEView`) with raw GObject calls. The headless types are final, so the display wraps an inner `WPEDisplayHeadless` for `get_egl_display` / `get_drm_device`, and creates `WPEToplevelHeadless` toplevels.
 3. WebKit calls the view's `render_buffer` with a `WPEBufferDMABuf`. `presenter.rs` imports each buffer once (`zwp_linux_buffer_params_v1.create`, waiting for `created`; never `create_immed`, whose failure is a protocol error that would kill GPUI's connection too), then attaches, damages, requests a frame callback and commits.
 4. The frame callback becomes `wpe_view_buffer_rendered`; `wl_buffer.release` becomes `wpe_view_buffer_released`. `buffers_changed` destroys `wl_buffer`s of buffers WebKit dropped.
-5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, and `set_visible` shows only the active web tab when its page is not stopped. A stopped page hides its native surface so the “Page stopped” message and Reload button replace the frozen content; it does not reload automatically. After a successful show, `Page::show` sends `Command::Recommit(tab)`.
+5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, and `set_visible` shows only the active web tab when its page is not stopped. A stopped page hides its native surface so the “Page stopped” message and Reload button replace the frozen content; it does not reload automatically. After each show or hide, `Page::show` sends `Command::SurfaceShown { tab, visible }`. A hidden surface may get no frame callback, so while it is hidden the presenter does not commit: it acknowledges each frame at once and keeps the newest as the front buffer, which the next show attaches. browser-cli tabs keep a mapped view while hidden, so their pages keep running as visible pages.
 
 The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `ObjectId::from_ptr` on a `Backend::from_foreign_display` connection (libwayland, `client_system`), so requests share GPUI's socket while events for objects it creates land on its own queue.
 
@@ -74,7 +74,7 @@ DMA-BUF frame path stay unchanged.
 
 ### Subsurface position workaround (gpui-fast / niri)
 
-gpui-fast recreates `wl_subsurface` on show. On niri, a parent commit alone does not apply the recreated subsurface's position; an unchanged page can stay at the window origin and cover the sidebar and toolbar. `Command::Recommit` makes the presenter commit and flush the existing child `wl_surface` without a new buffer. The command must follow the show requests on the shared Wayland connection. Retire it when gpui-fast keeps subsurfaces across hide/show or niri applies the parent-committed position without another child commit.
+gpui-fast recreates `wl_subsurface` on show. On niri, a parent commit alone does not apply the recreated subsurface's position; an unchanged page can stay at the window origin and cover the sidebar and toolbar. `Command::SurfaceShown` with `visible: true` makes the presenter commit and flush the existing child `wl_surface` without a new buffer. The command must follow the show requests on the shared Wayland connection. Retire it when gpui-fast keeps subsurfaces across hide/show or niri applies the parent-committed position without another child commit.
 
 ### Vulkan resize and registry lifetime
 

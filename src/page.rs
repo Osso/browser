@@ -224,7 +224,7 @@ impl Page {
             platform.set_visible(visible)?;
             if visible {
                 // Showing a new slot reapplies the compositor's cached bounds.
-                // Write the current page bounds after that, before Recommit.
+                // Write the current page bounds after that, before SurfaceShown.
                 platform.set_bounds(self.device_bounds)?;
             }
             Ok(())
@@ -237,8 +237,7 @@ impl Page {
             // sidebar and toolbar. Retire when gpui-fast keeps the subsurface
             // across hide/show, or the compositor applies a parent-committed
             // position to a surface that does not commit.
-            Ok(()) if visible => self.engine.send(Command::Recommit(tab)),
-            Ok(()) => {}
+            Ok(()) => self.engine.send(Command::SurfaceShown { tab, visible }),
             Err(error) => log::error!("tab {tab} surface: {error:#}"),
         }
     }

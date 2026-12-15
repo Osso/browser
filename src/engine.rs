@@ -169,10 +169,14 @@ pub enum Command {
         tab: TabId,
         muted: bool,
     },
-    /// Commits the tab's surface again, without a new frame, after the UI
-    /// showed it. The UI sends it after creating the surface's subsurface;
-    /// both share one Wayland connection, so the commit follows it.
-    Recommit(TabId),
+    /// The UI showed or hid the tab's surface. A shown surface is committed
+    /// again, without a new frame: the UI sends this after creating the
+    /// surface's subsurface, and both share one Wayland connection, so the
+    /// commit follows it. A hidden surface holds the page's frames.
+    SurfaceShown {
+        tab: TabId,
+        visible: bool,
+    },
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
     SetWebsiteAppearance(WindowAppearance),
@@ -1402,6 +1406,10 @@ struct EngineTab {
     failed_requests: failed_requests::FailedRequests,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
+    /// browser-cli drives this tab while another tab is shown, so its view
+    /// stays mapped: the page runs as a visible page, with animation frames,
+    /// observers and timers, but its frames are held until it is shown.
+    renders_in_background: bool,
 }
 
 impl EngineTab {
@@ -1735,11 +1743,18 @@ impl EngineState {
         Ok(state)
     }
 
-    fn recommit(&self, tab: TabId) {
+    fn surface_shown(&self, tab: TabId, visible: bool) {
         let Some(engine_tab) = self.tabs.get(&tab) else {
             return;
         };
-        if let Err(error) = self.presenter.borrow_mut().recommit(&engine_tab.view) {
+        let mut presenter = self.presenter.borrow_mut();
+        if !visible {
+            let finished = presenter.hide(&engine_tab.view);
+            drop(presenter);
+            if let Some(notify) = finished {
+                notify.send();
+            }
+        } else if let Err(error) = presenter.show(&engine_tab.view) {
             log::error!("tab {tab} recommit: {error}");
         }
     }
@@ -1838,7 +1853,7 @@ impl EngineState {
                 height,
                 scale,
             } => self.resize(window, width as i32, height as i32, scale),
-            Command::Recommit(tab) => self.recommit(tab),
+            Command::SurfaceShown { tab, visible } => self.surface_shown(tab, visible),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::SetWebsiteAppearance(appearance) => {
                 if let Err(error) = wpe_display::set_website_appearance(&self.display, appearance) {
@@ -1957,7 +1972,7 @@ impl EngineState {
             | Command::MoveTabs { .. }
             | Command::Activate(..)
             | Command::Resize { .. }
-            | Command::Recommit(_)
+            | Command::SurfaceShown { .. }
             | Command::SetTrackingPrevention(_)
             | Command::SetWebsiteAppearance(_)
             | Command::ClearFavicons
@@ -2265,7 +2280,9 @@ impl EngineState {
             .entry(window)
             .or_default()
             .resize_view(&engine_tab.view);
-        engine_tab.view.unmap();
+        if !engine_tab.renders_in_background {
+            engine_tab.view.unmap();
+        }
         engine_tab.window = Some(window);
         engine_tab.surface = Some(surface);
         #[cfg(feature = "containers")]
@@ -2456,7 +2473,8 @@ impl OpenHooks {
         let agent = self.container.as_deref() == Some(crate::containers::AGENT_CONTAINER);
         #[cfg(not(feature = "containers"))]
         let agent = !cfg!(feature = "panels");
-        if agent && !self.ephemeral() {
+        let cli_driven = agent && !self.ephemeral();
+        if cli_driven {
             shared_view::install_runtime(&web_view);
         }
         let failed_requests = failed_requests::FailedRequests::connect(&web_view);
@@ -2476,6 +2494,7 @@ impl OpenHooks {
             failed_requests,
             passkeys,
             passkey_router: self.passkey_router.clone(),
+            renders_in_background: cli_driven,
         }
     }
 }

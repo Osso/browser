@@ -188,7 +188,7 @@ impl EngineState {
             .window
             .and_then(|window| self.windows.get(&window))
             .and_then(|layout| layout.active);
-        if active != Some(tab) {
+        if active != Some(tab) && !self.tabs[&tab].renders_in_background {
             return;
         }
         view.map();
