@@ -237,11 +237,12 @@ async fn attach_dummy(view: &WebView, origin: &str) {
 }
 
 #[cfg(feature = "panels")]
-async fn prepare_during_same_url_reload() {
-    use crate::engine::{cli_page, connect_enpass, unbounded};
-    use crate::shared_tab::upload::Operation;
+fn serve_reloaded_form() -> (String, std::thread::JoinHandle<()>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/form", server.local_addr().unwrap());
+    let url = format!(
+        "http://localhost:{}/form",
+        server.local_addr().unwrap().port()
+    );
     let worker = std::thread::spawn(move || {
         for body in ["<title>old</title>", "<input type=file id=doc multiple>"] {
             let (mut socket, _) = server.accept().unwrap();
@@ -251,6 +252,14 @@ async fn prepare_during_same_url_reload() {
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
+    (url, worker)
+}
+
+#[cfg(feature = "panels")]
+async fn prepare_during_same_url_reload() {
+    use crate::engine::{cli_page, connect_enpass, unbounded};
+    use crate::shared_tab::upload::Operation;
+    let (url, worker) = serve_reloaded_form();
     let view = fixture_view();
     super::upload::install(&view.user_content_manager().unwrap());
     let (events, _rx) = unbounded();
