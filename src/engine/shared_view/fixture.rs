@@ -175,6 +175,33 @@ async fn check_controls(view: &WebView, origin: &str) {
     surface.map();
 }
 
+async fn check_screenshots(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    issue(view,origin,Eval("document.body.innerHTML='<button style=\"position:fixed;left:24px;top:40px;width:144px;height:48px;border:0;background:green\" id=clip>Capture</button>'".into())).await.unwrap();
+    let raw = issue(view, origin, Snapshot(String::new(), false))
+        .await
+        .unwrap();
+    let rows: Value = serde_json::from_str(&raw).unwrap();
+    let target = rows[0]["ref"].as_str().unwrap();
+    let encoded = issue(view, origin, ScreenshotElement(target.to_owned()))
+        .await
+        .unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 0, 144, 0, 0, 0, 48]);
+    let plain = issue(view, origin, Screenshot).await.unwrap();
+    let marked = issue(view, origin, ScreenshotAnnotated).await.unwrap();
+    assert_ne!(plain, marked);
+    assert_eq!(plain, issue(view, origin, Screenshot).await.unwrap());
+    assert_eq!(
+        issue(view, origin, Snapshot(String::new(), true))
+            .await
+            .unwrap(),
+        "[]"
+    );
+}
+
 #[cfg(feature = "panels")]
 async fn attach_dummy(view: &WebView, origin: &str) {
     use crate::shared_tab::upload::Operation;
@@ -252,6 +279,7 @@ fn shared_document_fixture() {
         #[cfg(feature = "panels")]
         attach_dummy(&view, &origin).await;
         check_controls(&view, &origin).await;
+        check_screenshots(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))
         })

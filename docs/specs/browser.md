@@ -81,6 +81,11 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 - [ ] `close` with an empty argument closes only the addressed tab: an Agent-panel tab in the full build or a regular tab in the flat agent build. Keep child tabs, ordinary tabs in the full build, and private windows. If the addressed tab is the only tab in its window, open a blank replacement so the daemon stays available.
 
+### Shared-tab screenshots
+
+- [ ] `screenshot_element` accepts one visible CSS, role or reference target inside the viewport. Return its pixel crop as base64 PNG. Reject ambiguous or stale targets.
+- [ ] `screenshot_annotated` takes an empty argument. Outline visible controls and print their current snapshot references on a copy of the viewport. Do not change the DOM, scroll position or diff baseline. The CLI handles format conversion and JPEG quality.
+
 ### Shared-tab runtime events
 
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.

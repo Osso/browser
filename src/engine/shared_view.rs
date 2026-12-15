@@ -9,6 +9,8 @@ use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
+mod pixels;
+
 #[cfg(feature = "panels")]
 pub(super) mod upload;
 
@@ -110,6 +112,10 @@ pub(super) fn execute(
         }
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
+        SharedCommand::ScreenshotElement(target) => {
+            capture_controls(web_view, &committed, Some(target), reply)
+        }
+        SharedCommand::ScreenshotAnnotated => capture_controls(web_view, &committed, None, reply),
         SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),
         command => execute_script(web_view, &committed, command, reply),
     }
@@ -367,6 +373,45 @@ fn origin(uri: &str) -> Option<String> {
         ("https" | "http", _) => Some(url.origin().ascii_serialization()),
         _ => None,
     }
+}
+
+fn capture_controls(
+    view: &WebView,
+    origin: &str,
+    target: Option<String>,
+    reply: SyncSender<Result<String, String>>,
+) {
+    let args = glib::VariantDict::new(None);
+    args.insert("allowed", origin);
+    args.insert("selector", target.as_deref().unwrap_or_default());
+    args.insert("annotated", if target.is_none() { "yes" } else { "no" });
+    let query=view.call_async_javascript_function_future(
+        "if(self.origin!==allowed)return {error:'document changed'};return globalThis.__browserControls.layout(annotated==='yes'?null:selector);",
+        Some(&args.end()),Some(WORLD),None);
+    let view = view.clone();
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let result = async {
+            let data = query
+                .await
+                .map_err(|_| "unavailable")?
+                .to_json(0)
+                .ok_or("unavailable")?;
+            let value: serde_json::Value =
+                serde_json::from_str(&data).map_err(|_| "unavailable")?;
+            if let Some(error) = value.get("error").and_then(|e| e.as_str()) {
+                return Err(error.to_owned());
+            }
+            let layout = serde_json::from_value(value).map_err(|_| "unavailable")?;
+            let image = view
+                .snapshot_future(SnapshotRegion::Visible, SnapshotOptions::NONE)
+                .await
+                .map_err(|_| "unavailable")?;
+            let png = pixels::render(&image, layout, target.is_none())?;
+            Ok(base64::engine::general_purpose::STANDARD.encode(png))
+        }
+        .await;
+        answer(&reply, result);
+    });
 }
 
 /// Replies with a base64 PNG of the view's visible viewport at full size.

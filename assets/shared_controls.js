@@ -348,7 +348,36 @@
       if (!currentRefs.has(row.ref)) out.push({ ...row, change: "-" });
     return JSON.stringify(out);
   };
+  function box(el) {
+    let { x, y, width, height } = el.getBoundingClientRect();
+    let doc = el.ownerDocument;
+    while (doc !== document) {
+      const frame = doc.defaultView.frameElement;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      doc = frame.ownerDocument;
+    }
+    return { x, y, width, height, ref: refFor(el) };
+  }
+  function layout(target) {
+    const viewport = { width: innerWidth, height: innerHeight };
+    if (target !== null) {
+      const result = resolve(target);
+      if (result.error) return result;
+      if (!result.found.length) return err("target not found");
+      if (result.found.length !== 1) return err("ambiguous target");
+      const el = result.found[0];
+      if (!isVisible(el)) return err("not visible");
+      return { ...viewport, boxes: [box(el)] };
+    }
+    const boxes = [];
+    eachElement(document, (el) => {
+      if (isInteractive(el) && isVisible(el)) boxes.push(box(el));
+    });
+    return { ...viewport, boxes };
+  }
   Object.defineProperty(globalThis, "__browserControls", {
-    value: Object.freeze({ resolve, snapshot }),
+    value: Object.freeze({ resolve, snapshot, layout }),
   });
 })();
