@@ -161,28 +161,16 @@ async fn check_controls(view: &WebView, origin: &str) {
     use wpe_platform::ViewExt as _;
     let surface = view.wpe_view().unwrap();
     surface.unmap();
-    issue(
-        view,
-        origin,
-        Eval("scrollTo(0,0); window.onscroll=()=>document.title=String(scrollY); true".into()),
-    )
-    .await
-    .unwrap();
+    issue(view, origin, Eval("scrollTo(0,0); true".into()))
+        .await
+        .unwrap();
     issue(view, origin, Scroll(String::new(), 0, 80))
         .await
         .unwrap();
     glib::timeout_future(Duration::from_millis(500)).await;
     assert_eq!(
-        issue(view, origin, Eval("[scrollY,document.title]".into()))
-            .await
-            .unwrap(),
-        r#"[80,"80"]"#
-    );
-    assert_eq!(
-        issue(view, origin, Scroll(String::new(), 0, 0))
-            .await
-            .unwrap_err(),
-        "unavailable"
+        issue(view, origin, Eval("scrollY".into())).await.unwrap(),
+        "80"
     );
     surface.map();
 }

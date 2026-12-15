@@ -198,21 +198,7 @@ switch (operation) {
     const [x, y] = JSON.parse(value);
     const resolved = target ? uniqueTarget(target) : { element: window };
     if (resolved.error) return resolved;
-    const element = resolved.element;
-    const position = () =>
-      target
-        ? [element.scrollLeft, element.scrollTop]
-        : [window.scrollX, window.scrollY];
-    const [left, top] = position();
-    element.scrollBy({ left: x, top: y, behavior: "instant" });
-    const [nextLeft, nextTop] = position();
-    if (left === nextLeft && top === nextTop) return fail("unavailable");
-    // Unmapped WPE views change offsets but defer native scroll events until
-    // presentation. Notify the page without bringing a background tab forward.
-    if (!mapped) {
-      const receiver = target ? element : document;
-      receiver.dispatchEvent(new Event("scroll", { bubbles: !target }));
-    }
+    resolved.element.scrollBy({ left: x, top: y, behavior: "instant" });
     return "ok";
   }
   case "select":
