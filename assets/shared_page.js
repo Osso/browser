@@ -19,7 +19,15 @@ const visible = (element) => {
 
 if (typeof target !== "string") return fail("invalid argument");
 if (operation === "eval") return JSON.stringify((0, eval)(target) ?? null);
-const { resolve: resolveMatches } = globalThis.__browserControls;
+// Resolve lazily: ops that do not need selectors (title, url, eval already
+// returned above) must not fail when the injected controls script is absent
+// for this document (e.g. view created before install, or its early return
+// fired). Selector ops then fail with a named error, not a destructure throw.
+const resolveMatches = (selector) => {
+  const controls = globalThis.__browserControls;
+  if (!controls?.resolve) return { error: "controls unavailable" };
+  return controls.resolve(selector);
+};
 
 const uniqueTarget = (selector) => {
   const resolved = resolveMatches(selector);
@@ -229,11 +237,11 @@ switch (operation) {
     const { x, y, width, height } = actionable.rect;
     return { x, y, width, height };
   }
-  case "snapshot":
-    return globalThis.__browserControls.snapshot(
-      target || null,
-      value === "true",
-    );
+  case "snapshot": {
+    const controls = globalThis.__browserControls;
+    if (!controls?.snapshot) return fail("controls unavailable");
+    return controls.snapshot(target || null, value === "true");
+  }
   case "fill":
   case "type": {
     if (typeof value !== "string") return fail("invalid argument");

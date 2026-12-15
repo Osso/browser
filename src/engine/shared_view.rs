@@ -167,7 +167,7 @@ fn execute_script(
     glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = pending
             .await
-            .map_err(|_| format!("shared page operation failed: {operation}"))
+            .map_err(|error| page_operation_error(operation, &error))
             .and_then(|value| {
                 value
                     .to_json(0)
@@ -180,6 +180,12 @@ fn execute_script(
             .and_then(|value| page_result(operation, value, view.as_ref(), zoom));
         answer(&reply, result);
     });
+}
+
+/// Keep the operation in the message and retain the WebKit/glib cause so a
+/// page-script exception is not reduced to `script` or `invalid argument`.
+fn page_operation_error(operation: &str, error: &glib::Error) -> String {
+    format!("shared page operation failed: {operation}: {error}")
 }
 
 fn page_result(
@@ -434,7 +440,7 @@ mod fixture;
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickRect, click_point, keyval, origin, page_result};
+    use super::{ClickRect, click_point, keyval, origin, page_operation_error, page_result};
 
     #[test]
     fn page_results_confirm_edits_and_return_only_string_reads() {
@@ -453,6 +459,22 @@ mod tests {
         assert_eq!(
             result("click", serde_json::json!({})).unwrap_err(),
             "WPE page view is unavailable"
+        );
+    }
+
+    #[test]
+    fn page_operation_error_retains_operation_and_cause() {
+        let cause = glib::Error::new(
+            wpe_platform::ViewError::Failed,
+            "Cannot destructure property 'resolve' of 'undefined'",
+        );
+        assert_eq!(
+            page_operation_error("snapshot", &cause),
+            "shared page operation failed: snapshot: Cannot destructure property 'resolve' of 'undefined'"
+        );
+        assert_eq!(
+            page_operation_error("title", &cause),
+            "shared page operation failed: title: Cannot destructure property 'resolve' of 'undefined'"
         );
     }
 

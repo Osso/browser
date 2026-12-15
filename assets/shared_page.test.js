@@ -162,6 +162,7 @@ function makePage(options = {}) {
     console,
   };
   sandbox.self.origin = page.origin;
+  if (options.withoutControls) delete sandbox.__browserControls;
   // The source reads document.title directly.
   Object.defineProperty(documentMock, "title", {
     get: () => page.title,
@@ -205,6 +206,22 @@ test("url, title, count and text preserve their existing results", async () => {
   assert.equal(await page.run("count", "#missing"), "0");
   assert.equal(await page.run("text", "#greeting"), "selected text");
   assert.equal(await page.run("text", ""), "hello world");
+});
+
+test("title and url succeed without injected controls", async () => {
+  const page = makePage({ withoutControls: true });
+  assert.equal(await page.run("title"), "Example title");
+  assert.equal(await page.run("url"), "https://example.test/page");
+});
+
+test("snapshot and count report controls unavailable without controls", async () => {
+  const page = makePage({ withoutControls: true });
+  assert.deepEqual(await page.run("snapshot", ""), {
+    error: "controls unavailable",
+  });
+  assert.deepEqual(await page.run("count", "#greeting"), {
+    error: "controls unavailable",
+  });
 });
 
 test("eval evaluates target and encodes its result as JSON text", async () => {
