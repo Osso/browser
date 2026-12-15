@@ -33,6 +33,10 @@ class FakeElement {
     this.idle = options.idle ?? false;
   }
 
+  getRootNode() {
+    return this.ownerDocument;
+  }
+
   getBoundingClientRect() {
     const index = Math.min(
       this.rectCalls,
@@ -96,6 +100,7 @@ function makePage(options = {}) {
     querySelectorAll(selector) {
       if (selector === "!!invalid") throw new SyntaxError("invalid selector");
       const found = bySelector.get(selector) ?? [];
+      for (const element of found) element.ownerDocument = documentMock;
       return [...found];
     },
     elementsFromPoint() {

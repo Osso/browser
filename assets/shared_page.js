@@ -5,7 +5,7 @@ const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 const visible = (element) => {
-  if (!(element instanceof Element) || !element.isConnected) return false;
+  if (!element.isConnected) return false;
   const style = getComputedStyle(element);
   const rect = element.getBoundingClientRect();
   return (
@@ -44,12 +44,26 @@ const rectsEqual = (first, second) =>
 
 // Only the top element at the centre receives the click; an element lower in
 // the stack is covered even though elementsFromPoint still lists it.
-const hitTest = (element, rect) => {
-  const top = document.elementsFromPoint?.(
-    rect.x + rect.width / 2,
-    rect.y + rect.height / 2,
-  )?.[0];
-  return top === element || element.contains?.(top) === true;
+const pointerRect = (element, rect) => {
+  let { x, y, width, height } = rect;
+  let node = element;
+  while (node) {
+    const root = node.getRootNode();
+    const hit = root.elementsFromPoint(x + width / 2, y + height / 2)[0];
+    if (!hit || !node.contains(hit)) return null;
+    if (root === document) return { x, y, width, height };
+    if (root.host) {
+      node = root.host;
+      continue;
+    }
+    node = root.defaultView?.frameElement;
+    if (!node || node.contentDocument !== root) return null;
+    const frame = node.getBoundingClientRect();
+    if (frame.width !== node.offsetWidth || frame.height !== node.offsetHeight) return null;
+    x += frame.x + node.clientLeft;
+    y += frame.y + node.clientTop;
+  }
+  return null;
 };
 
 const actionableTarget = async (selector) => {
@@ -76,8 +90,9 @@ const actionableTarget = async (selector) => {
   if (isDisabled(element)) return fail("disabled");
   const after = element.getBoundingClientRect();
   if (!rectsEqual(before, after)) return fail("not stable");
-  if (!hitTest(element, after)) return fail("obstructed");
-  return { element, rect: after };
+  const rect = pointerRect(element, after);
+  if (!rect) return fail("obstructed");
+  return { element, rect };
 };
 
 const textInputTypes = new Set([
