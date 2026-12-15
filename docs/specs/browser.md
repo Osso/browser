@@ -47,11 +47,21 @@ An ordinary browser launch accepts `browser-cli` commands on a same-user Unix so
 - [x] The nav, the hidden-panel picker, panel numbers and panel cycling omit the Agent panel while it is empty. It appears when an agent opens a tab (`panel_nav/plan.rs`, `panels_check.py`).
 - [x] Agent tabs keep their current URL in the saved session, but not their Back and Forward lists. These lists work only in memory. Agent visits do not enter browsing history (`browser.rs` `write_history`, `shared_tab_check.py`).
 
-`snapshot --interactive --compact` returns visible interactive controls with document-bound `@` references, roles, labels, states and row context. It is not a full accessibility tree. Labels and context exclude editable values and selected option text. The selection is separate. `snapshot_refs` advertises exact `role=button[name=Save]` lookup, scoped snapshots and differences against the previous snapshot of the same root in the same document. New, changed and removed rows use `+`, `~` and `-`. Reordering keeps a node’s reference; replacing it invalidates the reference. `eval SCRIPT` evaluates JavaScript on the selected Agent tab in a separate WebKit world. It can read and modify the document, but does not share page-script globals. Results are JSON values. Script errors fail the command. `scripts/shared_tab_check.py` checks title, child count, resource timing and native status availability, and refusal of ordinary tabs. The Halcyon build of WPE WebKit 2.54.3 does not expose `PerformanceResourceTiming.responseStatus`. An undefined status in a JSON array appears as `null`. The shared-tab `failed_requests` command uses native resource events, not this JavaScript property.
+`eval SCRIPT` evaluates JavaScript on the selected Agent tab in a separate WebKit world. It can read and modify the document, but does not share page-script globals. Results are JSON values. Script errors fail the command. `scripts/shared_tab_check.py` checks title, child count, resource timing and native status availability, and refusal of ordinary tabs. The Halcyon build of WPE WebKit 2.54.3 does not expose `PerformanceResourceTiming.responseStatus`. An undefined status in a JSON array appears as `null`. The shared-tab `failed_requests` command uses native resource events, not this JavaScript property.
 
 The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab-selection tests](../../../../cli/browser-cli/src/tab_target.rs) define command behavior. `scripts/shared_tab_check.py` checks the installed CLI against this browser; it is not evidence for untested commands.
 
 ## What it must do
+
+### Shared-tab snapshots and targets
+
+- [ ] Advertise `snapshot_refs` in `capabilities`. `snapshot --interactive --compact` lists visible interactive controls with `@` references, roles, labels, states and context. It is not a full accessibility tree. Do not include editable values or selected option text in labels or context. Report a select control’s selected option text separately in `selected`.
+- [ ] Without a scope, use the top document as the root. With a scope, require the CSS selector, `@` reference or role target to identify exactly one element. Include that element if it qualifies as a control. Snapshots and target lookup traverse open shadow roots and same-origin frames. They do not traverse closed shadow roots or cross-origin frames.
+- [ ] Each `@` reference identifies one DOM node in its document. Reordering the same node keeps its reference. A reference is stale when the node is detached or its document is replaced, including on frame navigation. Do not resolve a stale reference to a replacement node.
+- [ ] `role=button[name=Save]` matches the role and the entire snapshot label, not a substring. Match without regard to case. For the name, trim leading and trailing whitespace and collapse internal whitespace before comparison. `role=button` does not filter by name.
+- [ ] A diff requires a previous snapshot of the same root in the same document. Root identity depends on the resolved node, not the text of the scope. Without that baseline, fail instead of returning a full snapshot. Mark added, changed and removed rows with `+`, `~` and `-`, respectively. Omit unchanged rows.
+
+`assets/shared_controls.test.js` covers label and context redaction, selected option text, detached references, role lookup, open shadow roots, same-origin frames and diffs against an existing baseline.
 
 ### Shared-tab waits and actions
 
