@@ -1,4 +1,5 @@
-"""Check that a browser-cli tab runs as a visible page while another tab is shown.
+"""Check that a browser-cli tab runs as a visible page while another tab is shown,
+and that an ordinary tab the user moves into the Agent panel answers page operations.
 
 Build the desktop browser, then run:
     python scripts/background_tab_check.py OUT [--binary PATH]
@@ -145,11 +146,38 @@ def wait_for(probe, condition, detail, timeout=10.0):
         time.sleep(0.2)
 
 
+# Agent is panel 4 of the default layout.
+PREFS = '"shortcuts.move_tabs_to_panel_4" = "alt-shift-m"\n'
+
+
+def check_moved_tab(seat: Seat, signer: Signer):
+    """The shown tab keeps its own container when it moves into the Agent panel."""
+    seat.key("m", ("alt", "shift"))
+    rows = wait_for(
+        lambda: json.loads(call(seat, signer, {"tab": 0, "command": "list"})),
+        lambda rows: any(row["url"].endswith("/shown.html") for row in rows),
+        "the moved tab was not listed",
+    )
+    tab = next(row["id"] for row in rows if row["url"].endswith("/shown.html"))
+    title = call(seat, signer, {"tab": tab, "command": "title"})
+    if title != "Shown":
+        raise AssertionError(f"moved tab title: {title!r}")
+    snapshot = call(seat, signer, {"tab": tab, "command": "snapshot", "argument": ""})
+    if "Moved" not in snapshot:
+        raise AssertionError(f"moved tab snapshot lacks its button: {snapshot}")
+    print("PASS moved ordinary tab: title and snapshot answer in the Agent panel")
+
+
 def check(out: Path, binary: Path, renderer: str):
     web = out / "web"
     web.mkdir(parents=True, exist_ok=True)
     (web / "probe.html").write_text(PROBE)
-    (web / "shown.html").write_text("<!doctype html><title>Shown</title><p>Shown tab")
+    (web / "shown.html").write_text(
+        "<!doctype html><title>Shown</title><p>Shown tab<button>Moved</button>"
+    )
+    prefs = out / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    prefs.write_text(PREFS)
     with serve_fixtures(web) as server:
         origin = f"http://localhost:{server.server_port}"
         signer = Signer(out, out / "config")
@@ -206,6 +234,7 @@ def check(out: Path, binary: Path, renderer: str):
                 f"{second['frames'] - first['frames']} animation frames in 1 s, "
                 "IntersectionObserver and ResizeObserver ran, rAF click handler completed"
             )
+            check_moved_tab(seat, signer)
 
 
 if __name__ == "__main__":
