@@ -72,6 +72,54 @@ async fn check_readiness(view: &WebView, origin: &str) {
     }
 }
 
+async fn check_snapshots(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let html = r#"<section><label>Name<input id=name value=secret></label><label>Country<select><option>Italy</option></select></label><ul><li>Item B<button id=edit>Edit</button><textarea>secret</textarea></li></ul></section>"#;
+    let script = format!("document.body.insertAdjacentHTML('beforeend', `{html}`)");
+    issue(view, origin, Eval(script)).await.unwrap();
+    let snapshot = |diff| Snapshot("section".into(), diff);
+    let raw = issue(view, origin, snapshot(false)).await.unwrap();
+    assert!(!raw.contains("secret"), "{raw}");
+    let rows: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(rows[0]["label"], "Name");
+    assert_eq!(rows[1]["selected"], "Italy");
+    let edit = &rows[2];
+    assert!(edit["context"].as_str().unwrap().contains("Item B"));
+    let reference = edit["ref"].as_str().unwrap();
+    assert!(reference.starts_with('@'));
+    assert_eq!(issue(view, origin, snapshot(true)).await.unwrap(), "[]");
+    assert_eq!(
+        issue(view, origin, Count("role=button[name=Edit]".into()))
+            .await
+            .unwrap(),
+        "1"
+    );
+    issue(
+        view,
+        origin,
+        Eval("document.querySelector('#edit').textContent='Saved'".into()),
+    )
+    .await
+    .unwrap();
+    let changed = issue(view, origin, snapshot(true)).await.unwrap();
+    let rows: Value = serde_json::from_str(&changed).unwrap();
+    assert_eq!(rows[0]["ref"], reference);
+    assert_eq!(rows[0]["label"], "Saved");
+    issue(
+        view,
+        origin,
+        Eval("document.querySelector('#edit').outerHTML='<button id=edit>Saved</button>'".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        issue(view, origin, Click(reference.into()))
+            .await
+            .unwrap_err(),
+        "stale reference"
+    );
+}
+
 #[cfg(feature = "panels")]
 async fn attach_dummy(view: &WebView, origin: &str) {
     use crate::shared_tab::upload::Operation;
@@ -118,6 +166,7 @@ fn shared_document_fixture() {
         let failed = FailedRequests::connect(&view);
         wait_for_load(&view, || view.load_uri(&origin)).await;
         check_readiness(&view, &origin).await;
+        check_snapshots(&view, &origin).await;
         let rows: Value = serde_json::from_str(&failed.snapshot_json()).unwrap();
         assert_eq!(
             rows,

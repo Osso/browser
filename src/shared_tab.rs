@@ -34,7 +34,7 @@ pub enum SharedCommand {
     Title,
     Text(String),
     Eval(String),
-    Snapshot,
+    Snapshot(String, bool),
     /// Base64 PNG of the tab's visible viewport.
     Screenshot,
     Back,
@@ -69,7 +69,7 @@ impl fmt::Debug for SharedCommand {
             Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
-            Self::Snapshot => formatter.write_str("Snapshot"),
+            Self::Snapshot(..) => formatter.write_str("Snapshot"),
             Self::Eval(_) => formatter.debug_tuple("Eval").field(&"<redacted>").finish(),
             Self::Screenshot => formatter.write_str("Screenshot"),
             Self::Back => formatter.write_str("Back"),
@@ -420,6 +420,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "url",
         "title",
         "snapshot",
+        "snapshot_refs",
         "screenshot",
         "back",
         "forward",
@@ -477,7 +478,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
-        "snapshot" => SharedCommand::Snapshot,
+        "snapshot" => parse_snapshot(&argument()?)?,
         "screenshot" => SharedCommand::Screenshot,
         "back" => SharedCommand::Back,
         "forward" => SharedCommand::Forward,
@@ -505,6 +506,23 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
 
 #[path = "shared_cli_peer.rs"]
 mod cli_peer;
+
+fn parse_snapshot(argument: &str) -> Result<SharedCommand, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Options {
+        scope: Option<String>,
+        diff: bool,
+    }
+    if argument.is_empty() {
+        return Ok(SharedCommand::Snapshot(String::new(), false));
+    }
+    let Options { scope, diff } = serde_json::from_str(argument).map_err(|_| "invalid argument")?;
+    if scope.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        return Err("invalid argument".into());
+    }
+    Ok(SharedCommand::Snapshot(scope.unwrap_or_default(), diff))
+}
 
 fn parse_wait(argument: &str) -> Result<SharedCommand, String> {
     #[derive(serde::Deserialize)]
@@ -834,7 +852,6 @@ mod tests {
             ("list", "List"),
             ("url", "Url"),
             ("title", "Title"),
-            ("snapshot", "Snapshot"),
             ("screenshot", "Screenshot"),
             ("back", "Back"),
             ("forward", "Forward"),
@@ -843,6 +860,9 @@ mod tests {
             let (_, _, command) = parse_request(&json!({"tab": 3, "command": name})).unwrap();
             assert_eq!(format!("{command:?}"), expected);
         }
+        let (_, _, snapshot) =
+            parse_request(&json!({"tab":3,"command":"snapshot","argument":""})).unwrap();
+        assert_eq!(format!("{snapshot:?}"), "Snapshot");
         let argument = "private fixture";
         for (name, expected) in [
             ("text", "Text"),

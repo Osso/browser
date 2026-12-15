@@ -17,52 +17,8 @@ const visible = (element) => {
   );
 };
 
-const label = (element) =>
-  (
-    element.getAttribute("aria-label") ||
-    element.innerText ||
-    element.getAttribute("title") ||
-    ""
-  )
-    .trim()
-    .replace(/\s+/g, " ")
-    .slice(0, 500);
-
-const cssSelector = (element) => {
-  if (element.id) {
-    const selector = `#${CSS.escape(element.id)}`;
-    if (document.querySelectorAll(selector).length === 1) return selector;
-  }
-  const parts = [];
-  for (
-    let current = element;
-    current && current.nodeType === Node.ELEMENT_NODE;
-    current = current.parentElement
-  ) {
-    if (current === document.documentElement) {
-      parts.unshift("html");
-      break;
-    }
-    const siblings = [...(current.parentElement?.children || [])].filter(
-      (sibling) => sibling.localName === current.localName,
-    );
-    parts.unshift(
-      `${current.localName}:nth-of-type(${siblings.indexOf(current) + 1})`,
-    );
-  }
-  return parts.join(" > ");
-};
-
-const resolveMatches = (selector) => {
-  if (typeof selector !== "string" || selector.length === 0) {
-    return { error: "invalid argument" };
-  }
-  try {
-    return { found: [...document.querySelectorAll(selector)] };
-  } catch {
-    return { error: "invalid selector" };
-  }
-};
+if (operation === "eval") return JSON.stringify((0, eval)(target) ?? null);
+const { resolve: resolveMatches } = globalThis.__browserControls;
 
 const uniqueTarget = (selector) => {
   const resolved = resolveMatches(selector);
@@ -162,11 +118,6 @@ switch (operation) {
     return location.href;
   case "title":
     return document.title;
-  case "eval": {
-    if (typeof target !== "string") return fail("invalid argument");
-    const result = (0, eval)(target);
-    return JSON.stringify(result ?? null);
-  }
   case "count": {
     const resolved = resolveMatches(target);
     if (resolved.error) return resolved;
@@ -232,25 +183,8 @@ switch (operation) {
     const { x, y, width, height } = actionable.rect;
     return { x, y, width, height };
   }
-  case "snapshot": {
-    const controls = [
-      ...document.querySelectorAll(
-        "a[href], button, input[type=button], input[type=submit], [role=button], [role=link]",
-      ),
-    ].filter((element) => visible(element) && label(element));
-    return JSON.stringify(
-      controls.map((element) => ({
-        label: label(element),
-        role:
-          element.getAttribute("role") ||
-          (element.matches("a[href]") ? "link" : "button"),
-        selector: cssSelector(element),
-        disabled: Boolean(
-          element.disabled || element.getAttribute("aria-disabled") === "true",
-        ),
-      })),
-    );
-  }
+  case "snapshot":
+    return globalThis.__browserControls.snapshot(target || null, value === "true");
   case "fill":
   case "type": {
     if (typeof value !== "string") return fail("invalid argument");

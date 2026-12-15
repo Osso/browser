@@ -133,6 +133,16 @@ function makePage(options = {}) {
     value: "",
     document: documentMock,
     location: locationMock,
+    __browserControls: {
+      resolve(selector) {
+        if (!selector) return { error: "invalid argument" };
+        try {
+          return { found: documentMock.querySelectorAll(selector) };
+        } catch {
+          return { error: "invalid selector" };
+        }
+      },
+    },
     Element: FakeElement,
     Node: { ELEMENT_NODE: 1 },
     CSS: { escape: (text) => String(text).replace(/[^a-zA-Z0-9_-]/g, "\\$&") },
@@ -211,34 +221,6 @@ test("unknown selector syntax returns invalid selector for reads", async () => {
   assert.deepEqual(await page.run("text", "!!invalid"), {
     error: "invalid selector",
   });
-});
-
-test("snapshot returns visible labelled controls with selectors and disabled state", async () => {
-  const button = new FakeElement({
-    localName: "button",
-    id: "save",
-    innerText: "Save",
-    disabled: true,
-    parentElement: { localName: "body", children: [] },
-  });
-  const hidden = new FakeElement({
-    localName: "button",
-    innerText: "Hidden",
-    display: "none",
-  });
-  const page = makePage({
-    bySelector: {
-      "a[href], button, input[type=button], input[type=submit], [role=button], [role=link]":
-        [button, hidden],
-      "#save": [button],
-    },
-  });
-  const result = JSON.parse(await page.run("snapshot"));
-  assert.equal(result.length, 1);
-  assert.equal(result[0].label, "Save");
-  assert.equal(result[0].role, "button");
-  assert.equal(result[0].selector, "#save");
-  assert.equal(result[0].disabled, true);
 });
 
 test("wait_state attached reports at least one connected match", async () => {

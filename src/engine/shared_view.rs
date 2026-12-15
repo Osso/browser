@@ -41,6 +41,14 @@ pub(super) fn poll_document(
 pub(super) fn install_runtime(view: &WebView) {
     use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
     if let Some(manager) = view.user_content_manager() {
+        manager.add_script(&UserScript::for_world(
+            include_str!("../../assets/shared_controls.js"),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            WORLD,
+            &[],
+            &[],
+        ));
         manager.add_script(&UserScript::new(
             include_str!("../../assets/runtime_capture.js"),
             UserContentInjectedFrames::TopFrame,
@@ -118,7 +126,7 @@ fn execute_script(
         SharedCommand::Title => ("title", String::new(), String::new()),
         SharedCommand::Text(selector) => ("text", selector, String::new()),
         SharedCommand::Eval(script) => ("eval", script, String::new()),
-        SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
+        SharedCommand::Snapshot(scope, diff) => ("snapshot", scope, diff.to_string()),
         SharedCommand::Count(selector) => ("count", selector, String::new()),
         SharedCommand::WaitState(target, kind) => ("wait_state", target, kind),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
