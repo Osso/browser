@@ -1128,6 +1128,27 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_limit_only_expands_success() {
+        let text = "a".repeat(MAX_REPLY_BYTES);
+        for (result, expected) in [
+            (Ok(text.clone()), json!({"ok":true,"result":text})),
+            (
+                Err(text.clone()),
+                json!({"ok":false,"error":"error reply exceeds size limit"}),
+            ),
+        ] {
+            let (mut client, mut server) = UnixStream::pair().unwrap();
+            let writer = std::thread::spawn(move || {
+                write_limited_response(&mut server, result, MAX_SCREENSHOT_BYTES)
+            });
+            let mut response = String::new();
+            client.read_to_string(&mut response).unwrap();
+            writer.join().unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&response).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn bounds_success_and_error_replies() {
         for (result, expected) in [
             (Ok("a".repeat(MAX_REPLY_BYTES)), "reply exceeds size limit"),

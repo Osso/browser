@@ -101,17 +101,20 @@ fn visible_rects(layout: &Layout, size: (u32, u32)) -> Result<Vec<(Rect, &Box)>,
         {
             return Err("box rectangle is invalid".into());
         }
-        if bx.width > 0.0
-            && bx.height > 0.0
-            && bx.x >= 0.0
-            && bx.y >= 0.0
-            && bx.x + bx.width <= layout.width
-            && bx.y + bx.height <= layout.height
-        {
+        if fully_visible(bx, layout) {
             rects.push((pixel_rect(bx, layout, size)?, bx));
         }
     }
     Ok(rects)
+}
+
+fn fully_visible(bx: &Box, layout: &Layout) -> bool {
+    bx.width > 0.0
+        && bx.height > 0.0
+        && bx.x >= 0.0
+        && bx.y >= 0.0
+        && bx.x + bx.width <= layout.width
+        && bx.y + bx.height <= layout.height
 }
 
 fn pixel_rect(bx: &Box, layout: &Layout, size: (u32, u32)) -> Result<Rect, String> {
@@ -151,17 +154,12 @@ fn draw_outline(rgba: &mut [u8], size: (u32, u32), rect: Rect) {
 fn draw_label(rgba: &mut [u8], size: (u32, u32), rect: Rect, text: &str) {
     let (label_width, label_height) =
         (text.len() as u32 * GLYPH_ADVANCE + 3, GLYPH + 2 * LABEL_PAD);
-    let mut label_x = rect.0;
-    if label_x.saturating_add(label_width) > size.0 {
-        label_x = size.0.saturating_sub(label_width);
-    }
-    let mut label_y = rect.1.saturating_sub(label_height);
-    if rect.1 < label_height {
-        label_y = rect.1.saturating_add(1);
-    }
-    if label_y.saturating_add(label_height) > size.1 {
-        label_y = size.1.saturating_sub(label_height);
-    }
+    let label_x = rect.0.min(size.0.saturating_sub(label_width));
+    let label_y = rect
+        .1
+        .checked_sub(label_height)
+        .unwrap_or(rect.1 + 1)
+        .min(size.1.saturating_sub(label_height));
     for y in label_y..label_y.saturating_add(label_height).min(size.1) {
         for x in label_x..label_x.saturating_add(label_width).min(size.0) {
             put_pixel(rgba, size, x, y, LABEL_BACKGROUND);
@@ -171,20 +169,22 @@ fn draw_label(rgba: &mut [u8], size: (u32, u32), rect: Rect, text: &str) {
         if !ch.is_ascii() || ch == '\0' {
             continue;
         }
-        let glyph = BASIC_LEGACY[ch as usize];
         let glyph_x = label_x + LABEL_PAD + index as u32 * GLYPH_ADVANCE;
-        let glyph_y = label_y + LABEL_PAD;
-        for (row, byte) in glyph.iter().enumerate() {
-            for bit in 0..GLYPH {
-                if byte & (1 << bit) != 0 {
-                    put_pixel(
-                        rgba,
-                        size,
-                        glyph_x + bit,
-                        glyph_y + row as u32,
-                        LABEL_FOREGROUND,
-                    );
-                }
+        draw_glyph(rgba, size, glyph_x, label_y + LABEL_PAD, ch);
+    }
+}
+fn draw_glyph(rgba: &mut [u8], size: (u32, u32), glyph_x: u32, glyph_y: u32, ch: char) {
+    let glyph = BASIC_LEGACY[ch as usize];
+    for (row, byte) in glyph.iter().enumerate() {
+        for bit in 0..GLYPH {
+            if byte & (1 << bit) != 0 {
+                put_pixel(
+                    rgba,
+                    size,
+                    glyph_x + bit,
+                    glyph_y + row as u32,
+                    LABEL_FOREGROUND,
+                );
             }
         }
     }
