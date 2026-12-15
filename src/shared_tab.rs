@@ -139,6 +139,8 @@ pub(crate) fn listen(
     + Sync
     + 'static,
 ) -> anyhow::Result<SharedListener> {
+    #[cfg(feature = "panels")]
+    upload::initialize();
     let dispatch = Arc::new(dispatch);
     let path = socket_path()?;
     prepare_private_directory(path.parent().context("shared-tab socket has no parent")?)?;
@@ -468,10 +470,10 @@ fn capabilities(stream: &UnixStream) -> Value {
     ];
     if cli_peer::is_installed_cli(stream) {
         commands.push("enpass_fill");
-        #[cfg(feature = "panels")]
-        if upload::available() {
-            commands.extend(["pick_files", "attach"]);
-        }
+    }
+    #[cfg(feature = "panels")]
+    if upload::available() {
+        commands.extend(["pick_files", "approve_pick", "attach"]);
     }
     json!(commands)
 }
@@ -504,7 +506,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "failed_requests" if argument()?.is_empty() => SharedCommand::FailedRequests,
         "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
         "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
-        "pick_files" | "attach" => return Err("unavailable".into()),
+        "pick_files" | "approve_pick" | "attach" => return Err("unavailable".into()),
         "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,

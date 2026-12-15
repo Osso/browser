@@ -72,7 +72,11 @@ def fixture(binary, path):
             proc.kill()
         assert proc.wait() == 0
     assert calls == [
-        ("Share files with https://fixture.test", "Share", multiple)
+        (
+            'Share files with https://fixture.test — Pi "Fixture" ("s1") — field "file", target "#doc"',
+            "Share",
+            multiple,
+        )
         for multiple in [False, True]
     ]
 

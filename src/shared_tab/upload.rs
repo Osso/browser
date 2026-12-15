@@ -1,5 +1,10 @@
 //! A grant belongs to one connected client. No global token or pathname lookup.
-use super::{caller_connected, cli_peer, read_request, write_response};
+use super::{caller_connected, read_request, write_response};
+mod capability;
+pub(crate) mod pin;
+use capability::Op;
+pub(crate) use capability::initialize;
+use pin::Pin;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::os::unix::net::UnixStream;
@@ -39,9 +44,10 @@ struct Field {
 }
 
 pub(super) fn available() -> bool {
-    // Neither SO_PEERCRED nor the CLI's tab binding authenticates a Pi session.
-    // Do not expose a picker until a trusted session authority is connected.
-    cfg!(test) && std::env::var_os("UPLOAD_TEST_BUS").is_some() && picker::available()
+    cfg!(test)
+        && std::env::var_os("UPLOAD_TEST_BUS").is_some()
+        && matches!(Pin::load(), Ok(Some(_)))
+        && picker::available()
 }
 
 pub(super) fn start(
@@ -49,8 +55,7 @@ pub(super) fn start(
     request: Value,
     dispatch: impl Fn(u64, String, Operation) -> Reply + Send + 'static,
 ) {
-    if !available() || !cli_peer::is_installed_cli(&stream) || PICKING.swap(true, Ordering::AcqRel)
-    {
+    if !available() || PICKING.swap(true, Ordering::AcqRel) {
         if let Err(error) = write_response(&mut stream, Err("unavailable".into())) {
             log::debug!("picker refusal reply failed: {error}");
         }
@@ -59,7 +64,7 @@ pub(super) fn start(
     let worker = std::thread::Builder::new()
         .name("file-approval".into())
         .spawn(move || {
-            let result = exchange(&mut stream, request, dispatch, picker::pick);
+            let result = exchange(&mut stream, request, dispatch, Pin::load, picker::pick);
             PICKING.store(false, Ordering::Release);
             if let Err(error) = write_response(&mut stream, result) {
                 log::debug!("picker result reply failed: {error}");
@@ -75,7 +80,8 @@ fn exchange(
     stream: &mut UnixStream,
     request: Value,
     dispatch: impl Fn(u64, String, Operation) -> Reply,
-    pick: impl FnOnce(&str, bool, &UnixStream) -> Result<Vec<Value>, String>,
+    load: impl FnOnce() -> Result<Option<Pin>, String>,
+    pick: impl FnOnce(&str, &str, bool, &UnixStream) -> Result<Vec<Value>, String>,
 ) -> Reply {
     let (tab, instance, target) = parse_selection(&request)?;
     let nonce = glib::uuid_string_random().to_string();
@@ -85,7 +91,18 @@ fn exchange(
     };
     let field = dispatch(tab, instance.into(), prepare)?;
     let Field { origin, multiple } = serde_json::from_str(&field).map_err(|_| "unavailable")?;
-    let files = pick(&origin, multiple, stream)?;
+    let op = Op {
+        instance: instance.into(),
+        tab: tab.to_string(),
+        target: target.clone(),
+        origin: origin.clone(),
+        field: if multiple { "file (multiple)" } else { "file" }.into(),
+        challenge: nonce.clone(),
+    };
+    let token = request_signature(stream, &op, tab)?;
+    let pin = load()?.ok_or("Pi server not pinned")?;
+    let title = capability::approve(&token, &op, &pin)?;
+    let files = pick(&origin, &title, multiple, stream)?;
     if files.is_empty() || (!multiple && files.len() > 1) {
         return Err("denied".into());
     }
@@ -100,6 +117,38 @@ fn exchange(
             files,
         },
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    token: String,
+}
+
+fn request_signature(stream: &mut UnixStream, op: &Op, tab: u64) -> Reply {
+    const WAIT: Duration = Duration::from_secs(5);
+    let deadline = Instant::now() + WAIT;
+    write_response(stream, Ok(json!({"op":op}).to_string()))
+        .map_err(|_| "challenge delivery failed")?;
+    stream
+        .set_read_timeout(Some(WAIT))
+        .map_err(|_| "unavailable")?;
+    let approved = read_request(stream).map_err(|_| "missing picker approval")?;
+    if Instant::now() >= deadline || !caller_connected(stream) {
+        return Err("picker challenge expired".into());
+    }
+    if approved["command"] != "approve_pick"
+        || approved["tab"] != tab
+        || approved["instance"] != op.instance
+    {
+        return Err("picker challenge mismatch".into());
+    }
+    let argument = approved["argument"]
+        .as_str()
+        .ok_or("invalid picker approval")?;
+    let approval: Approval =
+        serde_json::from_str(argument).map_err(|_| "invalid picker approval")?;
+    Ok(approval.token)
 }
 
 fn parse_selection(request: &Value) -> Result<(u64, &str, String), String> {
@@ -159,6 +208,8 @@ mod tests {
     fn grant_is_single_connection_bound_and_never_returns_file_metadata() {
         for mismatch in ["none", "tab", "instance", "target", "files", "path"] {
             let (mut client, mut server) = UnixStream::pair().unwrap();
+            let (signer, pin) = capability::tests::signer();
+            initialize();
             let worker = std::thread::spawn(move || {
                 let request =
                     json!({"tab":1,"instance":"current","argument":r##"{"target":"#doc"}"##});
@@ -171,11 +222,28 @@ mod tests {
                         Ok("ok".into())
                     }
                 };
-                exchange(&mut server, request, dispatch, |_, _, _| {
-                    Ok(vec![json!({"name":"dummy.txt","data":"YWJj"})])
-                })
+                exchange(
+                    &mut server,
+                    request,
+                    dispatch,
+                    || Ok(Some(pin)),
+                    |_, title, _, _| {
+                        assert_eq!(
+                            title,
+                            "Share files with https://example.org — Pi \"Fixture\" (\"s1\") — field \"file\", target \"#doc\""
+                        );
+                        Ok(vec![json!({"name":"dummy.txt","data":"YWJj"})])
+                    },
+                )
             });
             let mut line = String::new();
+            BufReader::new(&client).read_line(&mut line).unwrap();
+            let challenge: Value = serde_json::from_str(&line).unwrap();
+            let body: Value = serde_json::from_str(challenge["result"].as_str().unwrap()).unwrap();
+            let token = capability::tests::issue(&signer, &body["op"]);
+            let approval = json!({"command":"approve_pick","tab":1,"instance":"current","argument":json!({"token":token}).to_string()});
+            writeln!(client, "{approval}").unwrap();
+            line.clear();
             BufReader::new(&client).read_line(&mut line).unwrap();
             assert!(!line.contains("dummy") && !line.contains("YWJj"));
             let response: Value = serde_json::from_str(&line).unwrap();

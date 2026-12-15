@@ -39,6 +39,7 @@ pub(super) fn available() -> bool {
 
 pub(super) fn pick(
     origin: &str,
+    title: &str,
     multiple: bool,
     caller: &UnixStream,
 ) -> Result<Vec<Value>, String> {
@@ -51,7 +52,7 @@ pub(super) fn pick(
             async_io::Timer::after(Duration::from_millis(100)).await;
         }
     };
-    let dialog = Box::pin(select_files(origin, multiple));
+    let dialog = Box::pin(select_files(title, multiple));
     let paths = match futures::executor::block_on(select(dialog, Box::pin(cancel))) {
         Either::Left((result, _)) => result?,
         Either::Right(_) => return Err(UNAVAILABLE.into()),
@@ -74,10 +75,9 @@ pub(super) fn pick(
         .map_err(|_| UNAVAILABLE)?
 }
 
-async fn select_files(origin: &str, multiple: bool) -> Result<Vec<PathBuf>, String> {
-    let title = format!("Share files with {origin}");
+async fn select_files(title: &str, multiple: bool) -> Result<Vec<PathBuf>, String> {
     let request = OpenFileRequest::default()
-        .title(title.as_str())
+        .title(title)
         .accept_label("Share")
         .modal(true)
         .multiple(multiple)
@@ -158,10 +158,11 @@ mod tests {
         );
         let (_client, server) = UnixStream::pair().unwrap();
         assert!(available());
-        let selected = pick("https://fixture.test", false, &server).unwrap();
+        let title = "Share files with https://fixture.test — Pi \"Fixture\" (\"s1\") — field \"file\", target \"#doc\"";
+        let selected = pick("https://fixture.test", title, false, &server).unwrap();
         assert_eq!(selected[0]["name"], "synthetic.txt");
         assert_eq!(selected[0]["data"], "YWJj");
-        assert!(pick("https://fixture.test", true, &server).is_err());
+        assert!(pick("https://fixture.test", title, true, &server).is_err());
     }
 
     #[test]
@@ -169,7 +170,7 @@ mod tests {
         let (client, server) = UnixStream::pair().unwrap();
         drop(client);
         assert_eq!(
-            pick("https://example.org", false, &server).unwrap_err(),
+            pick("https://example.org", "disconnected", false, &server).unwrap_err(),
             "denied"
         );
     }
