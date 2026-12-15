@@ -286,7 +286,11 @@ test("wait_state ready mirrors click actionability", async () => {
   const hidden = new FakeElement({ visibility: "hidden" });
   const covered = new FakeElement();
   const blocker = new FakeElement();
-  const moving = new FakeElement({ rects: [rect(), rect({ x: 99 })] });
+  // Rect calls: visible() before scroll, the pre-delay rect, then the
+  // post-delay rect, so the move appears only at the last call.
+  const moving = new FakeElement({
+    rects: [rect(), rect(), rect({ x: 99 })],
+  });
   const page = makePage({
     bySelector: {
       "#r": [ready],
@@ -425,7 +429,10 @@ test("click rejects missing, ambiguous, hidden, disabled and obstructed targets"
 });
 
 test("click rejects a target whose rect moves during the stability wait", async () => {
-  const element = new FakeElement({ rects: [rect(), rect({ x: 99 })] });
+  // Rect calls: visible() before scroll, the pre-delay rect, then post-delay.
+  const element = new FakeElement({
+    rects: [rect(), rect(), rect({ x: 99 })],
+  });
   const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });
   assert.deepEqual(await page.run("click", "#go"), { error: "not stable" });
 });
