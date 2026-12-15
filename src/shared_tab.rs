@@ -20,6 +20,7 @@ pub(crate) mod upload;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
+const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -366,7 +367,13 @@ fn handle_connection(
         Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
         Err(error) => Err(error),
     };
-    let _ = write_response(&mut stream, result);
+    let limit = match name {
+        Some("screenshot" | "screenshot_element" | "screenshot_annotated") => MAX_SCREENSHOT_BYTES,
+        _ => MAX_REPLY_BYTES,
+    };
+    if let Err(error) = write_limited_response(&mut stream, result, limit) {
+        log::debug!("shared tab reply failed: {error}");
+    }
 }
 
 /// The CLI shuts down writing after its request, but still holds the read half for the reply.
@@ -654,10 +661,18 @@ fn dispatch_command(
 }
 
 fn write_response(stream: &mut UnixStream, result: Result<String, String>) -> std::io::Result<()> {
+    write_limited_response(stream, result, MAX_REPLY_BYTES)
+}
+
+fn write_limited_response(
+    stream: &mut UnixStream,
+    result: Result<String, String>,
+    limit: usize,
+) -> std::io::Result<()> {
     let response = match result {
         Ok(result) => {
             let encoded = serde_json::to_vec(&json!({"ok": true, "result": result}))?;
-            if encoded.len() > MAX_REPLY_BYTES {
+            if encoded.len() > limit {
                 serde_json::to_vec(&json!({"ok": false, "error": "reply exceeds size limit"}))?
             } else {
                 encoded

@@ -385,9 +385,10 @@ fn capture_controls(
     args.insert("allowed", origin);
     args.insert("selector", target.as_deref().unwrap_or_default());
     args.insert("annotated", if target.is_none() { "yes" } else { "no" });
-    let query=view.call_async_javascript_function_future(
-        "if(self.origin!==allowed)return {error:'document changed'};return globalThis.__browserControls.layout(annotated==='yes'?null:selector);",
-        Some(&args.end()),Some(WORLD),None);
+    let query = view.call_async_javascript_function_future(
+        "if (self.origin !== allowed) return {error: 'document changed'};\n         return globalThis.__browserControls.layout(annotated === 'yes' ? null : selector);",
+        Some(&args.end()), Some(WORLD), None,
+    );
     let view = view.clone();
     glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = async {
