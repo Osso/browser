@@ -29,58 +29,33 @@
   };
   // Ownership: climb frameElement.contentDocument up to this top document.
   const reachesTop = (el) => {
-    try {
-      if (!el?.isConnected) return false;
-      let doc = el.ownerDocument;
-      for (let g = 0; doc && g++ < 32;) {
-        if (doc === document) return true;
-        const frame = doc.defaultView?.frameElement;
-        if (!frame || frame.contentDocument !== doc) return false;
-        doc = frame.ownerDocument;
-      }
-      return false;
-    } catch {
-      return false;
-    } // cross-origin frame in the chain
+    if (!el?.isConnected) return false;
+    let doc = el.ownerDocument;
+    while (doc !== document) {
+      const frame = doc.defaultView?.frameElement;
+      if (!frame?.isConnected || frame.contentDocument !== doc) return false;
+      doc = frame.ownerDocument;
+    }
+    return true;
   };
   const lookupRef = (ref) => {
     const el = byRef.get(ref)?.deref?.();
     return el && reachesTop(el) ? el : null;
   };
-  const kids = (n) =>
-    n?.children
-      ? Array.from(n.children)
-      : Array.from(n?.childNodes ?? []).filter((x) => x.nodeType === 1);
-  const innerRoots = (el) => {
-    const roots = [];
-    if (el.shadowRoot) roots.push(el.shadowRoot);
-    if (el.localName === "iframe") {
-      try {
-        if (el.contentDocument) roots.push(el.contentDocument);
-      } catch {
-        /* cross-origin */
-      }
+  const kids = (node) => Array.from(node.children);
+  function eachElement(root, visit) {
+    if (root.nodeType === 1) {
+      visit(root);
+      if (root.shadowRoot) eachElement(root.shadowRoot, visit);
+      if (
+        root.localName === "iframe" &&
+        root.contentDocument &&
+        isVisible(root)
+      )
+        eachElement(root.contentDocument, visit);
     }
-    return roots;
-  };
-  // Depth-first over light DOM, open shadow roots and same-origin frames.
-  const eachElement = (start, cb) => {
-    const seen = new Set();
-    const descend = (node) => {
-      for (const el of kids(node)) {
-        cb(el);
-        for (const r of innerRoots(el))
-          if (!seen.has(r)) (seen.add(r), descend(r));
-        descend(el);
-      }
-    };
-    if (start?.nodeType === 1) {
-      cb(start);
-      for (const r of innerRoots(start))
-        if (!seen.has(r)) (seen.add(r), descend(r));
-      descend(start);
-    } else if (start) (seen.add(start), descend(start));
-  };
+    for (const child of root.children) eachElement(child, visit);
+  }
   // Editable values never contribute text (label or context).
   const isBearing = (el) => {
     const tag = el.localName;
@@ -110,7 +85,13 @@
     return out;
   };
   const rootOf = (el) => el.getRootNode();
-  const byId = (root, id) => root.getElementById(id);
+  const byId = (root, id) => {
+    const el = root.getElementById(id);
+    for (let current = el; current; current = current.parentElement) {
+      if (current.localName === "option" || isBearing(current)) return null;
+    }
+    return el;
+  };
   const roleOf = (el) => {
     const explicit = (el.getAttribute?.("role") || "")
       .trim()
@@ -186,26 +167,24 @@
     const text = clean(textOf(el));
     if (text) return text.slice(0, 500);
     return clean(
-      el.getAttribute?.("placeholder") || el.getAttribute?.("aria-placeholder"),
+      el.getAttribute("title") ||
+        el.getAttribute("placeholder") ||
+        el.getAttribute("aria-placeholder"),
     ).slice(0, 500);
   };
   const isVisible = (el) => {
-    try {
-      if (!el.isConnected) return false;
-      const style = el.ownerDocument?.defaultView?.getComputedStyle?.(el),
-        rect = el.getBoundingClientRect();
-      return (
-        !!style &&
-        style.display !== "none" &&
-        style.visibility !== "hidden" &&
-        style.visibility !== "collapse" &&
-        Number(style.opacity) !== 0 &&
-        rect.width > 0 &&
-        rect.height > 0
-      );
-    } catch {
-      return false;
+    const rect = el.getBoundingClientRect();
+    if (!el.isConnected || !rect.width || !rect.height) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const style = node.ownerDocument.defaultView.getComputedStyle(node);
+      if (
+        style.display === "none" ||
+        style.visibility !== "visible" ||
+        Number(style.opacity) === 0
+      )
+        return false;
     }
+    return true;
   };
   const boundaryOf = (el) => {
     const parts = [];
@@ -219,12 +198,7 @@
         node = host;
         continue;
       }
-      let frame = null;
-      try {
-        frame = root.defaultView?.frameElement;
-      } catch {
-        frame = null;
-      }
+      const frame = root.defaultView?.frameElement;
       if (!frame) break;
       const title = clean(frame.getAttribute?.("title")),
         name = clean(frame.getAttribute?.("name"));
@@ -283,14 +257,6 @@
       row.selector = `#${CSS.escape(el.id)}`;
     return row;
   };
-  const FIELD = new Set([
-    "textbox",
-    "searchbox",
-    "spinbutton",
-    "combobox",
-    "listbox",
-    "slider",
-  ]);
   const collect = (scopeEl) => {
     const idCounts = new Map();
     eachElement(document, (el) => {
@@ -300,7 +266,7 @@
     eachElement(scopeEl ?? document, (el) => {
       if (!isInteractive(el) || !isVisible(el)) return;
       const row = rowFor(el, idCounts);
-      if (row.label || FIELD.has(row.role)) rows.push(row);
+      rows.push(row);
     });
     return rows;
   };

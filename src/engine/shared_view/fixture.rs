@@ -74,7 +74,7 @@ async fn check_readiness(view: &WebView, origin: &str) {
 
 async fn check_snapshots(view: &WebView, origin: &str) {
     use SharedCommand::*;
-    let html = r#"<section><label>Name<input id=name value=secret></label><label>Country<select><option>Italy</option></select></label><ul><li>Item B<button id=edit>Edit</button><textarea>secret</textarea></li></ul></section>"#;
+    let html = r#"<section><label>Name<input id=name value=secret></label><label>Country<select aria-labelledby=chosen><option id=chosen>Italy</option></select></label><ul><li>Item B<button id=edit>Edit</button><textarea>secret</textarea></li></ul><button title=Submit></button><input type=checkbox checked><div style='opacity:0'><button>Invisible</button></div></section>"#;
     let script = format!("document.body.insertAdjacentHTML('beforeend', `{html}`)");
     issue(view, origin, Eval(script)).await.unwrap();
     let snapshot = |diff| Snapshot("section".into(), diff);
@@ -83,6 +83,10 @@ async fn check_snapshots(view: &WebView, origin: &str) {
     let rows: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(rows[0]["label"], "Name");
     assert_eq!(rows[1]["selected"], "Italy");
+    assert_eq!(rows[1]["label"], "Country");
+    assert_eq!(rows[4]["label"], "Submit");
+    assert_eq!(rows[5]["checked"], true);
+    assert_eq!(rows.as_array().unwrap().len(), 6);
     let edit = &rows[2];
     assert!(edit["context"].as_str().unwrap().contains("Item B"));
     let reference = edit["ref"].as_str().unwrap();
