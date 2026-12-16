@@ -285,7 +285,10 @@ async fn compile_filter(
 }
 
 #[cfg(feature = "containers")]
-fn site_filter(containers: &Containers, current: Option<&ContainerId>) -> Option<String> {
+pub(super) fn site_filter(
+    containers: &Containers,
+    current: Option<&ContainerId>,
+) -> Option<String> {
     // Agent tabs keep their identity, so no site needs to be blocked for rerouting.
     if current.is_some_and(|id| id == AGENT_CONTAINER) {
         return None;

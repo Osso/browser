@@ -40,6 +40,39 @@ fn foreign_site_route<'a, 'c>(
     })
 }
 
+/// Every URI an uncommitted load showed. A redirect blocked in WebKit's resource loader
+/// fails with the pre-redirect URL, and load-changed REDIRECTED may not fire. notify::uri
+/// reports the redirect target, but before load-failed WebKit restores the URI of the
+/// committed page, so only the full sequence still holds the target.
+#[derive(Clone)]
+struct ProvisionalUris(Rc<RefCell<Vec<String>>>);
+
+impl ProvisionalUris {
+    fn connect(web_view: &WebView) -> Self {
+        let shown = Self(Rc::default());
+        let state = shown.0.clone();
+        web_view.connect_load_changed(move |_, event| {
+            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+                state.borrow_mut().clear();
+            }
+        });
+        let state = shown.0.clone();
+        web_view.connect_uri_notify(move |view| {
+            if let Some(uri) = view.uri().filter(|uri| !uri.is_empty()) {
+                state.borrow_mut().push(uri.into());
+            }
+        });
+        shown
+    }
+
+    /// The failed URL, then every URI the load showed, for [`foreign_site_route`].
+    fn route_candidates(&self, failed: &str) -> Vec<String> {
+        let mut candidates = vec![failed.to_string()];
+        candidates.append(&mut self.0.borrow_mut());
+        candidates
+    }
+}
+
 impl EngineState {
     pub(super) async fn update_containers(
         &mut self,
@@ -215,27 +248,11 @@ impl EngineState {
 
 impl OpenHooks {
     pub(super) fn connect_site_routes(&self, tab: TabId, web_view: &WebView) {
-        // A redirect blocked in WebKit's resource loader fails with the pre-redirect URL,
-        // and load-changed REDIRECTED may not fire. The view URI still reports the redirect
-        // target, so remember the latest URI the uncommitted load showed.
-        let redirected = Rc::new(RefCell::new(None::<String>));
-        let state = redirected.clone();
-        web_view.connect_load_changed(move |_, event| {
-            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
-                state.take();
-            }
-        });
-        let state = redirected.clone();
-        web_view.connect_uri_notify(move |view| {
-            if let Some(uri) = view.uri().filter(|uri| !uri.is_empty()) {
-                state.replace(Some(uri.into()));
-            }
-        });
+        let shown = ProvisionalUris::connect(web_view);
         let hooks = self.clone();
         web_view.connect_load_failed(move |source, _, url, error| {
-            let redirect = redirected.take();
-            let candidates = [Some(url), redirect.as_deref()];
-            hooks.queue_site_route(tab, source, candidates.into_iter().flatten(), error)
+            let candidates = shown.route_candidates(url);
+            hooks.queue_site_route(tab, source, candidates.iter().map(String::as_str), error)
         });
     }
 
@@ -317,5 +334,101 @@ sites = ["bank.example"]
         // Agent tabs keep their identity even on sites assigned to other containers.
         let agent = ContainerId::from(AGENT_CONTAINER);
         assert_eq!(route(Some(&agent), &redirect), None);
+    }
+
+    /// A tab in the site's container shows a committed page, then loads its own site,
+    /// which redirects to a parent-domain site of another container (auth.groundcover.com
+    /// redirecting to groundcover.com). The blocked redirect must still route.
+    #[test]
+    #[ignore = "requires WPE headless graphics and local networking"]
+    fn blocked_redirect_after_a_committed_page_routes_to_its_site() {
+        use crate::engine::page_context_menu::tests::{fixture_view, wait_for_load};
+        use std::io::{Read, Write};
+        use wpe_webkit::{UserContentFilterStore, UserContentManager};
+        let config = Containers::parse(
+            r#"
+[[container]]
+id = "google"
+name = "Google"
+color = "orange"
+icon = "fingerprint"
+sites = ["auth.localhost"]
+
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["localhost"]
+"#,
+        )
+        .unwrap();
+        let google = ContainerId::from("google");
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut socket in server.incoming().map(Result::unwrap) {
+                let mut request = [0; 4096];
+                let n = socket.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..n]).to_lowercase();
+                let reply = if request.starts_with("get / ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/home\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                };
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        glib::MainContext::default().block_on(async {
+            let cache = tempfile::tempdir().unwrap();
+            let rules = super::super::sessions::site_filter(&config, Some(&google)).unwrap();
+            let filter = UserContentFilterStore::new(cache.path().to_str().unwrap())
+                .save_future("google", &glib::Bytes::from_owned(rules.into_bytes()))
+                .await
+                .unwrap();
+            let manager = UserContentManager::new();
+            manager.add_filter(&filter);
+            let display = fixture_view().wpe_view().unwrap().display().unwrap();
+            let view = WebView::builder()
+                .display(&display)
+                .network_session(&wpe_webkit::NetworkSession::new_ephemeral())
+                .user_content_manager(&manager)
+                .build();
+            let origin = format!("http://auth.localhost:{port}");
+            wait_for_load(&view, || view.load_uri(&format!("{origin}/login"))).await;
+            let shown = ProvisionalUris::connect(&view);
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let tx = std::cell::Cell::new(Some(tx));
+            view.connect_load_failed(move |_, _, url, error| {
+                let candidates = shown.route_candidates(url);
+                let route = foreign_site_route(
+                    &config,
+                    Some(&google),
+                    candidates.iter().map(String::as_str),
+                )
+                .map(|(url, container)| (url.to_string(), container.to_string()));
+                if let Some(tx) = tx.take() {
+                    tx.send((error.matches(BLOCKED_BY_CONTENT_FILTER), route))
+                        .ok();
+                }
+                true
+            });
+            view.load_uri(&format!("{origin}/"));
+            let timeout = glib::timeout_future(std::time::Duration::from_secs(10));
+            let futures::future::Either::Left((Ok(failed), _)) =
+                futures::future::select(rx, timeout).await
+            else {
+                panic!("the redirect was not blocked");
+            };
+            assert_eq!(
+                failed,
+                (
+                    true,
+                    Some((format!("http://localhost:{port}/home"), "work".into()))
+                )
+            );
+        });
     }
 }
