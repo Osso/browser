@@ -187,12 +187,12 @@ mod tests {
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
-    fn timeout_is_editable_persisted_and_defaults_to_sixty_minutes() {
+    fn timeout_is_editable_persisted_and_defaults_to_five_minutes() {
         let profile = tempfile::tempdir().unwrap();
         let path = profile.path().join("prefs.toml");
         let mut prefs = Prefs::load(&path).unwrap();
         let key = "tabs.auto_sleep_minutes";
-        assert_eq!(prefs.int(key), 60);
+        assert_eq!(prefs.int(key), 5);
         prefs.set(key, PrefValue::Int(0)).unwrap();
         assert_eq!(Prefs::load(&path).unwrap().int(key), 0);
         prefs.set(key, PrefValue::Int(12)).unwrap();

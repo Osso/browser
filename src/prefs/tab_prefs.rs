@@ -112,7 +112,7 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
     ),
     integer(
         "tabs.auto_sleep_minutes",
-        60,
+        5,
         0,
         i32::MAX as i64,
         "Minutes before an eligible background tab sleeps. Set 0 to disable.",
