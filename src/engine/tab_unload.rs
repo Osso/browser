@@ -94,7 +94,7 @@ impl EngineState {
             return false;
         };
         let view = &tab.web_view;
-        let busy = view.is_loading() || view.is_playing_audio() || captures_media(view);
+        let busy = view.is_playing_audio() || captures_media(view);
         !busy && !self.is_active_tab(id)
     }
 

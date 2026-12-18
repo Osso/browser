@@ -50,7 +50,9 @@ impl IdleSleepQueue {
 
 impl TabState {
     fn can_auto_sleep(&self, active: bool, pinned: bool) -> bool {
-        let in_use = active || pinned || self.loading || self.playing || self.capturing;
+        // A page load that never finishes (one stalled resource) must not keep a
+        // background tab awake forever, so loading does not protect it.
+        let in_use = active || pinned || self.playing || self.capturing;
         let document = !is_internal_url(&self.url);
         self.can_unload() && document && !in_use
     }
@@ -274,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn protects_active_pinned_busy_native_and_unloaded_tabs_but_not_idle_muted_tabs() {
+    fn protects_active_pinned_busy_native_and_unloaded_tabs_but_not_loading_or_idle_muted_tabs() {
         let mut tab = TabState {
             url: "https://example.test/article".into(),
             ..Default::default()
@@ -283,7 +285,7 @@ mod tests {
         assert!(!tab.can_auto_sleep(true, false));
         assert!(!tab.can_auto_sleep(false, true));
         tab.loading = true;
-        assert!(!tab.can_auto_sleep(false, false));
+        assert!(tab.can_auto_sleep(false, false));
         tab.loading = false;
         tab.playing = true;
         assert!(!tab.can_auto_sleep(false, false));
