@@ -29,6 +29,7 @@ pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod cosmetic;
 mod failed_requests;
+mod file_chooser;
 mod host_root;
 mod inline_favicon;
 mod page_context_menu;
@@ -2568,6 +2569,7 @@ fn connect_signals(
     if !private {
         hooks.connect_site_routes(tab, web_view);
     }
+    file_chooser::connect_file_chooser(web_view, file_chooser::ZENITY);
     let inputs = hooks.view_inputs.clone();
     connect_open_signals(tab, web_view, hooks);
     let tx = events.clone();
