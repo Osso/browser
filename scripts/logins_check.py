@@ -483,13 +483,16 @@ def unlock_real_enpass(seat, binary):
     focus(seat, "browser")
     seat.click(*KEY)
     popup_text(seat, "locked", "Unlock Enpass to see logins")
-    seat.key("Escape")
+    # The picker stays open while Enpass is unlocked in its own window.
     focus(seat, "enpass-gui")
     login = wait_text(seat, "enpass-unlock", "Enpass Vault")
     click_word(seat, login, "password")
     seat.type("audit-fixture")
     seat.key("Return")
     wait_text(seat, "enpass-unlocked", "Test RP Login")
+    focus(seat, "browser")
+    popup_text(seat, "unlocked-return", "Test RP Login", bounds=POPUP)
+    seat.key("Escape")
 
 
 def pairing_code(text):

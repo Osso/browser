@@ -24,8 +24,7 @@ pub(super) struct Logins {
 struct Popup {
     tab: TabId,
     query: u64,
-    password_picker: bool,
-    offers_passkey: bool,
+    inline: Option<InlineLogin>,
     field_bounds: Option<Bounds<Pixels>>,
     content: Content,
 }
@@ -52,6 +51,7 @@ enum Content {
     Loading,
     Accounts(Vec<LoginAccount>),
     Filling,
+    Locked,
     Message(&'static str),
 }
 
@@ -69,9 +69,43 @@ impl Logins {
             popup.receive_accounts(tab, query, result);
         }
     }
+
+    /// Gives an open locked picker a new query for the same tab and inline
+    /// target; the caller sends it. A reply to the earlier query is then dropped.
+    fn requery_locked(&mut self) -> Option<Command> {
+        let command = self.popup.as_mut()?.requery_locked(self.next_query)?;
+        self.next_query += 1;
+        Some(command)
+    }
 }
 
 impl Popup {
+    fn requery_locked(&mut self, query: u64) -> Option<Command> {
+        if !matches!(self.content, Content::Locked) {
+            return None;
+        }
+        self.query = query;
+        self.content = Content::Loading;
+        Some(Command::QueryLogins {
+            tab: self.tab,
+            query,
+            inline: self.inline.clone(),
+        })
+    }
+
+    fn offers_passkey(&self) -> bool {
+        self.inline
+            .as_ref()
+            .is_some_and(InlineLogin::offers_passkey)
+    }
+
+    fn password_picker(&self) -> bool {
+        !self
+            .inline
+            .as_ref()
+            .is_some_and(|target| target.username_only)
+    }
+
     fn window_field_bounds(&self, page_origin: Point<Pixels>) -> Option<Bounds<Pixels>> {
         self.field_bounds.map(|bounds| bounds + page_origin)
     }
@@ -87,7 +121,7 @@ impl Popup {
                 Content::Message("No saved logins for this site")
             }
             LoginList::Accounts(accounts) => Content::Accounts(accounts),
-            LoginList::Locked => Content::Message("Unlock Enpass to see logins"),
+            LoginList::Locked => Content::Locked,
             LoginList::CannotConnect => Content::Message("Cannot connect to Enpass"),
             LoginList::LoadFailed => Content::Message("Cannot load Enpass logins"),
         };
@@ -113,6 +147,15 @@ impl Browser {
             self.focus_content(window, cx);
         }
         self.sync_toolbar(tab, window, cx);
+    }
+
+    /// Enpass is usually unlocked in its own window, so returning to this
+    /// window repeats the non-interactive account lookup of a locked picker.
+    pub(super) fn refresh_locked_logins(&mut self, cx: &mut Context<Self>) {
+        if let Some(query) = self.logins.requery_locked() {
+            self.engine.send(query);
+            cx.notify();
+        }
     }
 
     pub(super) fn toggle_logins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,8 +189,7 @@ impl Browser {
             tab,
             query,
             field_bounds,
-            offers_passkey: inline.as_ref().is_some_and(InlineLogin::offers_passkey),
-            password_picker: !inline.as_ref().is_some_and(|target| target.username_only),
+            inline: inline.clone(),
             content: Content::Loading,
         });
         self.logins.focus.focus(window, cx);
@@ -243,7 +285,7 @@ impl Browser {
             .occlude()
             .child(render_header(popup))
             .when(
-                popup.offers_passkey && !matches!(popup.content, Content::Filling),
+                popup.offers_passkey() && !matches!(popup.content, Content::Filling),
                 |panel| panel.child(render_passkey(popup.query, cx)),
             )
             .child(render_content(popup, cx));
@@ -276,7 +318,7 @@ fn render_header(popup: &Popup) -> Div {
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child("Enpass logins");
-    if popup.password_picker {
+    if popup.password_picker() {
         title.child(format!("Browser code: {}", crate::enpass::picker_code()))
     } else {
         title
@@ -287,6 +329,7 @@ fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
     let message = match &popup.content {
         Content::Loading => "Looking up saved logins…",
         Content::Filling => "Filling login…",
+        Content::Locked => "Unlock Enpass to see logins",
         Content::Message(message) => message,
         Content::Accounts(accounts) => {
             return div()
@@ -324,7 +367,7 @@ fn render_passkey(query: u64, cx: &mut Context<Browser>) -> Button {
                 .logins
                 .popup
                 .as_ref()
-                .filter(|p| p.query == query && p.offers_passkey)
+                .filter(|p| p.query == query && p.offers_passkey())
             else {
                 return;
             };
@@ -383,6 +426,7 @@ fn render_account_text(account: &LoginAccount) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{Content, Popup};
+    use crate::engine::Command;
     use crate::enpass::{LoginAccount, LoginList};
     use gpui_kit::{Bounds, point, px};
 
@@ -390,8 +434,7 @@ mod tests {
         Popup {
             tab: 7,
             query: 3,
-            password_picker: false,
-            offers_passkey: false,
+            inline: None,
             field_bounds: None,
             content: Content::Loading,
         }
@@ -400,8 +443,39 @@ mod tests {
     fn message(popup: &Popup) -> Option<&'static str> {
         match popup.content {
             Content::Message(text) => Some(text),
+            Content::Locked => Some("Unlock Enpass to see logins"),
             _ => None,
         }
+    }
+
+    fn account() -> LoginAccount {
+        LoginAccount {
+            id: "a1".into(),
+            title: "Example".into(),
+            username: "user".into(),
+        }
+    }
+
+    #[test]
+    fn only_a_locked_picker_queries_again_and_shows_only_the_new_reply() {
+        let mut shown = popup();
+        assert!(shown.requery_locked(4).is_none(), "loading picker");
+
+        shown.receive_accounts(7, 3, LoginList::Locked);
+        let Some(Command::QueryLogins {
+            tab: 7,
+            query: 4,
+            inline: None,
+        }) = shown.requery_locked(4)
+        else {
+            panic!("locked picker must query again for its own tab");
+        };
+        assert!(shown.requery_locked(5).is_none(), "lookup in progress");
+
+        shown.receive_accounts(7, 3, LoginList::Locked);
+        shown.receive_accounts(7, 4, LoginList::Accounts(vec![account()]));
+        assert!(matches!(&shown.content, Content::Accounts(list) if list.len() == 1));
+        assert!(shown.requery_locked(5).is_none(), "accounts listed");
     }
 
     #[test]
@@ -421,11 +495,6 @@ mod tests {
 
     #[test]
     fn login_popup_shows_only_replies_to_its_own_tab_and_query() {
-        let account = || LoginAccount {
-            id: "a1".into(),
-            title: "Example".into(),
-            username: "user".into(),
-        };
         let mut shown = popup();
         shown.receive_accounts(7, 2, LoginList::Accounts(vec![account()]));
         shown.receive_accounts(8, 3, LoginList::Accounts(vec![account()]));

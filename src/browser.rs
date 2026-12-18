@@ -456,6 +456,11 @@ impl Browser {
                 this.engine
                     .send(Command::SetWebsiteAppearance(window.appearance()));
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.refresh_locked_logins(cx);
+                }
+            }),
             cx.subscribe_in(&self.toolbar, window, Self::on_toolbar_event),
             #[cfg(feature = "history")]
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
