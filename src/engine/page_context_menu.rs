@@ -231,12 +231,19 @@ pub(super) mod tests {
     "#;
 
     pub(in crate::engine) fn fixture_view() -> WebView {
+        fixture_view_with(&wpe_webkit::UserContentManager::new())
+    }
+
+    pub(in crate::engine) fn fixture_view_with(
+        manager: &wpe_webkit::UserContentManager,
+    ) -> WebView {
         let display: Display =
             unsafe { glib::translate::from_glib_full(wpe_display_headless_new()) };
         DisplayExt::connect(&display).expect("connect headless display");
         let web_view = WebView::builder()
             .display(&display)
             .network_session(&wpe_webkit::NetworkSession::new_ephemeral())
+            .user_content_manager(manager)
             .build();
         let view = web_view.wpe_view().unwrap();
         view.resized(600, 400);

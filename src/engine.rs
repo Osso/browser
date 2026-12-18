@@ -32,6 +32,8 @@ mod failed_requests;
 mod host_root;
 mod inline_favicon;
 mod page_context_menu;
+#[cfg(test)]
+mod passkey_reply_fixture;
 pub use page_context_menu::PageContextMenuRow;
 mod session_history;
 mod sessions;
@@ -594,12 +596,25 @@ fn bound_enpass_bridge() -> String {
         globalThis.__enpassBind = resolve;
         if (globalThis.__enpassDocument) resolve();
     });
+    // A passkey result can take longer than WebKit keeps a script-message
+    // reply intact, so the native side acknowledges at once and delivers
+    // the result here; a tagged acknowledgement is itself the result.
+    const results = new Map();
+    globalThis.__enpassReply = (document, id, reply) => {
+        if (document === globalThis.__enpassDocument) results.get(id)?.(reply);
+    };
     const window = {webkit: {messageHandlers: {enpass: {
         postMessage: async message => {
             await binding;
-            return handler.postMessage({
-                ...message, document_id: globalThis.__enpassDocument,
-            });
+            const bound = {...message, document_id: globalThis.__enpassDocument};
+            if (message.type !== "passkey") return handler.postMessage(bound);
+            const result = new Promise(resolve => results.set(message.id, resolve));
+            try {
+                const ack = await handler.postMessage(bound);
+                return ack?.type === undefined ? await result : ack;
+            } finally {
+                results.delete(message.id);
+            }
         },
     }}}};
 "#;
@@ -1042,10 +1057,11 @@ fn route_passkey_message(
             page,
             conditional,
         } => {
+            respond(serde_json::json!({}));
             let request = WaitingPasskey {
+                respond: deliver_passkey_result(&view, message.document_id, &id),
                 id,
                 page: *page,
-                respond,
             };
             if conditional {
                 state.borrow_mut().defer_passkey(request, &view);
@@ -1069,6 +1085,34 @@ fn route_passkey_message(
             respond(serde_json::json!({}));
         }
     }
+}
+
+/// WebKit extracts a script-message reply with its shared deserialization
+/// context, which it replaces after 10 s idle; a reply object built in the
+/// old context then reaches the page empty. Passkey results can wait on the
+/// user for longer, so they go to the document's isolated-world bridge.
+fn deliver_passkey_result(view: &WebView, document: String, id: &str) -> PasskeyResponder {
+    let view = view.downgrade();
+    let target = format!(
+        "{}, {}",
+        serde_json::Value::String(document),
+        serde_json::Value::String(id.to_owned())
+    );
+    Box::new(move |result| {
+        let Some(view) = view.upgrade() else { return };
+        let source = format!("globalThis.__enpassReply?.({target}, {result}); void 0;");
+        view.evaluate_javascript(
+            &source,
+            Some(ENPASS_WORLD),
+            None,
+            gio::Cancellable::NONE,
+            |outcome| {
+                if let Err(error) = outcome {
+                    log::warn!("Enpass passkey result delivery: {error}");
+                }
+            },
+        );
+    })
 }
 
 fn matches_document(state: &ViewPasskeyState, view: &WebView, origin: &str) -> bool {
