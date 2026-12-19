@@ -1,5 +1,7 @@
 //! Wake a background target without mapping its surface or changing the active tab.
-use super::{ENPASS_WORLD, EngineState, EngineTab, LoginBinding, TabId, ViewPasskeys, shared_view};
+use super::{
+    ENPASS_WORLD, EngineState, LoginBinding, TabId, ViewPasskeyState, ViewPasskeys, shared_view,
+};
 use crate::{
     enpass,
     shared_tab::{CliCaller, SharedCommand},
@@ -101,7 +103,15 @@ impl EngineState {
         } = command
         {
             if let Some(caller) = caller {
-                start_agent_fill(tab, entry, origin, username, caller, reply);
+                start_agent_fill(
+                    tab,
+                    &entry.web_view,
+                    &entry.passkeys,
+                    origin,
+                    username,
+                    caller,
+                    reply,
+                );
             } else {
                 let _ = reply.try_send(Err("unavailable".into()));
             }
@@ -141,14 +151,13 @@ pub(super) fn dispatch_when_ready(
 
 fn start_agent_fill(
     tab: TabId,
-    entry: &EngineTab,
+    view: &WebView,
+    state: &ViewPasskeyState,
     origin: String,
     username: String,
     caller: CliCaller,
     reply: CliReply,
 ) {
-    let view = &entry.web_view;
-    let state = &entry.passkeys;
     let mut current = state.borrow_mut();
     let binding = current
         .login_binding(view)
@@ -291,6 +300,93 @@ impl AgentFill {
 mod tests {
     use super::*;
     use std::net::Shutdown;
+
+    #[test]
+    #[ignore = "requires headless WPE and a fresh isolated XDG_STATE_HOME"]
+    fn agent_fill_cancels_on_same_origin_navigation() {
+        use crate::engine::{
+            connect_enpass, enpass_content_manager,
+            page_context_menu::tests::{fixture_view_with, wait_for_load},
+        };
+        use std::{
+            io::Read,
+            os::unix::net::{UnixListener, UnixStream},
+            path::PathBuf,
+        };
+        let dir = PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("enpass-gui");
+        std::fs::create_dir(&dir).expect("use a fresh XDG_STATE_HOME");
+        let listener = UnixListener::bind(dir.join("socket")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (client, socket) = UnixStream::pair().unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        glib::MainContext::default().block_on(async {
+            let view = fixture_view_with(&enpass_content_manager());
+            let (events, _events) = futures::channel::mpsc::unbounded();
+            let state = connect_enpass(7, &view, &Default::default(), &events, false);
+            let load = || {
+                view.load_html(
+                    "<form><input type=password></form>",
+                    Some("http://localhost/"),
+                )
+            };
+            wait_for_load(&view, load).await;
+            let binding = state.borrow().login_binding(&view).unwrap();
+            let start = |origin: &str| {
+                start_agent_fill(
+                    7,
+                    &view,
+                    &state,
+                    origin.into(),
+                    "fixture".into(),
+                    CliCaller::fixture(&socket),
+                    tx.clone(),
+                )
+            };
+            start("http://localhost:8181");
+            assert_eq!(rx.try_recv().unwrap().unwrap_err(), "unavailable");
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            start(&binding.origin);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut provider = loop {
+                match listener.accept() {
+                    Ok((conn, _)) => break conn,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "no Enpass preflight request");
+                        glib::timeout_future(Duration::from_millis(10)).await;
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            wait_for_load(&view, load).await;
+            let next = state.borrow().login_binding(&view).unwrap();
+            assert_eq!(next.origin, binding.origin);
+            assert_ne!(next.document, binding.document);
+            assert_eq!(rx.try_recv().unwrap().unwrap_err(), "unavailable");
+            provider
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut frame = Vec::new();
+            provider.read_to_end(&mut frame).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
+            assert_eq!(request["type"], "agent_fill_v2");
+            assert_eq!(request["document"], binding.document);
+            assert_eq!(request["origin"], binding.origin);
+            assert!(
+                view.evaluate_javascript_future(
+                    "document.querySelector('input').value === ''",
+                    None,
+                    None
+                )
+                .await
+                .unwrap()
+                .to_boolean()
+            );
+        });
+    }
 
     #[test]
     fn agent_fill_monitor_waits_for_full_close_and_cancels_before_timeout() {
