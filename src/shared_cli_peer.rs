@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::MetadataExt, net::UnixStream};
 
-pub(crate) struct CliCaller {
+pub struct CliCaller {
     stream: UnixStream,
     pub(crate) identity: CliIdentity,
     pidfd: File,
