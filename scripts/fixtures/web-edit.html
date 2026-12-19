@@ -9,10 +9,10 @@
 </style>
 <h1>Web edit probe</h1>
 <script>
-  const mode = new URLSearchParams(location.search).get('case');
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('case');
   const field = document.createElement(mode === 'button-copy' ? 'button' :
       mode === 'keyboard' ? 'textarea' : 'input');
-  let copyResult = null;
   field.id = 'field';
   field.setAttribute('aria-label', 'Editing field');
   if (mode === 'copy' || mode === 'canceled-copy') {
@@ -22,28 +22,40 @@
       report(e);
     });
   }
+  async function writeCopyToken(token) {
+    try {
+      await navigator.clipboard.writeText(token);
+      return 'copied';
+    } catch (error) {
+      return error.name;
+    }
+  }
+  function postForgedCopy() {
+    const handler = window.webkit?.messageHandlers?.browserCopy;
+    if (typeof handler?.postMessage !== 'function') return 'unavailable';
+    handler.postMessage('forged');
+    return 'posted';
+  }
   if (mode === 'button-copy') {
+    const tokens = params.getAll('token');
     field.textContent = 'Copy text';
     field.addEventListener('click', async e => {
-      try {
-        await navigator.clipboard.writeText('Website copy sample');
-        copyResult = 'copied';
-      } catch (error) {
-        copyResult = error.name;
-      }
-      report(e);
+      const copyToken = tokens.shift();
+      const copyResult = await writeCopyToken(copyToken);
+      const forgedCopy = e.isTrusted ? null : postForgedCopy();
+      report(e, {copyToken, copyResult, forgedCopy});
     });
   }
   document.body.append(field);
   const events = [];
-  function report(e) {
+  function report(e, details) {
     if (e) {
       events.push({type: e.type, trusted: e.isTrusted, prevented: e.defaultPrevented,
                    key: e.key, ctrl: e.ctrlKey, inputType: e.inputType,
-                   clipboard: e.clipboardData?.getData('text/plain')});
+                   clipboard: e.clipboardData?.getData('text/plain'), ...details});
     }
     fetch('/web-edit-state', {method: 'POST', body: JSON.stringify({
-      mode, events, value: field.value, copyResult, focused: document.activeElement === field
+      mode, events, value: field.value, focused: document.activeElement === field
     })});
   }
   field.addEventListener('contextmenu', e => {
@@ -58,6 +70,10 @@
       report(e);
     });
   }
-  report();
+  if (mode === 'button-copy') {
+    field.click();
+  } else {
+    report();
+  }
 </script>
 </html>

@@ -1,6 +1,6 @@
 """Check real webpage copy, paste and context menus on an isolated Wayland seat.
 
-Run: python scripts/web_edit_check.py OUT [--binary target/release/browser]
+Run: python scripts/web_edit_check.py OUT [--binary PATH] [--renderer pixman]
 Requires the existing browser binary, debug vpointer example and wl-clipboard.
 Each case uses a fresh profile, synthetic clipboard, and local HTML fixture.
 """
@@ -12,6 +12,8 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlencode
+from uuid import uuid4
 
 from layout import PAGE_X, SCREEN_HEIGHT, SCREEN_WIDTH, page_point
 from links_check import navigate
@@ -77,15 +79,7 @@ def clipboard(seat, text):
                     raise RuntimeError(
                         f"wl-copy exited {owner.returncode}; see clipboard.log"
                     )
-                result = subprocess.run(
-                    ["wl-paste", "--no-newline"],
-                    env=env,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                )
-                return result.returncode == 0 and result.stdout == text
+                return clipboard_matches(seat, text)
 
             wait_for(offered, "exact private clipboard content")
             yield
@@ -95,10 +89,10 @@ def clipboard(seat, text):
                 owner.wait(timeout=3)
 
 
-def event(state, kind, **fields):
+def event(state, kind, *, trusted=True, **fields):
     return any(
         e["type"] == kind
-        and e["trusted"]
+        and e["trusted"] == trusted
         and all(e.get(key) == value for key, value in fields.items())
         for e in state.get("events", [])
     )
@@ -173,19 +167,46 @@ def check_copy_case(seat, mode, text, state):
         assert clipboard_matches(seat, expected), "system clipboard changed after paste"
 
 
-def check_button_copy(seat, text, state):
-    with clipboard(seat, UNRELATED_CLIPBOARD):
-        seat.click(*FIELD)
-        wait_for(lambda: event(state(), "click"), "trusted button click")
-        assert state().get("copyResult") == "copied", state()
-        wait_for(lambda: clipboard_matches(seat, text), "exact system clipboard")
+def require_unchanged_clipboard(seat, marker):
+    # Allow time for asynchronous delivery after the fixture reports both attempts.
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        assert clipboard_matches(seat, marker), (
+            "programmatic click or forged message changed the private clipboard"
+        )
+        time.sleep(0.15)
+
+
+def check_button_copy(seat, url, text, state):
+    nonce = uuid4().hex
+    programmatic, first, retry = (
+        f"{text} {nonce} {attempt}" for attempt in ("programmatic", "first", "retry")
+    )
+    query = urlencode({"token": (programmatic, first, retry)}, doseq=True)
+    marker = f"Prior clipboard {nonce} programmatic"
+    with clipboard(seat, marker):
+        navigate(seat, f"{url}&{query}")
+        wait_for(
+            lambda: event(state(), "click", trusted=False, copyToken=programmatic),
+            "untrusted programmatic click and forged message probe",
+        )
+        require_unchanged_clipboard(seat, marker)
+
+    for attempt, token in (("first", first), ("retry", retry)):
+        with clipboard(seat, f"Prior clipboard {nonce} {attempt}"):
+            seat.click(*FIELD)
+            wait_for(
+                lambda: event(state(), "click", copyToken=token, copyResult="copied"),
+                f"trusted {attempt} click completed its clipboard write",
+            )
+            wait_for(
+                lambda: clipboard_matches(seat, token),
+                f"exact private clipboard text after {attempt} click",
+            )
 
 
 def check_case(seat, mode, text, state):
     wait_for(lambda: state(), "fixture reports initial state")
-    if mode == "button-copy":
-        check_button_copy(seat, text, state)
-        return
     seat.click(*FIELD)
     wait_for(lambda: state().get("focused"), "editing field has DOM focus")
     if mode in ("copy", "canceled-copy"):
@@ -235,7 +256,7 @@ def check_case(seat, mode, text, state):
         )
 
 
-def run_case(binary, out, server, mode, text):
+def run_case(binary, out, server, mode, text, renderer):
     out.mkdir()
     home = out / "home"
     home.mkdir()
@@ -245,13 +266,17 @@ def run_case(binary, out, server, mode, text):
             return server.states.get(mode, {})
 
     try:
-        with Seat([str(binary)], out, scale=1, env={"HOME": str(home)}) as seat:
+        with Seat(
+            [str(binary)], out, renderer=renderer, scale=1, env={"HOME": str(home)}
+        ) as seat:
             seat.wait_for_window("browser")
-            navigate(
-                seat, f"http://127.0.0.1:{server.server_port}/web-edit.html?case={mode}"
-            )
+            url = f"http://127.0.0.1:{server.server_port}/web-edit.html?case={mode}"
             try:
-                check_case(seat, mode, text, state)
+                if mode == "button-copy":
+                    check_button_copy(seat, url, text, state)
+                else:
+                    navigate(seat, url)
+                    check_case(seat, mode, text, state)
             finally:
                 seat.screenshot("final")
     finally:
@@ -262,9 +287,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
-    parser.add_argument(
-        "--case", choices=CASES, help="button-copy is an explicit known-gap probe"
-    )
+    parser.add_argument("--case", choices=CASES)
+    parser.add_argument("--renderer", choices=("gles2", "pixman"), default="gles2")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -277,10 +301,10 @@ def main():
         for mode, text in CASES.items():
             if args.case and mode != args.case:
                 continue
-            if not args.case and mode == "button-copy":
-                continue
             try:
-                run_case(args.binary.resolve(), out / mode, server, mode, text)
+                run_case(
+                    args.binary.resolve(), out / mode, server, mode, text, args.renderer
+                )
             except (
                 AssertionError,
                 RuntimeError,
