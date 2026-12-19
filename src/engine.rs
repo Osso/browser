@@ -3327,8 +3327,9 @@ mod tests {
     #[test]
     #[ignore = "requires WPE headless graphics"]
     fn address_fill_matches_mistral_controls_and_consumes_one_click() {
+        use futures::StreamExt as _;
         use page_context_menu::tests::{fixture_view_with, wait_for_load};
-        const FORM: &str = r#"<!doctype html><form>
+        const FORM: &str = r#"<!doctype html><style>body{margin:0}input{box-sizing:border-box;width:260px;height:40px}</style><form>
             <input name=address_line1><input name=city><input name=zipcode>
             <label for=c>Country</label><button type=button id=c role=combobox>Country</button>
             <select><option value=CA>Canada</option><option value=US>United States</option></select>
@@ -3338,18 +3339,55 @@ mod tests {
         const ADDRESS: &str = r#"{"street":"1 Test St","city":"Austin","postalCode":"78701","state":"Texas","country":"US"}"#;
         glib::MainContext::default().block_on(async {
             let view = fixture_view_with(&enpass_content_manager());
-            let (events, _rx) = unbounded();
+            let (events, rx) = unbounded();
             let state = connect_enpass(1, &view, &Default::default(), &events, true);
             wait_for_load(&view, || view.load_html(FORM, Some("http://localhost/"))).await;
             let binding = state.borrow().login_binding(&view).unwrap();
-            view.evaluate_javascript_future(
-                "const street = document.querySelector('input'); street.focus(); globalThis.__enpassFillAddress = {request:'new', fill:__enpassAddressTarget(street)}; void 0;",
-                Some(ENPASS_WORLD), None).await.unwrap();
+            view.evaluate_javascript_future("document.querySelector('input').focus()", None, None)
+                .await
+                .unwrap();
+            for pressed in [true, false] {
+                dispatch_input(
+                    &view.wpe_view().unwrap(),
+                    PageInput::PointerButton {
+                        pressed,
+                        button: 1,
+                        x: 240.,
+                        y: 20.,
+                        count: 1,
+                        modifiers: 0,
+                    },
+                );
+            }
+            let timeout = glib::timeout_future(std::time::Duration::from_secs(3));
+            let mut clicks = rx.filter_map(|event| {
+                futures::future::ready(match event {
+                    Event::OpenInlineLogins { target, .. } => Some(target),
+                    _ => None,
+                })
+            });
+            let futures::future::Either::Left((Some(target), _)) =
+                futures::future::select(clicks.next(), timeout).await
+            else {
+                panic!("no native address picker after trusted click");
+            };
+            assert_eq!(target.document, binding.document);
+            let request = target.address_request.unwrap();
             assert!(!evaluate_address_fill(&view, &binding, "old", ADDRESS).await);
-            assert!(evaluate_address_fill(&view, &binding, "new", ADDRESS).await);
-            assert!(!evaluate_address_fill(&view, &binding, "new", ADDRESS).await);
-            let fields = view.evaluate_javascript_future("Array.from(document.querySelectorAll('input,select'), el => el.value)", None, None).await.unwrap();
-            assert_eq!(fields.to_json(0).unwrap().as_str(), r#"["1 Test St","Austin","78701","US","Texas",""]"#);
+            assert!(evaluate_address_fill(&view, &binding, &request, ADDRESS).await);
+            assert!(!evaluate_address_fill(&view, &binding, &request, ADDRESS).await);
+            let fields = view
+                .evaluate_javascript_future(
+                    "Array.from(document.querySelectorAll('input,select'), el => el.value)",
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                fields.to_json(0).unwrap().as_str(),
+                r#"["1 Test St","Austin","78701","US","Texas",""]"#
+            );
         });
     }
 
