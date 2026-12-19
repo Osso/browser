@@ -344,7 +344,7 @@ fn render_header(popup: &Popup) -> Div {
 
 fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
     let message = match &popup.content {
-        Content::Loading if popup.address_picker() => "Choose an identity in Enpass",
+        Content::Loading if popup.address_picker() => "Waiting for Enpass…",
         Content::Loading => "Looking up saved logins…",
         Content::Filling => "Filling login…",
         Content::Locked => "Unlock Enpass to see logins",

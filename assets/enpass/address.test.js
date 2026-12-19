@@ -126,12 +126,13 @@ function assertFilled(control, value) {
   assert.deepEqual(control.events, [['input', value, true], ['change', value, true]]);
 }
 
-test('fills only the original form address after manual selection', async () => {
+test('fills only the original form when Enpass returns an address directly', async () => {
   const { doc, street, city, zip, gift, otherStreet, country, state, unrelated, target } = page();
   rejectInstanceSetter(street, 'value');
   rejectInstanceSetter(country, 'selectedIndex');
   gift.value = 'GIFT-123';
   const fill = target(street);
+  assert.equal(street.value, '');
   assert.deepEqual(street.events, []);
   city.value = 'Typed city';
   doc.activeElement = gift;

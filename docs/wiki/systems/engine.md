@@ -290,10 +290,10 @@ On a trusted click, `inline.js` captures the exact form controls and sends
 `open_logins` with an `address_request` ID. The active desktop tab can request
 manual fill even in the Agent container. The `automatic` flag only controls
 automatic password fill. The native
-**Enpass address** popup shows the Browser code and **Choose an identity in
-Enpass**. The engine sends `picker_address` with the committed origin, document
+**Enpass address** popup shows the Browser code and **Waiting for Enpass…**. The engine sends `picker_address` with the committed origin, document
 ID and Browser code instead of looking up logins. The request ID stays in the
-browser; Enpass handles identity selection.
+browser. Paired Enpass can return a single address directly or prompt for
+setup or selection. Browser processes the same reply in either case.
 
 The engine forwards only the five address strings to the isolated world. It
 checks the origin, document ID and request ID, then consumes the captured target
