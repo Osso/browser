@@ -75,32 +75,34 @@
     return true;
   }
 
-  function bindAddressFill(form, controls) {
-    function hasOriginalControls() {
-      const isOriginalDocument = document === doc && form.ownerDocument === doc;
-      if (!isOriginalDocument || !form.isConnected) return false;
-      return [...controls.values()].every(control => control.form === form && form.contains(control));
-    }
+  function hasOriginalControls(form, controls) {
+    const isOriginalDocument = document === doc && form.ownerDocument === doc;
+    if (!isOriginalDocument || !form.isConnected) return false;
+    return [...controls.values()].every(control => control.form === form && form.contains(control));
+  }
 
-    return async function fillAddress(address) {
-      if (address === null || typeof address !== "object") return false;
-      const matchesOriginalKeys = [...controls].every(([key, control]) => readAddressKey(control) === key);
-      if (!matchesOriginalKeys || !hasOriginalControls()) return false;
-      let filled = false;
-      for (const key of fillOrder) {
-        const control = controls.get(key);
-        const value = address[key];
-        if (!control || typeof value !== "string" || !value.trim()) continue;
-        if (readAddressKey(control) !== key || !hasOriginalControls()) return false;
-        if (!writeAddressValue(control, value)) continue;
-        control.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-        if (!hasOriginalControls()) return false;
-        control.dispatchEvent(new Event("change", { bubbles: true }));
-        filled = true;
-        if (key === "country") await Promise.resolve();
-      }
-      return filled && hasOriginalControls();
-    };
+  function readAddressValues(address, controls) {
+    const keys = fillOrder.filter(key => controls.has(key));
+    return keys.map(key => [key, address[key]])
+      .filter(([, value]) => typeof value === "string" && value.trim());
+  }
+
+  async function fillAddress(form, controls, address) {
+    if (address === null || typeof address !== "object") return false;
+    const matchesOriginalKeys = [...controls].every(([key, control]) => readAddressKey(control) === key);
+    if (!matchesOriginalKeys || !hasOriginalControls(form, controls)) return false;
+    let filled = false;
+    for (const [key, value] of readAddressValues(address, controls)) {
+      const control = controls.get(key);
+      if (readAddressKey(control) !== key || !hasOriginalControls(form, controls)) return false;
+      if (!writeAddressValue(control, value)) continue;
+      control.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      if (!hasOriginalControls(form, controls)) return false;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      filled = true;
+      if (key === "country") await Promise.resolve();
+    }
+    return filled && hasOriginalControls(form, controls);
   }
 
   globalThis.__enpassAddressTarget = function addressTarget(input) {
@@ -109,6 +111,6 @@
     if (!form?.isConnected || form.ownerDocument !== doc || !isWritable(input)) return null;
     const controls = findAddressControls(form);
     if (controls?.get(readAddressKey(input)) !== input) return null;
-    return bindAddressFill(form, controls);
+    return fillAddress.bind(null, form, controls);
   };
 }
