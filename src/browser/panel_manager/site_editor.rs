@@ -3,11 +3,13 @@
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
+use crate::browser::style::{self, scaled_px};
 use crate::colors::ContainerColor;
 #[cfg(feature = "containers")]
 use crate::containers::ContainerId;
@@ -22,6 +24,8 @@ pub(in crate::browser) struct SiteEditor {
     saved_pattern: Option<String>,
     #[cfg(feature = "containers")]
     container: Option<ContainerId>,
+    #[cfg(feature = "containers")]
+    saved_container: Option<ContainerId>,
     panel: Option<PanelId>,
     top_level_only: bool,
     error: Option<String>,
@@ -81,6 +85,8 @@ impl Browser {
             url_pattern,
             saved_pattern,
             #[cfg(feature = "containers")]
+            saved_container: container.clone(),
+            #[cfg(feature = "containers")]
             container,
             panel,
             top_level_only,
@@ -99,60 +105,48 @@ impl Browser {
             Some((panel.id, rule.clone()))
         })
     }
-    fn save_site_rule(
-        &mut self,
-        #[cfg(feature = "containers")] move_rule: bool,
-        #[cfg(not(feature = "containers"))] _move_rule: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn save_site_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(PanelPopup::Site(mut editor)) = self.panel_popup.take() else {
             return;
         };
-        #[cfg(not(feature = "containers"))]
-        let move_rule = true;
-        let result = if move_rule {
-            self.save_site_panel_rule(&mut editor, cx)
-        } else {
-            #[cfg(feature = "containers")]
-            {
-                let mut config = (*self.containers).clone();
-                config
-                    .set_site(&editor.host, editor.container.as_deref())
-                    .and_then(|_| self.persist_containers(config, cx))
+        match self.save_site_rules(&editor, cx) {
+            Ok(()) => self.apply_saved_site_rules(&editor, window, cx),
+            Err(error) => {
+                editor.error = Some(error);
+                self.panel_popup = Some(PanelPopup::Site(editor));
             }
-            #[cfg(not(feature = "containers"))]
-            {
-                Err("containers are disabled".into())
-            }
-        };
-        if result.is_ok() {
-            self.apply_saved_site_rule(&editor, move_rule, window, cx);
         }
-        editor.error = result.err();
-        self.panel_popup = Some(PanelPopup::Site(editor));
         self.focus_content(window, cx);
         cx.notify();
     }
-    fn apply_saved_site_rule(
+    fn save_site_rules(
         &mut self,
         editor: &SiteEditor,
-        move_rule: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        #[cfg(feature = "containers")]
+        if editor.container != editor.saved_container {
+            let mut config = (*self.containers).clone();
+            config.set_site(&editor.host, editor.container.as_deref())?;
+            self.persist_containers(config, cx)?;
+        }
+        self.save_site_panel_rule(editor, cx)
+    }
+    fn apply_saved_site_rules(
+        &mut self,
+        editor: &SiteEditor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if move_rule {
-            self.route_tab_to_panel(editor.tab, window, cx);
-        } else {
-            #[cfg(feature = "containers")]
-            if let Some(container) = editor.container.clone() {
-                self.reopen_menu_tabs(&[editor.tab], Some(container), window, cx);
-            }
-            #[cfg(not(feature = "containers"))]
-            let _ = window;
+        self.route_tab_to_panel(editor.tab, window, cx);
+        #[cfg(feature = "containers")]
+        if editor.container != editor.saved_container
+            && let Some(container) = editor.container.clone()
+        {
+            self.reopen_menu_tabs(&[editor.tab], Some(container), window, cx);
         }
     }
-    fn save_site_panel_rule(&self, editor: &mut SiteEditor, cx: &App) -> Result<(), String> {
+    fn save_site_panel_rule(&self, editor: &SiteEditor, cx: &App) -> Result<(), String> {
         let mut layout = self.panel_layout();
         let draft = editor.url_pattern.read(cx).value();
         let pattern = draft.trim();
@@ -176,73 +170,87 @@ impl Browser {
             }
             layout.update(panel);
         }
-        self.prefs.borrow_mut().save_panel_layout(layout)?;
-        editor.saved_pattern = editor.panel.map(|_| pattern);
-        Ok(())
+        self.prefs.borrow_mut().save_panel_layout(layout)
     }
     pub(super) fn render_site_editor(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
-        let form = v_flex()
-            .gap_1()
-            .child(heading("Site settings"))
-            .child(editor.host.clone());
+        let form = v_flex().gap_2().child(
+            v_flex()
+                .child(heading("Site settings"))
+                .child(field_label_owned(editor.host.clone())),
+        );
         #[cfg(feature = "containers")]
-        let form = form.child(self.render_site_reopen_form(editor, cx));
-        form.child(self.render_site_panel_form(editor, cx))
+        let form = form.child(self.render_site_container_choices(editor, cx));
+        form.child(self.render_site_panel_choices(editor, cx))
             .children(editor.error.as_deref().map(error_text))
-            .child(cancel_button(cx))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_1()
+                    .child(cancel_button(cx))
+                    .child(
+                        popup_button("save-site", "Save")
+                            .border_1()
+                            .border_color(style::accent())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.save_site_editor(window, cx)
+                                }),
+                            ),
+                    ),
+            )
     }
     #[cfg(feature = "containers")]
-    fn render_site_reopen_form(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
-        let entry = editor
-            .container
-            .as_deref()
-            .and_then(|id| self.containers.find(id));
-        let container = entry.map_or("No reopen rule", |entry| entry.name.as_str());
+    fn render_site_container_choices(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
+        let choices = std::iter::once((None, "None".to_owned())).chain(
+            self.ordered_containers()
+                .into_iter()
+                .map(|item| (Some(item.id.clone()), item.name.clone())),
+        );
         v_flex()
-            .gap_1()
-            .child(field_label("Reopen matching pages in"))
-            .child(
-                popup_button("site-container", container.to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_site_container(cx))),
-            )
-            .child(
-                popup_button("save-site-reopen", "Save reopen rule").on_click(
-                    cx.listener(|this, _, window, cx| this.save_site_rule(false, window, cx)),
-                ),
-            )
-    }
-    fn render_site_panel_form(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
-        let prefs = self.prefs.borrow();
-        let panel = editor.panel.and_then(|id| prefs.panel_layout().find(id));
-        let panel = panel.map_or("No move rule", |panel| panel.name.as_str());
-        v_flex()
-            .gap_1()
-            .child(field_label("Move URL pattern"))
-            .child(Input::new(&editor.url_pattern).small())
-            .child(field_label(
-                "Text or /regexp/. Leave blank to match this host.",
-            ))
-            .child(field_label("Move matching tabs to"))
-            .child(
-                popup_button("site-panel", panel.to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_site_panel(cx))),
-            )
-            .child(
-                popup_button(
-                    "site-roots-only",
-                    if editor.top_level_only {
-                        "Root tabs only"
-                    } else {
-                        "All matching tabs"
+            .child(heading("Open in container"))
+            .children(choices.enumerate().map(|(index, (id, name))| {
+                let selected = editor.container == id;
+                choice_row(("site-container", index), name, selected).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if let Some(PanelPopup::Site(editor)) = &mut this.panel_popup {
+                            editor.container = id.clone();
+                            cx.notify();
+                        }
                     },
+                ))
+            }))
+    }
+    fn render_site_panel_choices(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
+        let prefs = self.prefs.borrow();
+        let choices = std::iter::once((None, "None".to_owned())).chain(
+            prefs
+                .panel_layout()
+                .panels()
+                .iter()
+                .map(|panel| (Some(panel.id), panel.name.clone())),
+        );
+        let rows = choices.enumerate().map(|(index, (id, name))| {
+            choice_row(("site-panel", index), name, editor.panel == id).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(PanelPopup::Site(editor)) = &mut this.panel_popup {
+                        editor.panel = id;
+                        cx.notify();
+                    }
+                },
+            ))
+        });
+        v_flex()
+            .child(heading("Move tabs to panel"))
+            .children(rows)
+            .when(editor.panel.is_some(), |list| {
+                list.child(
+                    check_row("site-roots-only", "Only root tabs", editor.top_level_only)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_site_top_level(cx))),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_site_top_level(cx))),
-            )
-            .child(
-                popup_button("save-site-move", "Save panel rule").on_click(
-                    cx.listener(|this, _, window, cx| this.save_site_rule(true, window, cx)),
-                ),
-            )
+                .child(field_label("URL pattern (optional)"))
+                .child(Input::new(&editor.url_pattern).small())
+                .child(field_label("Text or /regexp/. Blank matches this site."))
+            })
     }
     fn toggle_site_top_level(&mut self, cx: &mut Context<Self>) {
         if let Some(PanelPopup::Site(editor)) = &mut self.panel_popup {
@@ -250,25 +258,36 @@ impl Browser {
             cx.notify();
         }
     }
-    fn cycle_site_panel(&mut self, cx: &mut Context<Self>) {
-        let panels = self.panel_ids();
-        if let Some(PanelPopup::Site(editor)) = &mut self.panel_popup {
-            editor.panel = next_item(&panels, editor.panel.as_ref()).copied();
-            cx.notify();
-        }
-    }
-    #[cfg(feature = "containers")]
-    fn cycle_site_container(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self
-            .ordered_containers()
-            .iter()
-            .map(|item| item.id.clone())
-            .collect();
-        if let Some(PanelPopup::Site(editor)) = &mut self.panel_popup {
-            editor.container = next_item(&ids, editor.container.as_ref()).cloned();
-            cx.notify();
-        }
-    }
+}
+
+/// One option in a single-choice list: a round mark, filled when selected.
+fn choice_row(id: impl Into<ElementId>, label: String, selected: bool) -> Stateful<Div> {
+    let mark = div()
+        .size(scaled_px(14.))
+        .flex_none()
+        .rounded_full()
+        .border_1()
+        .border_color(style::accent())
+        .when(selected, |mark| mark.bg(style::accent()));
+    popup_button(id, "")
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(mark)
+        .child(label)
+}
+
+fn check_row(id: &'static str, label: &'static str, checked: bool) -> Stateful<Div> {
+    popup_button(id, "")
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(crate::browser::config_page::checkbox_mark(checked))
+        .child(label)
+}
+
+fn field_label_owned(label: String) -> Div {
+    div().text_size(scaled_px(12.)).child(label)
 }
 
 pub(super) fn next_item<'a, T: PartialEq>(items: &'a [T], current: Option<&T>) -> Option<&'a T> {

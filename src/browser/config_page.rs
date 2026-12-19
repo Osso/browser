@@ -533,7 +533,7 @@ fn config_input(
         })
 }
 
-fn checkbox_mark(checked: bool) -> Div {
+pub(in crate::browser) fn checkbox_mark(checked: bool) -> Div {
     div()
         .size(scaled_px(16.))
         .flex_none()
