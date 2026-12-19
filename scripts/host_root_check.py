@@ -13,16 +13,13 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from layout import ROOT
+from layout import ROOT, seat_px
 from private_windows_check import wait_closed, window_id
 from seat import executable_path, is_unused_tmp_directory
 from shared_certificates_check import page_text, start
 from site_connection_check import POPUP, REJECTED, TITLE, make_certificate, serve_page
 from tab_menu_check import text_positions
 from windows_check import close, focus
-
-CONFIRM = "Trust this certificate"
-
 
 def openssl(directory, *args):
     subprocess.run(
@@ -84,11 +81,12 @@ def trust(check, directory, cert):
         check.click_site()
         check.popup(TITLE, REJECTED, "localhost", "fingerprint")
         image = check.seat.screenshot("trust-popup")
-        left, top, right, bottom = POPUP
-        box = (left, top, right - left, bottom - top)
-        (confirm,) = text_positions(image, CONFIRM, box, psm=6)
         require_blocked(received, "before confirmation")
-        check.seat.click(*confirm)
+        # OCR misses dark text on the white button; its help text starts below it.
+        left, top, right, _ = POPUP
+        box = (left, top, right - left, seat_px(720) - top)
+        ((x, y),) = text_positions(image, "Trusts", box, psm=6)
+        check.seat.click(x + seat_px(20), y - seat_px(31))
         if not received.wait(10):
             raise AssertionError("Trust did not retry the original request")
         check.seat.screenshot("trusted")
