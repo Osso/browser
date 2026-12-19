@@ -100,7 +100,7 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         session_db,
         session_save: None,
     });
-    subscribe_lifecycle(cx);
+    subscribe_lifecycle(cx)?;
     open_session(saved, cx)?;
     if !crate::automation::Profile::is_enabled() {
         match cli_targets::listen(cx) {
@@ -202,7 +202,17 @@ pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
         .collect()
 }
 
-fn subscribe_lifecycle(cx: &mut App) {
+fn subscribe_lifecycle(cx: &mut App) -> Result<()> {
+    if crate::APP_ID == "browser" {
+        let mut signals = async_signal::Signals::new([async_signal::Signal::Term])
+            .context("register Browser shutdown signal")?;
+        cx.spawn(async move |cx| match signals.next().await {
+            Some(Ok(_)) => cx.update(|cx| cx.quit()),
+            Some(Err(error)) => log::error!("Browser shutdown signal: {error}"),
+            None => log::error!("Browser shutdown signal stream closed"),
+        })
+        .detach();
+    }
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -216,6 +226,7 @@ fn subscribe_lifecycle(cx: &mut App) {
         async {}
     })
     .detach();
+    Ok(())
 }
 
 pub(crate) fn snapshot_on_close(cx: &App) -> bool {

@@ -1,6 +1,6 @@
 """Verify browser session restore in a private cage + nested niri seat.
 
-From scripts/: python session_check.py OUT [--case restore|crash|certificates|perf]
+From scripts/: python session_check.py OUT [--case restore|terminate|crash|certificates|perf]
 Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
@@ -275,6 +275,27 @@ def restore_case(binary, out):
             server.shutdown()
 
 
+def terminate_case(binary, out):
+    profile = out / "profile"
+
+    def browser_windows():
+        windows = json.loads(private.run("niri", "msg", "--json", "windows"))
+        return [w for w in windows if w["app_id"] == "browser"]
+
+    for phase in ("before", "after"):
+        with seat.Seat([str(binary)], out / phase, env=profile_env(profile),
+                       renderer="pixman", scale=1) as private:
+            private.wait_for_window("browser")
+            if phase == "before":
+                private.key("n", ("ctrl",))
+            wait_until(lambda: len(browser_windows()) == 2, f"missing window {phase} restart")
+            os.kill(browser_windows()[0]["pid"], signal.SIGTERM)
+            private.wait_for_app_exit()
+        require(len(read_session(session_path(profile))["windows"]) == 2,
+                "deployment quit did not save both windows")
+    return {"result": "pass", "restored_windows": 2}
+
+
 def kill_browser(private):
     (pid,) = [window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
               if window["app_id"] == "browser"]
@@ -418,14 +439,14 @@ def perf_case(binary, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--case", action="append", choices=("restore", "crash", "certificates", "perf"),
+    parser.add_argument("--case", action="append", choices=("restore", "terminate", "crash", "certificates", "perf"),
                         help="run each selected case once, in the order given")
     args = parser.parse_args()
     target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
-    cases = {"restore": restore_case, "crash": crash_case, "certificates": certificates_case,
-             "perf": perf_case}
+    cases = {"restore": restore_case, "terminate": terminate_case, "crash": crash_case,
+             "certificates": certificates_case, "perf": perf_case}
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {}
