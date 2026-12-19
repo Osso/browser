@@ -334,14 +334,20 @@ in Enpass. Lock or browser exit ends that grant. Saved pairing and passkey
 sign-in alone do not grant it.
 
 For [delegated fills](../../specs/enpass.md#agent-requested-exact-account-autofill),
-Browser checks the pinned Pi signature and derives `caller: {pid, dev, ino}`
-from `SO_PEERCRED` and the live `SO_PEERPIDFD` on the same connection.
-Browser cannot inspect the CLI executable inside the TLS namespace. Enpass
-checks it outside that namespace on `verify_cli` for discovery and dispatch,
-and again on `agent_fill_v2`. A `verified` reply is not a password grant.
-Browser keeps the socket and pidfd open and monitors both until completion.
-The signed instance and tab select the view. Browser derives the origin and
-document ID from the committed view and checks them again at delivery.
+Browser checks the pinned Pi signature for each request. It takes `pid` from
+`SO_PEERCRED` and `dev` and `ino` from the pidfd returned by `SO_PEERPIDFD`
+on the same socket. Browser cannot inspect the CLI executable inside the TLS
+namespace. Enpass checks it outside that namespace. Browser sends `verify_cli`
+before listing `enpass_fill` in `capabilities` and again before dispatching a
+fill, even if the tab or document later fails validation. A `verified` reply
+is not a password grant.
+
+For a fill, the signed instance must match the current Browser instance.
+The signed tab ID selects the view. Browser derives the origin and document
+ID from the committed view and checks them again at delivery. After the
+view and fields pass preflight, Browser sends `agent_fill_v2` with the same
+caller identity so Enpass can check it again. Browser monitors the socket
+and pidfd for a full socket close or process exit until the fill completes.
 Neither process retries with the old request.
 
 #### Manual pair capture and identity-only fields

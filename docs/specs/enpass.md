@@ -66,13 +66,12 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Agent-requested exact-account autofill
 
-- [ ] Only the installed `browser-cli` may discover or request `enpass-fill` on desktop Browser. Require a fresh [Pi authorization](browser.md) for `enpass_fill`, tab ID, nonempty current Browser instance and the exact origin/username argument. Require independent confirmation of the live CLI executable by Enpass outside the Browser trust namespace. Missing or failed confirmation must not authorize a fill.
-
-- [ ] An authenticated CLI request must specify one non-private Agent-panel tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
+- [ ] On desktop Browser, list `enpass_fill` only when the installed `browser-cli` sends a signed `capabilities` request. For each fill, require a separate [Pi authorization](browser.md#signed-requests) for `enpass_fill`, the tab ID, the nonempty current Browser instance and the exact origin/username argument. Both requests require Enpass to confirm the live CLI executable from outside the Browser trust namespace.
+- [ ] A fill request must specify one non-private Agent-panel tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document before requesting credentials from Enpass. The CLI verification request does not request credentials.
 - [ ] Before sending `agent_fill_v2`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
 - [ ] Enpass permits `agent_fill_v2` only after a successful manual password selection in the current browser process since unlock. Vault lock or browser exit ends this grant. Saved pairing or passkey sign-in alone does not grant CLI access.
 - [ ] Require an exact account and origin match in the unlocked vault against the selected tab’s committed URL (scheme, host and effective port). The caller’s origin is a constraint, not the source of the lookup. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
-- [ ] Permit only one pending fill operation per tab. A navigation, tab closure, or CLI caller disconnection cancels the pending Enpass connection; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
+- [ ] Permit only one pending fill operation per tab. Navigation, tab closure, a full CLI socket close, or CLI process exit cancels the pending fill; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
 
 ## How it works
 

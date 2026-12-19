@@ -105,6 +105,8 @@ Treat all page-reported runtime diagnostics as untrusted.
 - [x] Verify the Ed25519 signature over `pi-capability-v1\n` followed by the original payload bytes, before parsing or dispatching the command. Check the pinned host and fingerprint, scope, exact operation, session identity and a 16-byte unused nonce. Reject issuance before the listener started or more than five seconds ahead of Browser's clock, an expired capability, and an expiry more than 60 seconds after issuance. Keep accepted nonces until they expire. Return the fixed rule text, such as `capability required`, `operation mismatch` or `capability nonce already used`. Never log the token or key.
 - [x] Without a readable pin, every request returns `unavailable`. The desktop pin is set in native Certificates settings: paste both lines of `pi server key fingerprint`, review the host and computed fingerprint, then save or replace it. `./deploy.sh --agent` makes the deploy broker write the Agent host's key to the Agent profile. The pin is stored as `signed-picker-pin.txt` beside `prefs.toml` and is not in configuration backups.
 
+An `enpass_fill` request requires the current Browser `instance` in the signed operation. See [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill).
+
 ### Shared-tab capabilities and request failures
 
 - [x] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Both builds list `attach`, `failed_requests`, `runtime_console`, `runtime_exceptions`, `select`, `check`, `uncheck`, `hover` and `scroll`. A listed command does not grant access to a tab, file or credential.
@@ -836,7 +838,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] A rejected-certificate HTTPS load sometimes ends as WebKit's "Operation was cancelled" page instead of the browser TLS error page. Site information then shows "Connection information is unavailable" and no trust action; reloading shows the TLS error page. Observed in 1 of 6 `site_connection_check.py --trust-rotation-only` runs on 2026-12-08; WebKit did not emit `load-failed-with-tls-errors` for that load. Cause unconfirmed (suspected race with WebKit's navigation preconnect, which the GLib API cannot disable). The browser does not retry; the check fails when it occurs.
-- [ ] Verify [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill) with the installed CLI and Enpass outside the Browser trust namespace.
+- [ ] Verify [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill) end to end with desktop Browser inside its trust namespace, the installed CLI, and Enpass outside that namespace.
 
 ## Out of scope
 
