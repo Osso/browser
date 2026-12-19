@@ -279,19 +279,40 @@ seat run, real hardware compatibility or acceptance by a live site.
 
 ### Identity address fill
 
-`assets/enpass/address.js` binds the street, city, ZIP and labelled country/state menus to the original form. A trusted inline click opens the native popup with a request ID. The engine sends `picker_address` with the committed origin, document ID and Browser code. Enpass presents the identity chooser. The engine passes only the five address strings to the isolated world for the matching document and click. Closing the popup or navigating cancels the operation.
+`assets/enpass/address.js` runs in the top-frame Enpass world. It requires one
+text input each named `address_line1`, `city` and `zipcode` inside the same form.
+Optional Country and State controls are unnamed single selects immediately
+after buttons with `role="combobox"` and the corresponding labels. Duplicate
+recognized controls make the form ineligible.
+
+On a trusted click, `inline.js` captures the exact form controls and sends
+`open_logins` with an `address_request` ID. The engine requires the view's
+`automatic` flag, as it does for automatic password fill. The native
+**Enpass address** popup shows the Browser code and **Choose an identity in
+Enpass**. The engine sends `picker_address` with the committed origin, document
+ID and Browser code instead of looking up logins. The request ID stays in the
+browser; Enpass handles identity selection.
+
+The engine forwards only the five address strings to the isolated world. It
+checks the origin, document ID and request ID, then consumes the captured target
+before filling. The helper matches enabled options by value, then by visible
+text, ignoring case and surrounding spaces. It fills Country before State and
+allows the page to update the options on the original State select. It sends
+`input` and `change` events for changed controls and stops if the original form
+or a captured control no longer belongs to the document. The engine uses the
+same cancellable operation as the login picker.
 
 ### Username and password autofill
 
 | GPUI / engine message | Implementation |
 |---|---|
 | `Event::LoginEligibility { tab, eligible }` | Reports whether the tab has a supported committed origin. Navigation start clears eligibility; commit sets it from the new origin. |
-| `Event::OpenInlineLogins { tab, target, field_bounds }` | Opens the native picker for the requesting field. The target binds the query to its document and optional conditional passkey request. |
-| `Command::QueryLogins { tab, query, inline }` | Replaces the previous query for the tab. Username-only steps send `logins` for the committed origin. Password and toolbar lookups send `picker_logins` with that origin, document ID and browser code. |
+| `Event::OpenInlineLogins { tab, target, field_bounds }` | Opens the native popup for the requesting field. The target binds the query to its document and carries an address request ID or a conditional passkey ID when applicable. |
+| `Command::QueryLogins { tab, query, inline }` | Replaces the previous query for the tab. Routes an [address request](#identity-address-fill) to Enpass. Username-only steps send `logins` for the committed origin. Password and toolbar lookups send `picker_logins` with that origin, document ID and browser code. |
 | `Event::Logins { tab, query, result }` | Returns `Accounts`, `Locked`, `CannotConnect`, or `LoadFailed`. The picker ignores results for a different tab or query. |
 | `Command::FillLogin` | A native row selection names an account from the current lookup. Username-only selection uses metadata; password selection spends the engine-held ticket through `picker_fill`. The engine checks the document again before filling. |
 | `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
-| `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, or `Unavailable` for a completed fill operation. |
+| `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, `Unavailable`, or `NoAddress` for a completed fill operation. `NoAddress` maps from the address reply `no_credential`. |
 
 The inline field button is a 24 CSS pixel icon. Its right edge sits 8 CSS
 pixels inside the field's right edge (`rightInset = 8` in `inline.js`),
