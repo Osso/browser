@@ -137,7 +137,7 @@
       }
 
       function addressTarget(input) {
-        if (!globalThis.__enpassAutomatic || !(input instanceof HTMLInputElement)) return null;
+        if (!globalThis.__enpassDesktop || doc.visibilityState !== "visible") return null;
         return globalThis.__enpassAddressTarget(input);
       }
 

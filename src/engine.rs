@@ -902,8 +902,9 @@ fn bind_passkey_document(
     );
     let id = serde_json::Value::String(id);
     let automatic = passkeys.automatic;
+    let desktop = crate::APP_ID == "browser";
     let source = format!(
-        "globalThis.__enpassDocument = {id}; globalThis.__enpassAutomatic = {automatic}; globalThis.__enpassBind?.(); void 0;"
+        "globalThis.__enpassDocument = {id}; globalThis.__enpassAutomatic = {automatic}; globalThis.__enpassDesktop = {desktop}; globalThis.__enpassBind?.(); void 0;"
     );
     view.evaluate_javascript(
         &source,
@@ -1030,7 +1031,7 @@ fn route_passkey_message(
             webauthn,
         } => {
             if !matches_document(&state, &view, &document_origin)
-                || (address_request.is_some() && !state.borrow().automatic)
+                || (address_request.is_some() && crate::APP_ID != "browser")
             {
                 respond(serde_json::json!({"type":"not_allowed"}));
                 return;
@@ -3331,16 +3332,17 @@ mod tests {
         use page_context_menu::tests::{fixture_view_with, wait_for_load};
         const FORM: &str = r#"<!doctype html><style>body{margin:0}input{box-sizing:border-box;width:260px;height:40px}</style><form>
             <input name=address_line1><input name=city><input name=zipcode>
-            <label for=c>Country</label><button type=button id=c role=combobox>Country</button>
+            <label for=c>Country<span aria-hidden=true> *</span></label><button type=button id=c role=combobox>Country</button>
             <select><option value=CA>Canada</option><option value=US>United States</option></select>
-            <label for=s>State</label><button type=button id=s role=combobox>State</button>
+            <label for=s>State<span aria-hidden=true> *</span></label><button type=button id=s role=combobox>State</button>
             <select><option></option><option>Texas</option></select><input placeholder='Gift code'>
             </form>"#;
         const ADDRESS: &str = r#"{"street":"1 Test St","city":"Austin","postalCode":"78701","state":"Texas","country":"US"}"#;
         glib::MainContext::default().block_on(async {
             let view = fixture_view_with(&enpass_content_manager());
             let (events, rx) = unbounded();
-            let state = connect_enpass(1, &view, &Default::default(), &events, true);
+            // A visible Agent-container tab does not allow automatic passwords.
+            let state = connect_enpass(1, &view, &Default::default(), &events, false);
             wait_for_load(&view, || view.load_html(FORM, Some("http://localhost/"))).await;
             let binding = state.borrow().login_binding(&view).unwrap();
             view.evaluate_javascript_future("document.querySelector('input').focus()", None, None)

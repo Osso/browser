@@ -100,7 +100,12 @@ test("only a trusted address click requests Enpass for the bound document", () =
   env.context.crypto = { randomUUID: () => "address-1" };
   focus(env, input);
   assert.equal(env.button, undefined);
-  env.context.__enpassAutomatic = true;
+  env.context.__enpassDesktop = true;
+  env.context.__enpassAutomatic = false;
+  env.doc.visibilityState = "hidden";
+  focus(env, input);
+  assert.equal(env.button, undefined);
+  env.doc.visibilityState = "visible";
   focus(env, input);
   assert.equal(env.button.getAttribute("aria-label"), "Fill address from Enpass");
   activate(env, false);

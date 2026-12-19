@@ -32,7 +32,7 @@
     if (control.name || control.multiple) return undefined;
     const button = control.previousElementSibling;
     if (!button?.matches('button[role="combobox"]')) return undefined;
-    const label = normalize(readButtonLabel(button));
+    const label = normalize(readButtonLabel(button)).replace(/\s*\*$/, "");
     return selectKeys.has(label) ? label : undefined;
   }
 

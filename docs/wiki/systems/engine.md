@@ -282,12 +282,14 @@ seat run, real hardware compatibility or acceptance by a live site.
 `assets/enpass/address.js` runs in the top-frame Enpass world. It requires one
 text input each named `address_line1`, `city` and `zipcode` inside the same form.
 Optional Country and State controls are unnamed single selects immediately
-after buttons with `role="combobox"` and the corresponding labels. Duplicate
+after buttons with `role="combobox"` and the corresponding labels. A trailing
+required-field asterisk is ignored. Duplicate
 recognized controls make the form ineligible.
 
 On a trusted click, `inline.js` captures the exact form controls and sends
-`open_logins` with an `address_request` ID. The engine requires the view's
-`automatic` flag, as it does for automatic password fill. The native
+`open_logins` with an `address_request` ID. The active desktop tab can request
+manual fill even in the Agent container. The `automatic` flag only controls
+automatic password fill. The native
 **Enpass address** popup shows the Browser code and **Choose an identity in
 Enpass**. The engine sends `picker_address` with the committed origin, document
 ID and Browser code instead of looking up logins. The request ID stays in the
