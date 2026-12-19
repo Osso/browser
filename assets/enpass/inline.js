@@ -136,6 +136,11 @@
         return svg;
       }
 
+      function addressTarget(input) {
+        if (!globalThis.__enpassAutomatic || !(input instanceof HTMLInputElement)) return null;
+        return globalThis.__enpassAddressTarget(input);
+      }
+
       function createButton() {
         if (host || !doc.documentElement) return Boolean(host);
         host = doc.createElement("span");
@@ -152,7 +157,6 @@
           svg { display: block; width: 18px; height: 18px; }
         `;
         button.type = "button";
-        button.setAttribute("aria-label", "Open Enpass logins");
         button.append(appIcon());
         shadow.append(style, button);
         button.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -161,6 +165,19 @@
           const rect = visibleFieldRect(markedInput);
           if (!rect) return;
           const { left, top, right, bottom } = rect;
+          const fill = addressTarget(markedInput);
+          if (fill) {
+            const request = crypto.randomUUID();
+            globalThis.__enpassFillAddress = { request, fill };
+            postMessage({
+              type: "open_logins", address_request: request, username_only: false,
+              field_bounds: { left, top, right, bottom },
+              document_id: globalThis.__enpassDocument,
+              document_origin: self.origin,
+            });
+            return;
+          }
+          if (!isLoginField(markedInput)) return;
           const usernameOnly = capturePickerTarget(markedInput);
           postMessage({
             type: "open_logins",
@@ -239,9 +256,11 @@
           position();
           return;
         }
-        if (isLoginField(target) && visibleFieldRect(target)) {
+        const address = addressTarget(target);
+        if ((address || isLoginField(target)) && visibleFieldRect(target)) {
           markedInput = target;
           position();
+          button?.setAttribute("aria-label", address ? "Fill address from Enpass" : "Open Enpass logins");
         } else {
           markedInput = null;
           hide();

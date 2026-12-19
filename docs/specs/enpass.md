@@ -37,6 +37,11 @@ browser integration and the Enpass app specs below for the socket contracts.
 - [x] Navigating away cancels the pending request and dismisses the prompt (`enpass_check.py`: `navigate-prompt`, `navigated`, `navigate-prompt-closed`).
 - [x] Closing the requesting view cancels the pending request and dismisses its prompt, including when the requesting view is a popup (`enpass_check.py`: `popup-closed`, `close-prompt-closed`).
 
+### Address fill
+
+- [ ] In an ordinary desktop tab, show the Enpass button on the street, city and ZIP inputs of the address form used by Mistral. Only a trusted click may request an identity. Show the destination origin before releasing an address.
+- [ ] Fill only the selected identity’s street, city, ZIP, country and state in the original form. Do not replace typed text, fill a gift code, submit, or store an address profile in Browser. Discard stale replies after navigation or a new request.
+
 ### Username and password autofill
 
 - [x] On a focused, visible sign-in page in a normal full-browser tab, automatically fill one empty username and current-password pair for a single exact origin match from an unlocked, paired Enpass vault. A configured PIN does not disable filling while unlocked. Leave submission to the user. Never overwrite typing or fill replaced fields, a different document, a private window, automation or Agent tabs (`logins_check.py::check_automatic`, `fill.test.js`).

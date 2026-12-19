@@ -277,6 +277,10 @@ touch, then one assertion that the mock records as `discoverable_pin`. The
 fixture replaces device I/O. These scenarios do not establish a successful
 seat run, real hardware compatibility or acceptance by a live site.
 
+### Identity address fill
+
+`assets/enpass/address.js` binds the street, city, ZIP and labelled country/state menus to the original form. A trusted inline click opens the native popup with a request ID. The engine sends `picker_address` with the committed origin, document ID and Browser code. Enpass presents the identity chooser. The engine passes only the five address strings to the isolated world for the matching document and click. Closing the popup or navigating cancels the operation.
+
 ### Username and password autofill
 
 | GPUI / engine message | Implementation |

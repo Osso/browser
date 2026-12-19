@@ -68,6 +68,7 @@ pub type TabId = u64;
 pub struct InlineLogin {
     document: String,
     pub username_only: bool,
+    pub address_request: Option<String>,
     conditional_id: Option<String>,
 }
 
@@ -357,6 +358,7 @@ pub enum LoginFillOutcome {
     Filled,
     Denied,
     NoField,
+    NoAddress,
     Unavailable,
 }
 
@@ -642,7 +644,11 @@ fn enpass_content_manager() -> UserContentManager {
         &[],
     ));
     manager.add_script(&UserScript::for_world(
-        include_str!("../assets/enpass/inline.js"),
+        concat!(
+            include_str!("../assets/enpass/address.js"),
+            "\n",
+            include_str!("../assets/enpass/inline.js")
+        ),
         frames,
         timing,
         ENPASS_WORLD,
@@ -692,6 +698,7 @@ enum PasskeyMessage {
     OpenLogins {
         document_origin: String,
         field_bounds: CssFieldBounds,
+        address_request: Option<String>,
         username_only: bool,
         #[serde(default)]
         webauthn: bool,
@@ -1019,9 +1026,12 @@ fn route_passkey_message(
             document_origin,
             field_bounds,
             username_only,
+            address_request,
             webauthn,
         } => {
-            if !matches_document(&state, &view, &document_origin) {
+            if !matches_document(&state, &view, &document_origin)
+                || (address_request.is_some() && !state.borrow().automatic)
+            {
                 respond(serde_json::json!({"type":"not_allowed"}));
                 return;
             }
@@ -1039,6 +1049,7 @@ fn route_passkey_message(
                 .map(|request| request.id.clone());
             let target = InlineLogin {
                 document: message.document_id,
+                address_request,
                 username_only,
                 conditional_id,
             };
@@ -1224,6 +1235,51 @@ fn passkey_reply(
         value["resident_key"] = true.into();
     }
     value
+}
+
+async fn request_address_fill(
+    view: glib::WeakRef<WebView>,
+    binding: LoginBinding,
+    request: String,
+) -> LoginFillOutcome {
+    use enpass::AddressReply;
+    let address = match enpass::request_address(&binding.origin, &binding.document).await {
+        Ok(Some(AddressReply::Address(address))) => address,
+        Ok(Some(AddressReply::Denied)) => return LoginFillOutcome::Denied,
+        Ok(Some(AddressReply::NoCredential)) => return LoginFillOutcome::NoAddress,
+        Ok(Some(AddressReply::Error) | None) | Err(_) => return LoginFillOutcome::Unavailable,
+    };
+    let Some(view) = view.upgrade() else {
+        return LoginFillOutcome::Unavailable;
+    };
+    let json = serde_json::to_string(&address).expect("address contains only strings");
+    if evaluate_address_fill(&view, &binding, &request, &json).await {
+        LoginFillOutcome::Filled
+    } else {
+        LoginFillOutcome::NoField
+    }
+}
+
+async fn evaluate_address_fill(
+    view: &WebView,
+    binding: &LoginBinding,
+    request: &str,
+    address: &str,
+) -> bool {
+    let args = glib::VariantDict::new(None);
+    args.insert("origin", binding.origin.as_str());
+    args.insert("documentId", binding.document.as_str());
+    args.insert("request", request);
+    args.insert("address", address);
+    let body = r#"
+        const target = globalThis.__enpassFillAddress;
+        if (self.origin !== origin || globalThis.__enpassDocument !== documentId || target?.request !== request) return false;
+        delete globalThis.__enpassFillAddress;
+        return target.fill(JSON.parse(address));
+    "#;
+    view.call_async_javascript_function_future(body, Some(&args.end()), Some(ENPASS_WORLD), None)
+        .await
+        .is_ok_and(|value| value.to_boolean())
 }
 
 fn start_automatic_fill(state: &ViewPasskeyState, view: &WebView, origin: &str) {
@@ -1484,14 +1540,32 @@ impl EngineTab {
             return;
         };
         let username_only = inline.as_ref().is_some_and(|target| target.username_only);
-        let task = spawn_login_query(
-            &self.passkeys,
-            binding.clone(),
-            tab,
-            query,
-            username_only,
-            events,
-        );
+        let task = if let Some(request) = inline
+            .as_ref()
+            .and_then(|target| target.address_request.clone())
+        {
+            let fill = request_address_fill(self.web_view.downgrade(), binding.clone(), request);
+            glib::MainContext::ref_thread_default().spawn_local(async move {
+                let outcome = fill.await;
+                send_event(
+                    &events,
+                    Event::LoginFillFinished {
+                        tab,
+                        query,
+                        outcome,
+                    },
+                );
+            })
+        } else {
+            spawn_login_query(
+                &self.passkeys,
+                binding.clone(),
+                tab,
+                query,
+                username_only,
+                events,
+            )
+        };
         state.logins = Some(LoginOperation {
             query,
             binding,
@@ -3251,6 +3325,35 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires WPE headless graphics"]
+    fn address_fill_matches_mistral_controls_and_consumes_one_click() {
+        use page_context_menu::tests::{fixture_view_with, wait_for_load};
+        const FORM: &str = r#"<!doctype html><form>
+            <input name=address_line1><input name=city><input name=zipcode>
+            <label for=c>Country</label><button type=button id=c role=combobox>Country</button>
+            <select><option value=CA>Canada</option><option value=US>United States</option></select>
+            <label for=s>State</label><button type=button id=s role=combobox>State</button>
+            <select><option></option><option>Texas</option></select><input placeholder='Gift code'>
+            </form>"#;
+        const ADDRESS: &str = r#"{"street":"1 Test St","city":"Austin","postalCode":"78701","state":"Texas","country":"US"}"#;
+        glib::MainContext::default().block_on(async {
+            let view = fixture_view_with(&enpass_content_manager());
+            let (events, _rx) = unbounded();
+            let state = connect_enpass(1, &view, &Default::default(), &events, true);
+            wait_for_load(&view, || view.load_html(FORM, Some("http://localhost/"))).await;
+            let binding = state.borrow().login_binding(&view).unwrap();
+            view.evaluate_javascript_future(
+                "const street = document.querySelector('input'); street.focus(); globalThis.__enpassFillAddress = {request:'new', fill:__enpassAddressTarget(street)}; void 0;",
+                Some(ENPASS_WORLD), None).await.unwrap();
+            assert!(!evaluate_address_fill(&view, &binding, "old", ADDRESS).await);
+            assert!(evaluate_address_fill(&view, &binding, "new", ADDRESS).await);
+            assert!(!evaluate_address_fill(&view, &binding, "new", ADDRESS).await);
+            let fields = view.evaluate_javascript_future("Array.from(document.querySelectorAll('input,select'), el => el.value)", None, None).await.unwrap();
+            assert_eq!(fields.to_json(0).unwrap().as_str(), r#"["1 Test St","Austin","78701","US","Texas",""]"#);
+        });
+    }
+
+    #[test]
     fn inline_login_bounds_zoom_and_clip_to_the_native_view() {
         let request: BoundPasskeyMessage = serde_json::from_value(serde_json::json!({
             "type": "open_logins", "document_id": "doc", "document_origin": "https://example.test",
@@ -3352,6 +3455,7 @@ mod tests {
             document: binding.document.clone(),
             username_only: true,
             conditional_id: Some("first".into()),
+            address_request: None,
         });
         let message: BoundPasskeyMessage = serde_json::from_value(serde_json::json!({
             "type":"passkey", "document_id":"doc", "id":"second", "conditional":true,

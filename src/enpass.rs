@@ -323,6 +323,11 @@ enum LoginRequest<'a> {
     Logins {
         origin: &'a str,
     },
+    PickerAddress {
+        origin: &'a str,
+        document: &'a str,
+        code: &'a str,
+    },
     PickerLogins {
         origin: &'a str,
         document: &'a str,
@@ -410,6 +415,34 @@ pub enum PasswordReply {
     Password(LoginPassword),
     Denied,
     Error,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Address {
+    street: String,
+    city: String,
+    postal_code: String,
+    country: String,
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AddressReply {
+    Address(Address),
+    Denied,
+    NoCredential,
+    Error,
+}
+
+pub async fn request_address(origin: &str, document: &str) -> Result<Option<AddressReply>> {
+    request(&LoginRequest::PickerAddress {
+        origin,
+        document,
+        code: picker_code(),
+    })
+    .await
 }
 
 pub async fn query_logins(origin: &str) -> LoginList {
@@ -1030,12 +1063,38 @@ mod tests {
     }
 
     #[test]
+    fn address_reply_only_exposes_the_five_form_fields() {
+        let reply = serde_json::from_value::<AddressReply>(serde_json::json!({
+            "type":"address", "street":"1 Test St", "city":"Austin", "postal_code":"78701",
+            "state":"Texas", "country":"US", "extra":"unused"
+        }))
+        .unwrap();
+        let AddressReply::Address(address) = reply else {
+            panic!("expected address")
+        };
+        assert_eq!(
+            serde_json::to_value(address).unwrap(),
+            serde_json::json!({
+                "street":"1 Test St", "city":"Austin", "postalCode":"78701", "state":"Texas", "country":"US"
+            })
+        );
+    }
+
+    #[test]
     fn encodes_login_requests() {
         let origin = "http://localhost:8181";
         for (request, expected) in [
             (
                 LoginRequest::Logins { origin },
                 serde_json::json!({"type":"logins", "origin":origin}),
+            ),
+            (
+                LoginRequest::PickerAddress {
+                    origin,
+                    document: "document-a",
+                    code: "1234abcd",
+                },
+                serde_json::json!({"type":"picker_address", "origin":origin, "document":"document-a", "code":"1234abcd"}),
             ),
             (
                 LoginRequest::PickerLogins {

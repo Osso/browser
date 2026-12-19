@@ -99,6 +99,12 @@ impl Popup {
             .is_some_and(InlineLogin::offers_passkey)
     }
 
+    fn address_picker(&self) -> bool {
+        self.inline
+            .as_ref()
+            .is_some_and(|target| target.address_request.is_some())
+    }
+
     fn password_picker(&self) -> bool {
         !self
             .inline
@@ -230,6 +236,13 @@ impl Browser {
                 return;
             }
             LoginFillOutcome::Denied => "Enpass did not approve the fill",
+            LoginFillOutcome::NoAddress => "No saved identity address in Enpass",
+            LoginFillOutcome::NoField if popup.address_picker() => {
+                "No address fields could be filled"
+            }
+            LoginFillOutcome::Unavailable if popup.address_picker() => {
+                "Enpass could not fill this address"
+            }
             LoginFillOutcome::NoField => "No visible login field is available to fill",
             LoginFillOutcome::Unavailable => "Enpass could not fill this login",
         };
@@ -317,7 +330,11 @@ fn render_header(popup: &Popup) -> Div {
         .py_1()
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .child("Enpass logins");
+        .child(if popup.address_picker() {
+            "Enpass address"
+        } else {
+            "Enpass logins"
+        });
     if popup.password_picker() {
         title.child(format!("Browser code: {}", crate::enpass::picker_code()))
     } else {
@@ -327,6 +344,7 @@ fn render_header(popup: &Popup) -> Div {
 
 fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
     let message = match &popup.content {
+        Content::Loading if popup.address_picker() => "Choose an identity in Enpass",
         Content::Loading => "Looking up saved logins…",
         Content::Filling => "Filling login…",
         Content::Locked => "Unlock Enpass to see logins",

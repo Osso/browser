@@ -93,6 +93,26 @@ Element.prototype.addEventListener = function (name, fn, options) {
   return addEventListener.call(this, name, fn, options);
 };
 
+test("only a trusted address click requests Enpass for the bound document", () => {
+  const env = setup();
+  const input = new Input("text", { name: "address_line1" });
+  env.context.__enpassAddressTarget = field => field === input ? async () => true : null;
+  env.context.crypto = { randomUUID: () => "address-1" };
+  focus(env, input);
+  assert.equal(env.button, undefined);
+  env.context.__enpassAutomatic = true;
+  focus(env, input);
+  assert.equal(env.button.getAttribute("aria-label"), "Fill address from Enpass");
+  activate(env, false);
+  assert.equal(env.messages.length, 0);
+  activate(env);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.messages[0])), {
+    type: "open_logins", address_request: "address-1", username_only: false,
+    field_bounds: { left: 20, top: 40, right: 220, bottom: 72 },
+    document_id: "doc-1", document_origin: "https://example.test",
+  });
+});
+
 test("only a trailing webauthn token offers a conditional passkey", () => {
   for (const [value, expected] of [["username WEBAUTHN ", true], ["webauthn username", false]]) {
     const env = setup();
