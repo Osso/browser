@@ -1,5 +1,3 @@
-use std::{path::PathBuf, rc::Rc};
-
 use gpui_kit::base::Popover;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -7,7 +5,6 @@ use gpui_kit::*;
 use url::Origin;
 
 use super::{Toolbar, ToolbarEvent, style, toolbar_icon};
-use crate::ca_store::{self, Authority};
 use crate::engine::{
     TabId,
     site_connection::{Certificate, SiteConnection, Transport},
@@ -23,21 +20,11 @@ const SCOPE: &str = if cfg!(feature = "containers") {
     "normal windows"
 };
 
-#[derive(Default)]
-enum RootReview {
-    #[default]
-    Idle,
-    Loading,
-    Ready(Authority),
-    Failed(String),
-}
-
 #[derive(Clone, Default)]
 pub(super) struct SiteInfo {
     connection: SiteConnection,
     tab: Option<TabId>,
     open: bool,
-    review: Rc<RootReview>,
 }
 
 impl SiteInfo {
@@ -45,110 +32,19 @@ impl SiteInfo {
         if self.tab == Some(tab) && self.connection == connection {
             return false;
         }
-        self.set_open(false);
+        self.open = false;
         self.tab = Some(tab);
         self.connection = connection;
         true
     }
 
-    fn set_open(&mut self, open: bool) {
-        self.open = open;
-        if !open {
-            self.review = Rc::default();
-        }
-    }
-
-    // Each state has a unique identity, even after reopening the same rejected URI.
-    fn transition(&mut self, expected: &Rc<RootReview>, next: RootReview) -> bool {
-        if !self.open || !Rc::ptr_eq(&self.review, expected) {
-            return false;
-        }
-        self.review = Rc::new(next);
-        true
-    }
-
-    fn finish_review(
-        &mut self,
-        pending: &Rc<RootReview>,
-        result: Result<Option<Authority>, String>,
-    ) -> bool {
-        let next = match result {
-            Ok(Some(root)) => RootReview::Ready(root),
-            Ok(None) => RootReview::Idle,
-            Err(error) => RootReview::Failed(error),
-        };
-        self.transition(pending, next)
-    }
-
-    fn confirm(&mut self, displayed: &Rc<RootReview>) -> Option<ToolbarEvent> {
-        let root_pem = match displayed.as_ref() {
-            RootReview::Idle => None,
-            RootReview::Ready(root) => Some(root.pem.clone()),
-            RootReview::Loading | RootReview::Failed(_) => return None,
-        };
+    fn confirm(&self) -> Option<ToolbarEvent> {
         let (tab, uri, sha256, _) = rejected_trust_action(&self.connection, self.tab)?;
-        if !self.transition(displayed, RootReview::Idle) {
-            return None;
-        }
-        if root_pem.is_some() {
-            self.open = false;
-        }
-        Some(ToolbarEvent::TrustRejectedCertificate {
-            tab,
-            uri,
-            sha256,
-            root_pem,
-        })
+        Some(ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 })
     }
-}
-
-fn load_root(
-    presented: Option<&str>,
-    choose_file: impl FnOnce() -> Result<Option<PathBuf>, String>,
-) -> Result<Option<Authority>, String> {
-    let result = if let Some(pem) = presented {
-        ca_store::parse_authority(pem)
-    } else {
-        let Some(path) = choose_file()? else {
-            return Ok(None);
-        };
-        ca_store::inspect(&path)
-    };
-    result
-        .map(Some)
-        .map_err(|error| format!("Cannot review CA root: {error:#}"))
 }
 
 impl Toolbar {
-    fn start_root_review(&mut self, displayed: &Rc<RootReview>, cx: &mut Context<Self>) {
-        let SiteConnection::Site(_, Transport::Rejected { root_pem, .. }) =
-            &self.site_info.connection
-        else {
-            return;
-        };
-        let pem = root_pem.clone();
-        if !self.site_info.transition(displayed, RootReview::Loading) {
-            return;
-        }
-        cx.notify();
-        let pending = self.site_info.review.clone();
-        let task = cx.background_executor().spawn(async move {
-            load_root(
-                pem.as_deref(),
-                crate::browser::config_page::choose_certificate_file,
-            )
-        });
-        cx.spawn(async move |toolbar, cx| {
-            let result = task.await;
-            let _ = toolbar.update(cx, |toolbar, cx| {
-                if toolbar.site_info.finish_review(&pending, result) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn render_site_info(&self, cx: &mut Context<Self>) -> Popover {
         let icon = match self.site_info.connection {
             SiteConnection::Site(_, Transport::Verified(_)) => LOCK_ICON,
@@ -163,7 +59,7 @@ impl Toolbar {
             .open(info.open)
             .on_open_change(move |&open, _, cx| {
                 let _ = toolbar.update(cx, |toolbar, cx| {
-                    toolbar.site_info.set_open(open);
+                    toolbar.site_info.open = open;
                     cx.notify();
                 });
             })
@@ -221,111 +117,34 @@ fn render_connection(info: &SiteInfo, viewport: Size<Pixels>, toolbar: WeakEntit
         .when_some(site.and_then(site_hostname), |popup, hostname| {
             popup.child(detail_row("Hostname", &hostname))
         });
-    let action = rejected_trust_action(&info.connection, info.tab);
-    if action.is_some() && !matches!(info.review.as_ref(), RootReview::Idle) {
-        return render_review(popup, info.review.clone(), toolbar, viewport.height);
-    }
     popup
         .child(div().child(status))
         .children(certificate_details(&info.connection))
-        .when_some(action, |popup, (_, _, _, hostname)| {
-            render_trust_actions(popup, hostname, info.review.clone(), toolbar)
-        })
-}
-
-fn render_trust_actions(
-    popup: Div,
-    hostname: String,
-    displayed: Rc<RootReview>,
-    toolbar: WeakEntity<Toolbar>,
-) -> Div {
-    let review = Button::new("review-ca-root")
-        .outline()
-        .label("Review CA root…")
-        .on_click({
-            let toolbar = toolbar.clone();
-            let displayed = displayed.clone();
-            move |_, _, cx| {
-                let _ = toolbar.update(cx, |toolbar, cx| toolbar.start_root_review(&displayed, cx));
-            }
-        });
-    popup
-        .child(trust_button(displayed, toolbar))
-        .child(
-            div()
-                .text_color(rgb(style::ADDRESS_DETAIL_FG))
-                .text_size(style::scaled_px(12.))
-                .child(format!(
-                    "Trusts only this certificate for {hostname} across {SCOPE}. Saved until removed in about:certificates."
-                )),
+        .when_some(
+            rejected_trust_action(&info.connection, info.tab),
+            |popup, (_, _, _, hostname)| render_trust_action(popup, hostname, toolbar),
         )
-        .child(review)
 }
 
-fn trust_button(displayed: Rc<RootReview>, toolbar: WeakEntity<Toolbar>) -> Button {
-    let button = if matches!(displayed.as_ref(), RootReview::Ready(_)) {
-        Button::new("trust-root-for-host").label("Trust root for this host")
-    } else {
-        Button::new("trust-rejected-certificate")
-            .label("Trust this certificate")
-            .tooltip("Trust this certificate for this host in all normal windows")
-    };
-    button.primary().on_click(move |_, _, cx| {
-        let _ = toolbar.update(cx, |toolbar, cx| {
-            if let Some(event) = toolbar.site_info.confirm(&displayed) {
-                cx.emit(event);
-                cx.notify();
-            }
-        });
-    })
-}
-
-fn cancel_button(displayed: Rc<RootReview>, toolbar: WeakEntity<Toolbar>) -> Button {
-    Button::new("cancel-ca-root")
-        .outline()
-        .label("Cancel")
+fn render_trust_action(popup: Div, hostname: String, toolbar: WeakEntity<Toolbar>) -> Div {
+    let trust = Button::new("trust-rejected-certificate")
+        .primary()
+        .label("Trust this certificate")
         .on_click(move |_, _, cx| {
             let _ = toolbar.update(cx, |toolbar, cx| {
-                if toolbar.site_info.transition(&displayed, RootReview::Idle) {
-                    cx.notify();
+                if let Some(event) = toolbar.site_info.confirm() {
+                    cx.emit(event);
                 }
             });
-        })
-}
-
-fn render_review(
-    popup: Div,
-    displayed: Rc<RootReview>,
-    toolbar: WeakEntity<Toolbar>,
-    height: Pixels,
-) -> Div {
-    let cancel = cancel_button(displayed.clone(), toolbar.clone());
-    let popup = popup.child(
+        });
+    popup.child(trust).child(
         div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child("Review CA root"),
-    );
-    match displayed.as_ref() {
-        RootReview::Loading => popup.child("Waiting for a CA certificate…").child(cancel),
-        RootReview::Failed(message) => popup.child(message.clone()).child(cancel),
-        RootReview::Ready(root) => popup
-            .child(root_details(root, height))
-            .child(cancel)
-            .child(trust_button(displayed.clone(), toolbar)),
-        RootReview::Idle => unreachable!("idle popup shows the site certificate"),
-    }
-}
-
-fn root_details(root: &Authority, height: Pixels) -> Stateful<Div> {
-    div()
-        .id("ca-root-details")
-        .max_h(height * 0.5)
-        .overflow_y_scroll()
-        .child(detail_row("Subject", &root.subject))
-        .child(detail_row("SHA-256 fingerprint", &root.fingerprint))
-        .child(div().child(format!(
-            "Trust this root only for the hostname shown above in {SCOPE}. Only valid renewals signed under this root will be accepted."
-        )))
+            .text_color(rgb(style::ADDRESS_DETAIL_FG))
+            .text_size(style::scaled_px(12.))
+            .child(format!(
+                "Trusts this certificate for {hostname} across {SCOPE}. Renewals from the same issuer keep working. Saved until removed in about:certificates."
+            )),
+    )
 }
 
 fn site_hostname(origin: &Origin) -> Option<String> {
@@ -408,26 +227,8 @@ mod tests {
     use url::Url;
 
     use super::{
-        Certificate, RootReview, SiteConnection, SiteInfo, ToolbarEvent, Transport, load_root,
-        rejected_trust_action,
+        Certificate, SiteConnection, SiteInfo, ToolbarEvent, Transport, rejected_trust_action,
     };
-    use std::{path::PathBuf, rc::Rc};
-
-    const ROOT: &str = include_str!("../../../scripts/fixtures/ca-preview.pem");
-    const SITE: &str = "https://self-signed.example/";
-
-    fn open_site() -> SiteInfo {
-        let mut info = SiteInfo::default();
-        info.set_connection(7, rejected(SITE, Some("ab12"), true));
-        info.set_open(true);
-        info
-    }
-
-    fn begin_review(info: &mut SiteInfo) -> Rc<RootReview> {
-        let displayed = info.review.clone();
-        assert!(info.transition(&displayed, RootReview::Loading));
-        info.review.clone()
-    }
 
     fn rejected(url: &str, sha256: Option<&str>, trust_available: bool) -> SiteConnection {
         let cert = Certificate {
@@ -443,93 +244,24 @@ mod tests {
                 cert: Box::new(cert),
                 uri: format!("{url}login"),
                 trust_available,
-                root_pem: None,
             },
         )
     }
 
     #[test]
-    fn leaf_and_reviewed_root_keep_the_rejected_leaf_identity() {
-        let mut info = open_site();
-        let leaf = info.review.clone();
-        assert!(matches!(
-            info.confirm(&leaf),
-            Some(ToolbarEvent::TrustRejectedCertificate { root_pem: None, .. })
-        ));
-
-        let pending = begin_review(&mut info);
-        assert!(info.confirm(&pending).is_none());
-        let root = load_root(Some(ROOT), || {
-            panic!("presented root does not need a picker")
-        });
-        assert!(info.finish_review(&pending, root));
-        let displayed = info.review.clone();
-        assert!(
-            matches!(displayed.as_ref(), RootReview::Ready(root) if root.subject == "CN=Private Seat CA")
+    fn trust_names_the_rejected_tab_uri_and_certificate() {
+        let mut info = SiteInfo::default();
+        info.set_connection(
+            7,
+            rejected("https://self-signed.example/", Some("ab12"), true),
         );
-        assert!(info.confirm(&leaf).is_none());
-        let Some(ToolbarEvent::TrustRejectedCertificate {
-            tab,
-            uri,
-            sha256,
-            root_pem,
-        }) = info.confirm(&displayed)
+        let Some(ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 }) = info.confirm()
         else {
-            panic!("expected explicit root approval");
+            panic!("expected a trust request");
         };
         assert_eq!(tab, 7);
         assert_eq!(uri, "https://self-signed.example/login");
         assert_eq!(sha256, "ab12");
-        assert_eq!(root_pem.unwrap().trim(), ROOT.trim());
-        assert!(info.confirm(&displayed).is_none());
-    }
-
-    #[test]
-    fn picker_cancel_error_and_late_results_cannot_approve_a_root() {
-        let mut info = open_site();
-        let canceled = begin_review(&mut info);
-        assert!(info.finish_review(&canceled, load_root(None, || Ok(None))));
-        assert!(matches!(info.review.as_ref(), RootReview::Idle));
-        let pending = begin_review(&mut info);
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/fixtures/ca-preview.pem");
-        let selected = load_root(None, || Ok(Some(path))).unwrap().unwrap();
-        assert!(!info.finish_review(&canceled, Ok(Some(selected.clone()))));
-        assert!(info.finish_review(&pending, Ok(Some(selected))));
-        let displayed = info.review.clone();
-        assert!(info.transition(&displayed, RootReview::Idle));
-        assert!(info.confirm(&displayed).is_none());
-
-        let pending = begin_review(&mut info);
-        let invalid = load_root(Some("invalid"), || {
-            panic!("do not substitute a different root")
-        });
-        assert!(info.finish_review(&pending, invalid));
-        let failed = info.review.clone();
-        assert!(matches!(failed.as_ref(), RootReview::Failed(_)));
-        assert!(info.confirm(&failed).is_none());
-    }
-
-    #[test]
-    fn dismissal_tab_and_connection_changes_invalidate_outstanding_reviews() {
-        let mut info = open_site();
-        let pending = begin_review(&mut info);
-        info.set_open(false);
-        info.set_open(true);
-        assert!(!info.finish_review(&pending, Ok(None)));
-        let pending = begin_review(&mut info);
-        assert!(!info.set_connection(7, rejected(SITE, Some("ab12"), true)));
-        assert!(info.finish_review(&pending, load_root(Some(ROOT), || unreachable!())));
-        let displayed = info.review.clone();
-        assert!(info.set_connection(8, rejected(SITE, Some("ab12"), true)));
-        assert!(!info.open);
-        info.set_open(true);
-        assert!(info.confirm(&displayed).is_none());
-        let pending = begin_review(&mut info);
-        assert!(info.set_connection(8, rejected(SITE, Some("replacement"), true)));
-        info.set_open(true);
-        assert!(!info.finish_review(&pending, load_root(Some(ROOT), || unreachable!())));
-        assert!(matches!(info.review.as_ref(), RootReview::Idle));
     }
 
     #[test]

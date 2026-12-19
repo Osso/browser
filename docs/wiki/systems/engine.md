@@ -17,18 +17,19 @@ and automation views do not use it. Unlike a leaf approval, it can cover new
 site certificates and intermediates that chain to the same root. It changes
 neither browser-wide nor system trust.
 
-In Site information, **Review CA root…** uses the self-signed root from the
-rejected chain. If the server omits it, the user selects a single public CA
-certificate in a PEM file. The user reviews the host, root subject and SHA-256
-fingerprint before selecting **Trust root for this host**. This request grants
-no trust by itself. The engine checks that the tab still has the same rejected
-URI and leaf fingerprint and that `UNKNOWN_CA` is the only TLS error. The
-rejected leaf must verify under the selected root before the engine saves the
-approval, allows the leaf in all open normal sessions and reloads the page.
+In Site information, **Trust this certificate** sends the rejected tab, URI
+and leaf fingerprint. The engine checks that the tab still has the same
+rejected load. When `UNKNOWN_CA` is the only TLS error and the chain has a CA
+above the leaf, `host_root::presented_anchor` picks the top one: the root, or
+the intermediate when the server omits the root (Caddy's local CA sends only
+leaf and intermediate). The rejected leaf must verify under it before the
+engine saves the approval and reloads the page. A self-signed leaf, or a load
+with other errors, gets a leaf approval instead.
 
 `src/engine/host_root.rs` uses the `openssl` crate because WebKit’s host
-exception accepts a leaf, not a CA. OpenSSL verifies the root’s self-signature
-and builds a fresh trust store with that root alone. Peer issuers are untrusted
+exception accepts a leaf, not a CA. OpenSSL verifies a root’s self-signature
+and builds a fresh trust store with that CA alone, with `PARTIAL_CHAIN` so an
+approved intermediate can end the chain. Peer issuers are untrusted
 chain inputs. Verification checks signatures, validity dates, TLS server
 purpose and the DNS or IP subject alternative name.
 

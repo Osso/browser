@@ -26,7 +26,6 @@ pub enum Transport {
         cert: Box<Certificate>,
         uri: String,
         trust_available: bool,
-        root_pem: Option<String>,
     },
 }
 
@@ -103,7 +102,6 @@ fn committed_connection(
                 cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
-                root_pem: None,
             },
             Some((cert, _)) if strict_tls => Transport::Verified(Box::new(cert)),
             _ => Transport::Unavailable,
@@ -181,11 +179,6 @@ impl RejectedLoad {
                 cert: Box::new(self.cert.clone()),
                 uri: self.uri.clone(),
                 trust_available: self.trust_available,
-                root_pem: if self.trust_available {
-                    super::host_root::presented_root(&self.tls_certificate)
-                } else {
-                    None
-                },
             },
         )
     }
@@ -208,7 +201,6 @@ impl ConnectionSignals {
         sessions: &super::sessions::Sessions,
         uri: &str,
         sha256: &str,
-        root_pem: Option<&str>,
     ) -> anyhow::Result<bool> {
         if !self.allow_trust || view.uri().as_deref() != Some(uri) {
             return Ok(false);
@@ -228,13 +220,12 @@ impl ConnectionSignals {
         if !sessions.iter().any(|network| *network == session) {
             return Ok(false);
         }
-        if root_pem.is_some() {
-            anyhow::ensure!(
-                rejected.errors == gio::TlsCertificateFlags::UNKNOWN_CA,
-                "Root approval cannot override other certificate errors"
-            );
-        }
-        sessions.approve_certificate(&host, &rejected.tls_certificate, root_pem)?;
+        // An unknown CA alone means the site's own CA is trusted for this host,
+        // so its renewals keep loading. Other errors trust only this certificate.
+        let anchor = (rejected.errors == gio::TlsCertificateFlags::UNKNOWN_CA)
+            .then(|| super::host_root::presented_anchor(&rejected.tls_certificate))
+            .flatten();
+        sessions.approve_certificate(&host, &rejected.tls_certificate, anchor.as_deref())?;
         Ok(true)
     }
 
@@ -470,7 +461,6 @@ mod tests {
                 cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
-                root_pem: None,
             })
         );
     }
@@ -593,7 +583,6 @@ mod tests {
                 }),
                 uri: failed_uri.into(),
                 trust_available: true,
-                root_pem: None,
             },
         );
         assert_eq!(rejected.for_address(failed_uri), rejected);

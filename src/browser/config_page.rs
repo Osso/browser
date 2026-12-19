@@ -25,7 +25,6 @@ mod utilities;
 mod menu_editor;
 
 use certificates::Certificates;
-pub(super) use certificates::choose_certificate_file;
 use menu_editor::MenuEditor;
 use utilities::{ConfigUtilities, Utility};
 

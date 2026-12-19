@@ -1,4 +1,6 @@
-//! Verify one TLS peer against the root approved for this host, not the system store.
+//! Verify one TLS peer against the CA approved for this host, not the system store.
+//! The approved CA is the top certificate the site presents: its root, or the
+//! intermediate when the server omits the root (Caddy's local CA does).
 
 use anyhow::{Context as _, Result, ensure};
 use gio::{TlsCertificate, prelude::TlsCertificateExt as _};
@@ -7,34 +9,33 @@ use openssl::{
     x509::{
         X509, X509PurposeId, X509StoreContext, X509VerifyResult,
         store::X509StoreBuilder,
-        verify::{X509CheckFlags, X509VerifyParam},
+        verify::{X509CheckFlags, X509VerifyFlags, X509VerifyParam},
     },
 };
 use std::{iter, net::IpAddr};
 
-fn parse_root(pem: &str) -> Result<(X509, String)> {
+fn parse_anchor(pem: &str) -> Result<(X509, String)> {
     let authority = crate::ca_store::parse_authority(pem)?;
-    let root = X509::from_pem(authority.pem.as_bytes())?;
-    ensure!(
-        root.issued(&root) == X509VerifyResult::OK,
-        "CA is not self-issued"
-    );
-    let key = root.public_key()?;
-    ensure!(root.verify(&key)?, "Invalid CA self-signature");
-    Ok((root, authority.pem))
+    let anchor = X509::from_pem(authority.pem.as_bytes())?;
+    if anchor.issued(&anchor) == X509VerifyResult::OK {
+        let key = anchor.public_key()?;
+        ensure!(anchor.verify(&key)?, "Invalid CA self-signature");
+    }
+    Ok((anchor, authority.pem))
 }
 
 fn issuers(leaf: &TlsCertificate) -> impl Iterator<Item = TlsCertificate> {
     iter::successors(leaf.issuer(), |cert| cert.issuer())
 }
 
-pub(crate) fn presented_root(leaf: &TlsCertificate) -> Option<String> {
+/// The top CA the site presents above its leaf, if any.
+pub(crate) fn presented_anchor(leaf: &TlsCertificate) -> Option<String> {
     let last = issuers(leaf).last()?;
     if last.is_same(leaf) {
         return None;
     }
     let pem = last.certificate_pem()?;
-    let (_, canonical) = parse_root(&pem).ok()?;
+    let (_, canonical) = parse_anchor(&pem).ok()?;
     Some(canonical)
 }
 
@@ -79,13 +80,15 @@ fn read_certificate(cert: &TlsCertificate) -> Result<X509> {
     X509::from_der(&der).context("Parse TLS certificate")
 }
 
-pub(crate) fn verify(host: &str, leaf: &TlsCertificate, root_pem: &str) -> Result<()> {
-    let (root, _) = parse_root(root_pem)?;
+pub(crate) fn verify(host: &str, leaf: &TlsCertificate, anchor_pem: &str) -> Result<()> {
+    let (anchor, _) = parse_anchor(anchor_pem)?;
     let peer = read_certificate(leaf)?;
-    ensure!(peer != root, "The site certificate is the approved root");
+    ensure!(peer != anchor, "The site certificate is the approved CA");
     let mut store = X509StoreBuilder::new()?;
-    store.add_cert(root)?;
-    let params = server_params(host)?;
+    store.add_cert(anchor)?;
+    let mut params = server_params(host)?;
+    // Lets an approved intermediate end the chain without its root.
+    params.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
     store.set_param(&params)?;
 
     let mut untrusted = Stack::new()?;
@@ -202,11 +205,12 @@ mod tests {
                 let chain = format!("{}{}", leaf.pem, issuer.pem);
                 let partial = TlsCertificate::from_pem(&chain)?;
                 verify(HOST, &partial, &root.pem)?;
-                assert_eq!(presented_root(&partial), None);
+                verify(HOST, &partial, &issuer.pem)?;
+                assert_eq!(presented_anchor(&partial).as_ref(), Some(&issuer.pem));
                 let full = TlsCertificate::from_pem(&(chain + &root.pem))?;
                 verify(HOST, &full, &root.pem)?;
-                assert_eq!(presented_root(&full).as_ref(), Some(&root.pem));
-                assert!(verify(HOST, &full, &issuer.pem).is_err());
+                verify(HOST, &full, &issuer.pem)?;
+                assert_eq!(presented_anchor(&full).as_ref(), Some(&root.pem));
                 let missing = TlsCertificate::from_pem(&leaf.pem)?;
                 assert!(verify(HOST, &missing, &root.pem).is_err());
             }
@@ -226,14 +230,21 @@ mod tests {
         assert!(verify(HOST, &full, "invalid").is_err());
         assert!(verify(HOST, &full, &format!("{}{}", other.pem, approved.pem)).is_err());
 
+        // An approved intermediate does not cover its sibling under the same root.
+        let first = issue("First issuer", Profile::Ca, Some(&approved))?;
+        let second = issue("Second issuer", Profile::Ca, Some(&approved))?;
+        let leaf = issue(HOST, Profile::Server, Some(&second))?;
+        let sibling = TlsCertificate::from_pem(&format!("{}{}", leaf.pem, second.pem))?;
+        assert!(verify(HOST, &sibling, &first.pem).is_err());
+
         // Same issuer and subject name, but the CA was signed with another key.
         let invalid = issue("Root", Profile::Ca, Some(&approved))?;
         let leaf = issue(HOST, Profile::Server, Some(&invalid))?;
         let chain = TlsCertificate::from_pem(&format!("{}{}", leaf.pem, invalid.pem))?;
-        assert_eq!(presented_root(&chain), None);
+        assert_eq!(presented_anchor(&chain), None);
         assert!(verify(HOST, &chain, &invalid.pem).is_err());
         assert_eq!(
-            presented_root(&TlsCertificate::from_pem(&approved.pem)?),
+            presented_anchor(&TlsCertificate::from_pem(&approved.pem)?),
             None
         );
         Ok(())

@@ -140,7 +140,6 @@ pub enum Command {
         tab: TabId,
         uri: String,
         sha256: String,
-        root_pem: Option<String>,
     },
     ClearSiteCookies(TabId),
     CopyNavigation {
@@ -1902,13 +1901,8 @@ impl EngineState {
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
             Command::ClearFavicons => self.clear_favicons(),
             Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
-            Command::TrustRejectedCertificate {
-                tab,
-                uri,
-                sha256,
-                root_pem,
-            } => {
-                self.trust_rejected_certificate(tab, &uri, &sha256, root_pem.as_deref());
+            Command::TrustRejectedCertificate { tab, uri, sha256 } => {
+                self.trust_rejected_certificate(tab, &uri, &sha256);
             }
             action => self.dispatch_tab_action(action),
         }
@@ -2029,13 +2023,7 @@ impl EngineState {
         }
     }
 
-    fn trust_rejected_certificate(
-        &mut self,
-        tab: TabId,
-        uri: &str,
-        sha256: &str,
-        root_pem: Option<&str>,
-    ) {
+    fn trust_rejected_certificate(&mut self, tab: TabId, uri: &str, sha256: &str) {
         let Some(engine_tab) = self.tabs.get(&tab) else {
             return;
         };
@@ -2044,7 +2032,6 @@ impl EngineState {
             &self.sessions,
             uri,
             sha256,
-            root_pem,
         ) {
             Ok(true) => engine_tab.web_view.reload(),
             Ok(false) => (),

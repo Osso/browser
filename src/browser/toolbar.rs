@@ -46,7 +46,6 @@ pub(super) enum ToolbarEvent {
         tab: TabId,
         uri: String,
         sha256: String,
-        root_pem: Option<String>,
     },
 }
 
