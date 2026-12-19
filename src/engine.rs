@@ -2603,6 +2603,44 @@ impl OpenHooks {
     }
 }
 
+fn connect_page_copy(tab: TabId, view: &WebView, events: &UnboundedSender<Event>) {
+    let manager = view
+        .user_content_manager()
+        .expect("WebView content manager");
+    let prefix = glib::uuid_string_random().to_string();
+    let source = include_str!("../assets/page-copy.js").replace("__BROWSER_COPY_PREFIX__", &prefix);
+    let tx = events.clone();
+    manager.connect_script_message_received(Some("browserCopy"), move |_, value| {
+        let Some(json) = value.to_json(0) else { return };
+        let Ok(message) = serde_json::from_str::<String>(&json) else {
+            return;
+        };
+        let Some(text) = message.strip_prefix(&prefix) else {
+            return;
+        };
+        if !text.is_empty() && !text.contains('\0') {
+            send_event(
+                &tx,
+                Event::PageCopiedText {
+                    tab,
+                    text: text.to_owned(),
+                },
+            );
+        }
+    });
+    if !manager.register_script_message_handler("browserCopy", None) {
+        log::error!("could not register website copy handler for tab {tab}");
+        return;
+    }
+    manager.add_script(&UserScript::new(
+        &source,
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
+}
+
 fn connect_signals(
     tab: TabId,
     web_view: &WebView,
@@ -2619,6 +2657,9 @@ fn connect_signals(
         let title = web_view.title().map(String::from).unwrap_or_default();
         send_page_identity(&tx, Event::Title { tab, title }, private);
     });
+    if crate::APP_ID == "browser" && !hooks.automation {
+        connect_page_copy(tab, web_view, events);
+    }
     connect_navigation_signals(tab, web_view, events, private);
     if !private {
         session_history::connect_history_signals(tab, web_view, events);
