@@ -1,50 +1,66 @@
 //! Restrict the credential verb to the installed CLI; same UID alone is not enough.
+use crate::enpass::{self, CliIdentity};
 use std::fs::{self, File};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::MetadataExt, net::UnixStream};
-use std::path::{Path, PathBuf};
 
-pub(super) fn is_installed_cli(stream: &UnixStream) -> bool {
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    peer_matches(stream, &home.join(".cargo/bin/browser-cli")).unwrap_or(false)
+pub(crate) struct CliCaller {
+    stream: UnixStream,
+    pub(crate) identity: CliIdentity,
+    pidfd: File,
 }
 
-fn peer_matches(stream: &UnixStream, installed: &Path) -> std::io::Result<bool> {
-    let credentials: libc::ucred = socket_option(stream, libc::SO_PEERCRED)?;
-    if credentials.pid <= 0 || credentials.uid != unsafe { libc::geteuid() } {
-        return Ok(false);
+impl CliCaller {
+    pub(super) fn authenticate(stream: &UnixStream) -> anyhow::Result<Self> {
+        anyhow::ensure!(crate::APP_ID == "browser", "requires desktop Browser");
+        let caller = Self::from_peer(stream)?;
+        // Only Enpass, outside the TLS namespace, can inspect /proc/<pid>/exe.
+        enpass::verify_cli(caller.identity)?;
+        anyhow::ensure!(caller.connected(), "CLI disconnected during verification");
+        Ok(caller)
     }
-    let raw: libc::c_int = socket_option(stream, libc::SO_PEERPIDFD)?;
-    // SO_PEERPIDFD returns a new owned descriptor referring to the connecting process.
-    let pidfd = unsafe { File::from_raw_fd(raw) };
-    let identity = fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd()))?;
-    if identity.lines().find_map(|s| {
-        s.strip_prefix("Pid:")
-            .and_then(|v| v.trim().parse::<i32>().ok())
-    }) != Some(credentials.pid)
-    {
-        return Ok(false);
+
+    pub(crate) fn connected(&self) -> bool {
+        let mut poll = libc::pollfd {
+            fd: self.pidfd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll borrows one initialized descriptor for this nonblocking call.
+        super::caller_connected(&self.stream) && unsafe { libc::poll(&mut poll, 1, 0) } == 0
     }
-    let pinned = File::open(installed)?;
-    let expected = pinned.metadata()?;
-    if !expected.is_file() || expected.uid() != credentials.uid || expected.mode() & 0o022 != 0 {
-        return Ok(false);
+
+    #[cfg(test)]
+    pub(crate) fn fixture(stream: &UnixStream) -> Self {
+        Self::from_peer(stream).unwrap()
     }
-    let actual = fs::metadata(
-        PathBuf::from("/proc")
-            .join(credentials.pid.to_string())
-            .join("exe"),
-    )?;
-    let mut poll = libc::pollfd {
-        fd: pidfd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    Ok(actual.dev() == expected.dev()
-        && actual.ino() == expected.ino()
-        && unsafe { libc::poll(&mut poll, 1, 0) } == 0)
+
+    fn from_peer(stream: &UnixStream) -> anyhow::Result<Self> {
+        let credentials: libc::ucred = socket_option(stream, libc::SO_PEERCRED)?;
+        anyhow::ensure!(
+            credentials.pid > 0 && credentials.uid == unsafe { libc::geteuid() },
+            "invalid CLI peer"
+        );
+        let raw: libc::c_int = socket_option(stream, libc::SO_PEERPIDFD)?;
+        // SO_PEERPIDFD returns a new owned descriptor referring to the connecting process.
+        let pidfd = unsafe { File::from_raw_fd(raw) };
+        let identity = fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd()))?;
+        let pid = identity.lines().find_map(|s| {
+            s.strip_prefix("Pid:")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+        });
+        anyhow::ensure!(pid == Some(credentials.pid), "CLI peer PID mismatch");
+        let meta = pidfd.metadata()?;
+        Ok(Self {
+            stream: stream.try_clone()?,
+            identity: CliIdentity {
+                pid: credentials.pid,
+                dev: meta.dev(),
+                ino: meta.ino(),
+            },
+            pidfd,
+        })
+    }
 }
 
 fn socket_option<T>(stream: &UnixStream, option: i32) -> std::io::Result<T> {
@@ -73,10 +89,19 @@ fn socket_option<T>(stream: &UnixStream, option: i32) -> std::io::Result<T> {
 mod tests {
     use super::*;
     #[test]
-    fn caller_must_be_the_registered_executable() {
-        let (_client, server) = UnixStream::pair().unwrap();
-        assert!(peer_matches(&server, &std::env::current_exe().unwrap()).unwrap());
-        let unregistered = tempfile::NamedTempFile::new().unwrap();
-        assert!(!peer_matches(&server, unregistered.path()).unwrap());
+    fn socket_caller_matches_independently_opened_live_pidfd() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let caller = CliCaller::from_peer(&server).unwrap();
+        let pid = std::process::id() as i32;
+        // SAFETY: pidfd_open takes the current PID and no flags, returning an owned fd.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        assert!(fd >= 0);
+        let meta = unsafe { File::from_raw_fd(fd as i32) }.metadata().unwrap();
+        assert_eq!(caller.identity.pid, pid);
+        assert_eq!(caller.identity.dev, meta.dev());
+        assert_eq!(caller.identity.ino, meta.ino());
+        assert!(caller.connected());
+        drop(client);
+        assert!(!caller.connected());
     }
 }

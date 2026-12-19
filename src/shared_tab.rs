@@ -62,7 +62,7 @@ pub enum SharedCommand {
     EnpassFill {
         origin: String,
         username: String,
-        caller: Option<UnixStream>,
+        caller: Option<CliCaller>,
     },
 }
 
@@ -341,27 +341,22 @@ fn handle_connection(
             SharedCommand::EnpassFill {
                 origin, username, ..
             },
-        )) => {
-            if !cli_peer::is_installed_cli(&stream) {
+        )) => match CliCaller::authenticate(&stream) {
+            Ok(caller) => dispatch_command(
+                tab,
+                instance,
+                SharedCommand::EnpassFill {
+                    origin,
+                    username,
+                    caller: Some(caller),
+                },
+                dispatch,
+            ),
+            Err(error) => {
+                log::debug!("Enpass CLI verification refused: {error}");
                 Err("denied".into())
-            } else {
-                stream
-                    .try_clone()
-                    .map_err(|_| "unavailable".to_owned())
-                    .and_then(|caller| {
-                        dispatch_command(
-                            tab,
-                            instance,
-                            SharedCommand::EnpassFill {
-                                origin,
-                                username,
-                                caller: Some(caller),
-                            },
-                            dispatch,
-                        )
-                    })
             }
-        }
+        },
         Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
         Err(error) => Err(error),
     };
@@ -475,7 +470,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "runtime_exceptions",
         "attach",
     ];
-    if cli_peer::is_installed_cli(stream) {
+    if CliCaller::authenticate(stream).is_ok() {
         commands.push("enpass_fill");
     }
     json!(commands)
@@ -572,6 +567,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
 
 #[path = "shared_cli_peer.rs"]
 mod cli_peer;
+pub(crate) use cli_peer::CliCaller;
 
 fn parse_snapshot(argument: &str) -> Result<SharedCommand, String> {
     #[derive(serde::Deserialize)]
@@ -1104,6 +1100,9 @@ mod tests {
 
     #[test]
     fn every_command_needs_a_fresh_capability_for_its_exact_fields() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = EnvVar::set("XDG_STATE_HOME", dir.path());
         let signer = Signer::new();
         let pin = || Some(signer.pin.clone());
         let capabilities = json!({"tab":0,"command":"capabilities","argument":""});
@@ -1276,7 +1275,10 @@ mod tests {
     }
 
     #[test]
-    fn denies_account_request_from_unregistered_client() {
+    fn denies_account_request_without_an_enpass_verifier() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = EnvVar::set("XDG_STATE_HOME", dir.path());
         let signer = Signer::new();
         let request = signer.line(account_request("https://example.test", "alice"));
         assert_eq!(

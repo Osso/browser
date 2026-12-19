@@ -343,7 +343,11 @@ enum LoginRequest<'a> {
         origin: &'a str,
         document: &'a str,
     },
-    AgentFill {
+    VerifyCli {
+        caller: CliIdentity,
+    },
+    AgentFillV2 {
+        caller: CliIdentity,
         origin: &'a str,
         document: &'a str,
         tab: u64,
@@ -489,14 +493,51 @@ pub async fn request_automatic_fill(origin: &str, document: &str) -> Result<Opti
     request(&LoginRequest::AutoFill { origin, document }).await
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct CliIdentity {
+    pub pid: i32,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// The shared-tab listener is synchronous. Bound this check so a stalled
+/// provider cannot block unrelated CLI requests indefinitely.
+pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Verification {
+        Verified,
+        Denied,
+        Error,
+    }
+
+    let context = glib::MainContext::new();
+    let reply = context
+        .block_on(async {
+            glib::future_with_timeout(
+                std::time::Duration::from_secs(2),
+                request::<Verification>(&LoginRequest::VerifyCli { caller }),
+            )
+            .await
+        })
+        .context("Enpass caller verification timed out")??;
+    ensure!(
+        matches!(reply, Some(Verification::Verified)),
+        "Enpass did not verify CLI"
+    );
+    Ok(())
+}
+
 pub async fn request_agent_fill(
     origin: &str,
     document: &str,
     tab: u64,
     username: &str,
     request_id: &str,
+    caller: CliIdentity,
 ) -> Result<Option<PasswordReply>> {
-    request(&LoginRequest::AgentFill {
+    request(&LoginRequest::AgentFillV2 {
+        caller,
         origin,
         document,
         tab,
@@ -1082,6 +1123,11 @@ mod tests {
 
     #[test]
     fn encodes_login_requests() {
+        let caller = CliIdentity {
+            pid: 17,
+            dev: 4,
+            ino: 77,
+        };
         let origin = "http://localhost:8181";
         for (request, expected) in [
             (
@@ -1114,14 +1160,19 @@ mod tests {
                 serde_json::json!({"type":"picker_fill", "origin":origin, "document":"document-a", "ticket":"synthetic-ticket", "id":"account-2"}),
             ),
             (
-                LoginRequest::AgentFill {
+                LoginRequest::VerifyCli { caller },
+                serde_json::json!({"type":"verify_cli","caller":{"pid":17,"dev":4,"ino":77}}),
+            ),
+            (
+                LoginRequest::AgentFillV2 {
+                    caller,
                     origin,
                     document: "document-a",
                     tab: 42,
                     username: "account@example.test",
                     request_id: "request-a",
                 },
-                serde_json::json!({"type":"agent_fill", "origin":origin, "document":"document-a", "tab":42, "username":"account@example.test", "request_id":"request-a"}),
+                serde_json::json!({"type":"agent_fill_v2", "caller":{"pid":17,"dev":4,"ino":77}, "origin":origin, "document":"document-a", "tab":42, "username":"account@example.test", "request_id":"request-a"}),
             ),
         ] {
             let frame = encode_frame(&request).unwrap();
@@ -1283,7 +1334,7 @@ mod tests {
             assert_eq!(
                 value,
                 serde_json::json!({
-                    "type": "agent_fill", "origin": "https://example.test", "document": "doc-a",
+                    "type": "agent_fill_v2", "caller":{"pid":17,"dev":4,"ino":77}, "origin": "https://example.test", "document": "doc-a",
                     "tab": 42, "username": "test-user", "request_id": "req-a"
                 })
             );
@@ -1291,7 +1342,12 @@ mod tests {
             assert_eq!(stream.read(&mut [0]).unwrap(), 0);
         });
         glib::MainContext::new().block_on(async {
-            let request = LoginRequest::AgentFill {
+            let request = LoginRequest::AgentFillV2 {
+                caller: CliIdentity {
+                    pid: 17,
+                    dev: 4,
+                    ino: 77,
+                },
                 origin: "https://example.test",
                 document: "doc-a",
                 tab: 42,

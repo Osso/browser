@@ -66,12 +66,12 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Agent-requested exact-account autofill
 
-**Blocked (known gap, user decision 2026-12-09):** `browser-cli enpass-fill` is always refused with "Enpass fill denied". Since `51dc6e6`, the browser runs inside the bwrap trust namespace ([browser spec](browser.md)). Inside it, the caller check in `src/shared_cli_peer.rs` cannot read `/proc/<caller>/exe` (EACCES), so it can never confirm the installed `browser-cli` and fails closed. The refusal is kept on purpose; do not relax the caller check. Lifting the block needs a design that verifies the caller outside the namespace.
+- [ ] Only the installed `browser-cli` may discover or request `enpass-fill` on desktop Browser. Require a fresh [Pi authorization](browser.md) for `enpass_fill`, tab ID, nonempty current Browser instance and the exact origin/username argument. Require independent confirmation of the live CLI executable by Enpass outside the Browser trust namespace. Missing or failed confirmation must not authorize a fill.
 
-- [ ] An authenticated CLI request must specify one ordinary non-private tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
-- [ ] Before sending `agent_fill`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
-- [ ] Enpass permits `agent_fill` only after a successful manual password selection in the current browser process since unlock. Vault lock or browser exit ends this grant. Saved pairing or passkey sign-in alone does not grant CLI access.
-- [ ] Require an exact account and origin match in the unlocked vault. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
+- [ ] An authenticated CLI request must specify one non-private Agent-panel tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
+- [ ] Before sending `agent_fill_v2`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
+- [ ] Enpass permits `agent_fill_v2` only after a successful manual password selection in the current browser process since unlock. Vault lock or browser exit ends this grant. Saved pairing or passkey sign-in alone does not grant CLI access.
+- [ ] Require an exact account and origin match in the unlocked vault against the selected tab’s committed URL (scheme, host and effective port). The caller’s origin is a constraint, not the source of the lookup. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
 - [ ] Permit only one pending fill operation per tab. A navigation, tab closure, or CLI caller disconnection cancels the pending Enpass connection; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
 
 ## How it works

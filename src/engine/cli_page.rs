@@ -2,13 +2,12 @@
 use super::{ENPASS_WORLD, EngineState, EngineTab, LoginBinding, TabId, ViewPasskeys, shared_view};
 use crate::{
     enpass,
-    shared_tab::{SharedCommand, caller_connected},
+    shared_tab::{CliCaller, SharedCommand},
 };
 use futures::future::{Either, select};
 use glib::object::ObjectExt as _;
 use std::{
     cell::RefCell,
-    os::unix::net::UnixStream,
     rc::{Rc, Weak},
     sync::mpsc::SyncSender,
     time::{Duration, Instant},
@@ -60,7 +59,7 @@ struct AgentFill {
     id: String,
     binding: LoginBinding,
     username: String,
-    caller: UnixStream,
+    caller: CliCaller,
     view: glib::WeakRef<WebView>,
     state: Weak<RefCell<ViewPasskeys>>,
 }
@@ -145,7 +144,7 @@ fn start_agent_fill(
     entry: &EngineTab,
     origin: String,
     username: String,
-    caller: UnixStream,
+    caller: CliCaller,
     reply: CliReply,
 ) {
     let view = &entry.web_view;
@@ -159,7 +158,7 @@ fn start_agent_fill(
         return;
     };
     if view.is_loading()
-        || !caller_connected(&caller)
+        || !caller.connected()
         || username.is_empty()
         || current.agent_fill.is_some()
         || current.logins.is_some()
@@ -195,9 +194,9 @@ fn start_agent_fill(
     current.agent_fill = Some(AgentFillOperation { id, task });
 }
 
-async fn wait_for_cancellation(caller: &UnixStream, timeout: Duration) {
+async fn wait_for_cancellation(caller: &CliCaller, timeout: Duration) {
     let deadline = Instant::now() + timeout;
-    while caller_connected(caller) {
+    while caller.connected() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
@@ -208,7 +207,7 @@ async fn wait_for_cancellation(caller: &UnixStream, timeout: Duration) {
 
 impl AgentFill {
     fn current_view(&self) -> Option<WebView> {
-        if !caller_connected(&self.caller) {
+        if !self.caller.connected() {
             return None;
         }
         let state = self.state.upgrade()?;
@@ -246,6 +245,7 @@ impl AgentFill {
             self.tab,
             &self.username,
             &self.id,
+            self.caller.identity,
         )
         .await
         {
@@ -294,7 +294,8 @@ mod tests {
 
     #[test]
     fn agent_fill_monitor_waits_for_full_close_and_cancels_before_timeout() {
-        let (peer, caller) = UnixStream::pair().unwrap();
+        let (peer, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        let caller = CliCaller::fixture(&socket);
         peer.shutdown(Shutdown::Write).unwrap();
         glib::MainContext::new().block_on(async {
             let monitor = Box::pin(wait_for_cancellation(&caller, Duration::from_secs(2)));
