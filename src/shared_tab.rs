@@ -510,7 +510,13 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
         "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
         "attach" => SharedCommand::Attach(upload::parse(&argument()?)?),
-        "enpass_fill" => parse_enpass_fill(&argument()?)?,
+        "enpass_fill" => {
+            let argument = argument()?;
+            if instance.as_deref().is_none_or(str::is_empty) {
+                return Err("enpass_fill requires a Browser instance".into());
+            }
+            parse_enpass_fill(&argument)?
+        }
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
         "snapshot" => parse_snapshot(&argument()?)?,
@@ -973,8 +979,20 @@ mod tests {
         }
     }
 
+    const ACCOUNT_ORIGIN: &str = "https://example.test";
+    const ACCOUNT_USERNAME: &str = "alice";
+
     fn account_request(origin: &str, username: &str) -> Value {
-        json!({"tab": 3, "command": "enpass_fill", "argument": json!({"origin": origin, "username": username}).to_string()})
+        json!({
+            "tab": 3,
+            "instance": "11111111-1111-4111-8111-111111111111",
+            "command": "enpass_fill",
+            "argument": account_argument(origin, username),
+        })
+    }
+
+    fn account_argument(origin: &str, username: &str) -> String {
+        json!({"origin": origin, "username": username}).to_string()
     }
 
     #[test]
@@ -1004,7 +1022,8 @@ mod tests {
             r#"{"origin":"https://example.test"}"#,
             r#"{"origin":"https://example.test","username":"alice","extra":true}"#,
         ] {
-            let request = json!({"tab": 3, "command": "enpass_fill", "argument": argument});
+            let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+            request["argument"] = json!(argument);
             assert_eq!(
                 parse_request(&request).unwrap_err(),
                 "invalid account request"
@@ -1183,6 +1202,76 @@ mod tests {
         assert_eq!(
             read_request(&mut server).unwrap_err(),
             "request read failed"
+        );
+    }
+
+    fn assert_account_instance_required(request: Value) {
+        let signer = Signer::new();
+        assert_eq!(
+            response_with_pin(&signer.line(request), Some(signer.pin)),
+            json!({"ok": false, "error": "enpass_fill requires a Browser instance"})
+        );
+    }
+
+    #[test]
+    fn rejects_signed_enpass_fill_without_instance() {
+        let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        request.as_object_mut().unwrap().remove("instance");
+        assert_account_instance_required(request);
+    }
+
+    #[test]
+    fn rejects_signed_enpass_fill_with_empty_instance() {
+        let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        request["instance"] = json!("");
+        assert_account_instance_required(request);
+    }
+
+    fn assert_account_capability_mismatch(field: &str, replacement: Value) {
+        let signer = Signer::new();
+        let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        request["capability"] = json!(signer.token(&request));
+        request[field] = replacement;
+        assert_eq!(
+            response_with_pin(&line(&request), Some(signer.pin)),
+            json!({"ok": false, "error": "operation mismatch"})
+        );
+    }
+
+    #[test]
+    fn rejects_enpass_fill_capability_with_mutated_operation() {
+        assert_account_capability_mismatch("command", json!("url"));
+    }
+
+    #[test]
+    fn rejects_enpass_fill_capability_with_mutated_tab() {
+        assert_account_capability_mismatch("tab", json!(4));
+    }
+
+    #[test]
+    fn rejects_enpass_fill_capability_with_mutated_instance() {
+        assert_account_capability_mismatch(
+            "instance",
+            json!("22222222-2222-4222-8222-222222222222"),
+        );
+    }
+
+    #[test]
+    fn rejects_enpass_fill_capability_with_mutated_account() {
+        assert_account_capability_mismatch(
+            "argument",
+            json!(account_argument(ACCOUNT_ORIGIN, "bob")),
+        );
+    }
+
+    #[test]
+    fn rejects_enpass_fill_capability_with_mutated_origin() {
+        assert_account_capability_mismatch(
+            "argument",
+            json!(account_argument(
+                "https://other.example.test",
+                ACCOUNT_USERNAME
+            )),
         );
     }
 
@@ -1476,10 +1565,10 @@ mod tests {
 
     #[test]
     fn account_dispatch_waits_longer_than_ordinary_dispatch() {
-        let (_, _, command) =
-            parse_request(&account_request("https://example.test", "alice")).unwrap();
+        let (tab, instance, command) =
+            parse_request(&account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME)).unwrap();
         let result = thread::scope(|scope| {
-            dispatch_command(3, None, command, &|_, _, _, reply| {
+            dispatch_command(tab, instance, command, &|_, _, _, reply| {
                 scope.spawn(move || {
                     thread::sleep(DISPATCH_TIMEOUT + Duration::from_secs(1));
                     reply
