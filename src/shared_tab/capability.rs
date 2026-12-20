@@ -134,7 +134,7 @@ impl Claims {
     }
 }
 
-pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<(), String> {
+pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<String, String> {
     let claims = authenticate(token, pin)?;
     let mut used = USED.lock().map_err(|_| "nonce store unavailable")?;
     let time = now();
@@ -144,7 +144,7 @@ pub(super) fn approve(token: &str, op: &Op, pin: &Pin) -> Result<(), String> {
         return Err("capability nonce already used".into());
     }
     used.insert(claims.nonce, claims.expires_at_ms);
-    Ok(())
+    Ok(claims.session_id)
 }
 
 #[cfg(test)]

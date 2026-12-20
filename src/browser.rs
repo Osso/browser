@@ -202,6 +202,7 @@ struct TabState {
     can_back: bool,
     can_forward: bool,
     login_eligible: bool,
+    cli_owner: Option<String>,
     site_connection: crate::engine::site_connection::SiteConnection,
 }
 

@@ -25,6 +25,39 @@ const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DialogAction {
+    #[serde(skip_deserializing)]
+    Inspect,
+    Accept {
+        id: String,
+    },
+    Dismiss {
+        id: String,
+    },
+    Answer {
+        id: String,
+        text: String,
+    },
+}
+
+impl fmt::Debug for DialogAction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Inspect => "Inspect",
+            Self::Accept { .. } => "Accept(<redacted>)",
+            Self::Dismiss { .. } => "Dismiss(<redacted>)",
+            Self::Answer { .. } => "Answer(<redacted>)",
+        })
+    }
+}
+
+pub struct CliNewTab {
+    pub url: String,
+    pub session: String,
+}
+
 pub enum SharedCommand {
     List,
     Close,
@@ -56,7 +89,11 @@ pub enum SharedCommand {
     Press(String),
     Open(String),
     /// Open a background Agent-panel tab; an empty argument leaves it blank.
-    New(String),
+    New(CliNewTab),
+    Dialog {
+        session: String,
+        action: DialogAction,
+    },
     Fill(String, String),
     Type(String, String),
     EnpassFill {
@@ -97,6 +134,7 @@ impl fmt::Debug for SharedCommand {
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
             Self::New(_) => formatter.debug_tuple("New").field(&"<redacted>").finish(),
+            Self::Dialog { .. } => formatter.write_str("Dialog(<redacted>)"),
             Self::Fill(_, _) => formatter
                 .debug_tuple("Fill")
                 .field(&"<redacted>")
@@ -318,12 +356,15 @@ fn handle_connection(
             return;
         }
     };
-    if let Err(error) = authorize(&request, pin.as_ref()) {
-        if let Err(error) = write_response(&mut stream, Err(error)) {
-            log::debug!("capability refusal reply failed: {error}");
+    let session = match authorize(&request, pin.as_ref()) {
+        Ok(session) => session,
+        Err(error) => {
+            if let Err(error) = write_response(&mut stream, Err(error)) {
+                log::debug!("capability refusal reply failed: {error}");
+            }
+            return;
         }
-        return;
-    }
+    };
     let name = request.get("command").and_then(Value::as_str);
     if name == Some("capabilities") && request["tab"] == 0 && request["argument"] == "" {
         let result = capabilities(&stream).to_string();
@@ -333,7 +374,7 @@ fn handle_connection(
         return;
     }
     let dispatch = dispatch.as_ref();
-    let parsed = parse_request(&request);
+    let parsed = parse_request(&request, session);
     let result = match parsed {
         Ok((
             tab,
@@ -369,8 +410,8 @@ fn handle_connection(
     }
 }
 
-/// Every request, including `capabilities`, needs a fresh Pi capability for its exact fields.
-fn authorize(request: &Value, pin: Option<&pin::Pin>) -> Result<(), String> {
+/// Returns the session ID only after approving a fresh Pi capability for the exact request.
+fn authorize(request: &Value, pin: Option<&pin::Pin>) -> Result<String, String> {
     let pin = pin.ok_or("unavailable")?;
     let token = request
         .get("capability")
@@ -442,6 +483,8 @@ fn capabilities(stream: &UnixStream) -> Value {
         "close",
         "new",
         "open",
+        "dialog",
+        "dialog_reply",
         "url",
         "title",
         "snapshot",
@@ -476,7 +519,10 @@ fn capabilities(stream: &UnixStream) -> Value {
     json!(commands)
 }
 
-fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand), String> {
+fn parse_request(
+    request: &Value,
+    session: String,
+) -> Result<(u64, Option<String>, SharedCommand), String> {
     let object = request.as_object().ok_or("request must be a JSON object")?;
     let tab = object
         .get("tab")
@@ -551,7 +597,14 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         }
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
-        "new" => SharedCommand::New(argument()?),
+        "new" => SharedCommand::New(CliNewTab {
+            url: argument()?,
+            session,
+        }),
+        "dialog" | "dialog_reply" => SharedCommand::Dialog {
+            session,
+            action: parse_dialog_action(name, instance.as_deref(), &argument()?)?,
+        },
         "fill" => {
             let [selector, text] = parse_selector_text(&argument()?)?;
             SharedCommand::Fill(selector, text)
@@ -568,6 +621,33 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
 #[path = "shared_cli_peer.rs"]
 mod cli_peer;
 pub(crate) use cli_peer::CliCaller;
+
+fn parse_dialog_action(
+    command: &str,
+    instance: Option<&str>,
+    argument: &str,
+) -> Result<DialogAction, String> {
+    if instance.is_none_or(str::is_empty) {
+        return Err("dialog commands require a Browser instance".into());
+    }
+    if command == "dialog" {
+        return if argument.is_empty() {
+            Ok(DialogAction::Inspect)
+        } else {
+            Err("dialog requires an empty argument".into())
+        };
+    }
+    let invalid_reply = "invalid dialog_reply argument";
+    // Require a JSON object, not Serde's alternate sequence form for structs.
+    if !argument.trim_start().starts_with('{') {
+        return Err(invalid_reply.into());
+    }
+    let action = serde_json::from_str(argument).map_err(|_| invalid_reply)?;
+    if matches!(&action, DialogAction::Answer { text, .. } if text.contains('\0')) {
+        return Err(invalid_reply.into());
+    }
+    Ok(action)
+}
 
 fn parse_snapshot(argument: &str) -> Result<SharedCommand, String> {
     #[derive(serde::Deserialize)]
@@ -706,6 +786,10 @@ mod tests {
     use std::io::{BufRead, BufReader};
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand), String> {
+        super::parse_request(request, "fixture-session".into())
+    }
 
     #[test]
     fn peer_ownership_accepts_the_same_user_and_fails_closed_without_credentials() {
@@ -963,8 +1047,8 @@ mod tests {
                 | SharedCommand::Click(value)
                 | SharedCommand::Press(value)
                 | SharedCommand::Open(value)
-                | SharedCommand::New(value)
                 | SharedCommand::Count(value) => value,
+                SharedCommand::New(CliNewTab { url, .. }) => url,
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(value, argument);
@@ -972,6 +1056,79 @@ mod tests {
                 format!("{command:?}"),
                 format!("{expected}(\"<redacted>\")")
             );
+        }
+    }
+
+    fn dialog_request(command: &str, argument: &str) -> Value {
+        json!({"tab": 3, "instance": "browser-2", "command": command, "argument": argument})
+    }
+
+    #[test]
+    fn parses_dialog_inspect_and_replies_and_redacts_debug() {
+        let (_, _, inspect) = parse_request(&dialog_request("dialog", "")).unwrap();
+        assert!(matches!(
+            inspect,
+            SharedCommand::Dialog {
+                action: DialogAction::Inspect,
+                ..
+            }
+        ));
+        for (name, expected_text) in [
+            ("accept", None),
+            ("dismiss", None),
+            ("answer", Some("private-text")),
+        ] {
+            let mut argument = json!({"action": name, "id": "private-id"});
+            if let Some(text) = expected_text {
+                argument["text"] = json!(text);
+            }
+            let request = dialog_request("dialog_reply", &argument.to_string());
+            let (_, _, command) = parse_request(&request).unwrap();
+            assert_eq!(format!("{command:?}"), "Dialog(<redacted>)");
+            let SharedCommand::Dialog { action, .. } = command else {
+                panic!("expected dialog reply");
+            };
+            assert!(!format!("{action:?}").contains("private-"));
+            let (action_name, id, text) = match action {
+                DialogAction::Accept { id } => ("accept", id, None),
+                DialogAction::Dismiss { id } => ("dismiss", id, None),
+                DialogAction::Answer { id, text } => ("answer", id, Some(text)),
+                DialogAction::Inspect => panic!("expected dialog reply"),
+            };
+            assert_eq!(
+                (action_name, id.as_str(), text.as_deref()),
+                (name, "private-id", expected_text)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_dialog_arguments_and_missing_instances() {
+        let valid_reply = r#"{"action":"dismiss","id":"dialog-id"}"#;
+        for (name, argument) in [("dialog", ""), ("dialog_reply", valid_reply)] {
+            let mut request = dialog_request(name, argument);
+            request["instance"] = json!("");
+            assert!(parse_request(&request).is_err());
+            request.as_object_mut().unwrap().remove("instance");
+            assert!(parse_request(&request).is_err());
+            request = dialog_request(name, argument);
+            request["argument"] = json!({});
+            assert!(parse_request(&request).is_err());
+        }
+        assert!(parse_request(&dialog_request("dialog", " ")).is_err());
+        for invalid in [
+            "",
+            r#"["accept","id"]"#,
+            r#"{"action":"inspect","id":"id"}"#,
+            r#"{"action":"accept"}"#,
+            r#"{"action":"dismiss","id":1}"#,
+            r#"{"action":"accept","id":"id","text":null}"#,
+            r#"{"action":"dismiss","id":"id","extra":true}"#,
+            r#"{"action":"answer","id":"id"}"#,
+            r#"{"action":"answer","id":"id","text":1}"#,
+            r#"{"action":"answer","id":"id","text":"value\u0000"}"#,
+        ] {
+            assert!(parse_request(&dialog_request("dialog_reply", invalid)).is_err());
         }
     }
 
@@ -1045,15 +1202,29 @@ mod tests {
     }
 
     fn response_with_pin(request: &[u8], pin: Option<pin::Pin>) -> Value {
+        response_with_dispatch(request, pin, |_, _, _, _| {
+            panic!("request must not dispatch")
+        })
+    }
+
+    fn response_with_dispatch(
+        request: &[u8],
+        pin: Option<pin::Pin>,
+        dispatch: impl Fn(
+            u64,
+            Option<String>,
+            SharedCommand,
+            SyncSender<Result<String, String>>,
+        ) -> Result<(), String>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Value {
         let (mut client, server) = UnixStream::pair().unwrap();
         client.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
         client.write_all(request).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
-        handle_connection(
-            server,
-            pin,
-            &Arc::new(|_, _, _, _| panic!("rejected request must not dispatch")),
-        );
+        handle_connection(server, pin, &Arc::new(dispatch));
         let mut response = String::new();
         BufReader::new(client).read_line(&mut response).unwrap();
         serde_json::from_str(&response).unwrap()
@@ -1109,7 +1280,9 @@ mod tests {
         let reply = response_with_pin(&signer.line(capabilities.clone()), pin());
         let commands: Vec<String> =
             serde_json::from_str(reply["result"].as_str().unwrap()).unwrap();
-        assert!(commands.iter().any(|name| name == "attach"));
+        for advertised in ["attach", "dialog", "dialog_reply"] {
+            assert!(commands.iter().any(|name| name == advertised));
+        }
         assert!(!commands.iter().any(|name| name == "pick_files"));
 
         let url = json!({"tab":1,"command":"url"});
@@ -1152,6 +1325,66 @@ mod tests {
             response_with_pin(&other.line(url), pin())["error"],
             "invalid signature for pinned Pi server"
         );
+    }
+
+    #[test]
+    fn signed_new_and_dialog_commands_use_only_the_claimed_session() {
+        let signer = Signer::new();
+        for (name, argument) in [
+            ("new", ""),
+            ("dialog", ""),
+            ("dialog_reply", r#"{"action":"accept","id":"dialog-id"}"#),
+        ] {
+            let mut request = dialog_request(name, argument);
+            request["session"] = json!("untrusted-session");
+            let response = response_with_dispatch(
+                &signer.line(request),
+                Some(signer.pin.clone()),
+                move |tab, instance, command, reply| {
+                    assert_eq!(tab, 3);
+                    assert_eq!(instance.as_deref(), Some("browser-2"));
+                    let session = match command {
+                        SharedCommand::New(CliNewTab { session, .. }) if name == "new" => session,
+                        SharedCommand::Dialog {
+                            session,
+                            action: DialogAction::Inspect,
+                        } if name == "dialog" => session,
+                        SharedCommand::Dialog {
+                            session,
+                            action: DialogAction::Accept { .. },
+                        } if name == "dialog_reply" => session,
+                        other => panic!("unexpected command: {other:?}"),
+                    };
+                    reply.send(Ok(session)).unwrap();
+                    Ok(())
+                },
+            );
+            assert_eq!(response, json!({"ok":true,"result":"s1"}));
+        }
+    }
+
+    #[test]
+    fn signed_dialog_reply_rejects_changes_to_the_destination_or_reply() {
+        let signer = Signer::new();
+        let request = dialog_request(
+            "dialog_reply",
+            r#"{"action":"answer","id":"id","text":"one"}"#,
+        );
+        for (field, value) in [
+            ("command", json!("dialog")),
+            ("tab", json!(4)),
+            ("instance", json!("browser-3")),
+            (
+                "argument",
+                json!(r#"{"action":"answer","id":"id","text":"two"}"#),
+            ),
+        ] {
+            let mut mutated = request.clone();
+            mutated["capability"] = json!(signer.token(&request));
+            mutated[field] = value;
+            let response = response_with_pin(&line(&mutated), Some(signer.pin.clone()));
+            assert_eq!(response["error"], "operation mismatch");
+        }
     }
 
     #[test]

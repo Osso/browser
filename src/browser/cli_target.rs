@@ -1,7 +1,7 @@
 //! The shared browser-cli socket reaches only tabs in the fixed Agent panel.
 
 use super::{Browser, Command, Context, TabId, Window};
-use crate::shared_tab::SharedCommand;
+use crate::shared_tab::{CliNewTab, SharedCommand};
 use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
 
@@ -50,12 +50,12 @@ impl Browser {
     /// Opens a background tab at the end of the Agent panel, optionally loading `url`.
     pub(crate) fn open_cli_tab(
         &mut self,
-        url: &str,
+        CliNewTab { url, session }: CliNewTab,
         instance: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let destination = (!url.is_empty()).then(|| web_url(url)).transpose()?;
+        let destination = (!url.is_empty()).then(|| web_url(&url)).transpose()?;
         let agent = self
             .agent_panel()
             .filter(|_| !self.private)
@@ -63,6 +63,8 @@ impl Browser {
         let id = self
             .create_web_tab(agent, Placement::PanelEnd, window, cx)
             .ok_or("could not open a CLI tab")?;
+        self.update_tab(id, |tab| tab.cli_owner = Some(session));
+        self.engine.send(Command::EnableAgentDialogs(id));
         if let Some(destination) = destination {
             self.load_tab_url(id, destination.as_str(), window, cx);
         }
@@ -135,8 +137,23 @@ impl Browser {
                 });
                 let _ = reply.send(Ok("ok".into()));
             }
-            _ => {
-                self.wake_tab(id, window, cx);
+            command => {
+                match &command {
+                    SharedCommand::Dialog { session, .. }
+                        if tab.cli_owner.as_deref() != Some(session.as_str()) =>
+                    {
+                        let _ = reply.send(Err("denied".into()));
+                        return;
+                    }
+                    SharedCommand::Dialog { .. } if self.is_unloaded(id) => {
+                        let _ = reply.send(Err("tab is sleeping".into()));
+                        return;
+                    }
+                    SharedCommand::Dialog { .. } => {}
+                    _ => {
+                        self.wake_tab(id, window, cx);
+                    }
+                }
                 self.engine.send(Command::CliPage {
                     tab: id,
                     command,
