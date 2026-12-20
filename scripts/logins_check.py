@@ -2,6 +2,7 @@
 
 Build: cargo build --release --bins && cargo build --example vpointer
 Run with real Enpass: python scripts/logins_check.py target/logins-proof --enpass ../enpass/target/release/enpass-gui
+For installed Halcyon, pass --binary <tree>/bin/browser --enpass <tree>/enpass-gui.
 Use a fresh output directory under trusted, non-writable-by-others ancestors.
 Run with a fake socket: python scripts/logins_check.py target/logins-fake-proof --fake
 Run only the modal regression: python scripts/logins_check.py target/logins-shadow-modal-proof --fake --shadow-modal-only
@@ -12,7 +13,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import socket
 import socketserver
@@ -31,6 +31,7 @@ from enpass_check import (
     click_prompt_button,
     click_word,
     focus,
+    prepare_browser_desktop,
     prepare_vault,
     text_positions,
     wait_prompt,
@@ -696,6 +697,19 @@ def real_binary(prebuilt):
     return TARGET / "release/enpass-gui"
 
 
+def picker_command(out, binary):
+    # Preserve the literal path: resolving a symlink would mask a rejected install.
+    binary = binary.absolute()
+    command = [str(binary)]
+    if binary.parent.name == "bin":
+        lib = binary.parent.parent / "halcyon/lib"
+        if not (lib / "libWPEWebKit-2.0.so.1").is_file():
+            raise FileNotFoundError(f"Missing installed Halcyon engine in {lib}")
+        command = ["env", f"LD_LIBRARY_PATH={lib}", *command]
+    prepare_browser_desktop(out, binary)
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -714,13 +728,7 @@ def main():
         "use a fresh private seat output directory"
     )
     enpass = None if args.fake else real_binary(args.enpass)
-    if enpass:
-        desktop = out / "data/applications/browser.desktop"
-        desktop.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / "assets/browser.desktop", desktop)
-        assert f"Exec={args.binary.resolve()} %u" in desktop.read_text().splitlines(), (
-            "browser binary must match the trusted desktop fixture exactly"
-        )
+    app = picker_command(out, args.binary) if enpass else [str(args.binary.resolve())]
     server = serve_fixtures()
     origin = f"http://localhost:{server.server_address[1]}"
     try:
@@ -728,7 +736,7 @@ def main():
             env = {"RUST_LOG": "browser=debug,warn", "HOME": home}
             if enpass:
                 prepare_vault(Path(home))
-            with Seat([str(args.binary.resolve())], out, scale=1, env=env) as seat:
+            with Seat(app, out, scale=1, env=env) as seat:
                 focus(seat, "browser")
                 if not args.shadow_modal_only:
                     fixture = (

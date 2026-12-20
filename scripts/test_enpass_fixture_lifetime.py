@@ -7,10 +7,31 @@ from pathlib import Path
 from unittest.mock import patch
 
 import enpass_check
+from logins_check import picker_command
 from seat import serve_fixtures
 
 
 class FixtureLifetimeTest(unittest.TestCase):
+    def test_installed_picker_uses_selected_browser_and_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            out = root / "seat"
+            tree = root / "live"
+            binary = tree / "bin/browser"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            lib = tree / "halcyon/lib"
+            with self.assertRaisesRegex(FileNotFoundError, "Halcyon"):
+                picker_command(out, binary)
+            lib.mkdir(parents=True)
+            (lib / "libWPEWebKit-2.0.so.1").touch()
+            self.assertEqual(
+                picker_command(out, binary),
+                ["env", f"LD_LIBRARY_PATH={lib}", str(binary)],
+            )
+            entry = (out / "data/applications/browser.desktop").read_text()
+            self.assertIn(f"Exec={binary} %u", entry.splitlines())
+
     def test_setup_failure_leaves_no_listener_or_worker(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
