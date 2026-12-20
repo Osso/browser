@@ -83,7 +83,7 @@ def check_fill(env, port, wrong_port, approved):
 
     call("open", origin + "/index.html")
     try:
-        call("wait", "#status", "--ready")
+        call("wait", "--ready", "#clear")
         call("click", "#clear")
         if not approved:
             fill(origin, "agent-test-user", "denied")
