@@ -123,18 +123,17 @@ def job(variant, action, digest=None):
     ]
     if digest:
         args.append("releaseDigest=" + digest)
-    last = None
-    with subprocess.Popen(
-        [CLIENT, "client", *args], env=client_env(), stdout=subprocess.PIPE
-    ) as process:
-        for line in process.stdout:
-            print(line.decode(), end="", flush=True)
-            last = line
-        require(
-            process.wait() == 0 and last,
-            f"{action} failed; check controller history before any further action",
+    process = subprocess.run(
+        [CLIENT, "client", *args], env=client_env(), capture_output=True, text=True
+    )
+    # A completed job has terminal JSON. A failed poll reports its ID only on stderr.
+    if process.stdout:
+        print(process.stdout, end="", flush=True)
+    if process.returncode or not process.stdout:
+        raise SystemExit(
+            f"{process.stderr.rstrip()}\n{action} failed; check controller history before any further action"
         )
-    result = json.loads(last)
+    result = json.loads(process.stdout)
     reply = result["output"]
     require(
         result["state"] == "succeeded" and reply.get("ok") is True,
