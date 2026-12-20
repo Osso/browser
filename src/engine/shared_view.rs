@@ -381,7 +381,7 @@ fn committed_origin(web_view: &WebView) -> Result<String, String> {
     origin(&uri).ok_or_else(|| "page must use HTTP or HTTPS".into())
 }
 
-fn origin(uri: &str) -> Option<String> {
+pub(super) fn origin(uri: &str) -> Option<String> {
     let url = Url::parse(uri).ok()?;
     match (url.scheme(), url.host_str()?) {
         ("https" | "http", _) => Some(url.origin().ascii_serialization()),

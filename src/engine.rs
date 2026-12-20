@@ -36,6 +36,7 @@ mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
 pub use page_context_menu::PageContextMenuRow;
+pub(crate) mod script_dialog;
 mod session_history;
 mod sessions;
 mod shared_view;
@@ -315,6 +316,10 @@ pub enum Event {
     Cursor {
         tab: TabId,
         cursor: CursorStyle,
+    },
+    ScriptDialog {
+        tab: TabId,
+        request: Option<script_dialog::Request>,
     },
     PageCopiedText {
         tab: TabId,
@@ -1504,6 +1509,7 @@ struct EngineTab {
     close_handler: glib::SignalHandlerId,
     connection_signals: site_connection::ConnectionSignals,
     page_context_menu: page_context_menu::PageContextMenu,
+    dialogs: Option<Rc<script_dialog::Dialogs>>,
     failed_requests: failed_requests::FailedRequests,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
@@ -1642,6 +1648,9 @@ impl EngineTab {
         self.passkeys
             .borrow_mut()
             .invalidate_document(&self.passkey_router);
+        if let Some(dialogs) = self.dialogs {
+            dialogs.cancel();
+        }
         self.web_view.disconnect(self.close_handler);
         self.connection_signals.disconnect(&self.web_view);
         self.web_view.try_close();
@@ -1880,7 +1889,7 @@ impl EngineState {
     }
 
     fn handle(&mut self, command: Command) {
-        self.retire_page_menu_for_command(&command);
+        self.retire_page_overlays(&command);
         let clears_clipboard = match &command {
             Command::Activate(..)
             | Command::Focus { focused: false, .. }
@@ -2230,7 +2239,7 @@ impl EngineState {
         });
     }
 
-    fn retire_page_menu_for_command(&self, command: &Command) {
+    fn retire_page_overlays(&self, command: &Command) {
         let tab = match command {
             Command::Back(tab)
             | Command::Forward(tab)
@@ -2248,6 +2257,9 @@ impl EngineState {
         };
         if let Some(view) = tab.and_then(|tab| self.tabs.get(&tab)) {
             view.page_context_menu.clear();
+            if let Some(dialogs) = &view.dialogs {
+                dialogs.cancel();
+            }
         }
     }
 
@@ -2581,6 +2593,8 @@ impl OpenHooks {
         if cli_driven {
             shared_view::install_runtime(&web_view);
         }
+        let dialogs =
+            script_dialog::Dialogs::connect(tab, &web_view, &self.events, agent, self.ephemeral());
         let failed_requests = failed_requests::FailedRequests::connect(&web_view);
         EngineTab {
             zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),
@@ -2595,6 +2609,7 @@ impl OpenHooks {
             close_handler,
             connection_signals,
             page_context_menu,
+            dialogs,
             failed_requests,
             passkeys,
             passkey_router: self.passkey_router.clone(),

@@ -46,6 +46,7 @@ mod panel_nav;
 mod panel_nav;
 mod previous_session;
 mod private_windows;
+mod script_dialog;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
@@ -283,6 +284,7 @@ pub struct Browser {
     title_edit: Option<TitleEdit>,
     group_focus: FocusHandle,
     group_draft: Option<GroupDraft>,
+    script_dialog: Option<script_dialog::Dialog>,
     pinned_groups: HashMap<(TabId, PanelId), TabId>,
     fold_unloads: HashMap<TabId, Task<()>>,
     idle_sleep: tab_idle_sleep::IdleSleep,
@@ -385,6 +387,7 @@ impl Browser {
             title_edit: None,
             group_focus: cx.focus_handle(),
             group_draft: None,
+            script_dialog: None,
             pinned_groups: HashMap::new(),
             fold_unloads: HashMap::new(),
             idle_sleep: tab_idle_sleep::IdleSleep::default(),
@@ -572,6 +575,9 @@ impl Browser {
                 rows,
             } => {
                 self.open_page_context_menu(tab, invocation, position, rows, window, cx);
+            }
+            Event::ScriptDialog { tab, request } => {
+                self.update_script_dialog(tab, request, window, cx);
             }
             Event::PageCopiedText { tab, text } => {
                 if self.active_web_tab() == Some(tab) {
@@ -1224,6 +1230,7 @@ impl Browser {
             state.adornments.mark_read();
         });
         if switched {
+            self.script_dialog = None;
             self.close_logins(cx);
             self.update_tree_activation(id, cx);
         }
@@ -1476,6 +1483,10 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.script_dialog.is_some() {
+            self.finish_script_dialog(false, window, cx);
+            return;
+        }
         if self.cancel_group_config(window, cx) || self.cancel_tab_close(cx) {
             return;
         }
@@ -1588,6 +1599,7 @@ impl Render for Browser {
         root.children(self.render_tab_menu(window, cx))
             .children(self.render_group_config(cx))
             .children(self.render_window_picker(window, cx))
+            .children(self.render_script_dialog(window, cx))
     }
 }
 
