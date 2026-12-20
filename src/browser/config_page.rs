@@ -28,6 +28,7 @@ use certificates::Certificates;
 use menu_editor::MenuEditor;
 use utilities::{ConfigUtilities, Utility};
 
+const LOGIN_LABEL: &str = "Open Browser at login";
 const CHECKBOX_BORDER: u32 = 0x777777;
 const DESCRIPTION_COLOR: u32 = 0xa3a3a3;
 const TRANSPARENT: u32 = 0x00000000;
@@ -246,12 +247,26 @@ impl ConfigPage {
     fn render_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_3()
-            .child(config_input(
-                &self.search,
-                "Search preference name",
-                window,
-                cx,
-            ))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().child(config_input(
+                        &self.search,
+                        "Search preference name",
+                        window,
+                        cx,
+                    )))
+                    .when(crate::APP_ID == "browser", |row| {
+                        row.child(self.render_login_start(cx))
+                    }),
+            )
+            .when_some(self.errors.get(LOGIN_LABEL), |controls, error| {
+                controls.child(
+                    div()
+                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
+                        .child(error.clone()),
+                )
+            })
             .child(
                 h_flex()
                     .justify_between()
@@ -261,14 +276,44 @@ impl ConfigPage {
             )
     }
 
+    fn render_login_start(&self, cx: &mut Context<Self>) -> AnyElement {
+        let checked = match super::login_start::read_enabled() {
+            Ok(checked) => checked,
+            Err(error) => {
+                return div()
+                    .child(format!("{LOGIN_LABEL}: {error}"))
+                    .into_any_element();
+            }
+        };
+        let on_change = cx.listener(|this, state: &CheckboxState, _, cx| {
+            this.errors.remove(LOGIN_LABEL);
+            if let Err(error) = super::login_start::set_enabled(*state == CheckboxState::Checked) {
+                this.errors.insert(LOGIN_LABEL, error);
+            }
+            cx.notify();
+        });
+        Self::checkbox("login-start", LOGIN_LABEL, checked)
+            .flex_none()
+            .on_change(move |state, _, window, cx| on_change(&state, window, cx))
+            .into_any_element()
+    }
+
     fn render_modified_checkbox(&self, cx: &mut Context<Self>) -> Checkbox {
-        let label = "Show only modified preferences";
         let on_change = cx.listener(|this, state: &CheckboxState, _, cx| {
             this.modified_only = *state == CheckboxState::Checked;
             cx.notify();
         });
-        Checkbox::new("modified-only")
-            .checked(self.modified_only)
+        Self::checkbox(
+            "modified-only",
+            "Show only modified preferences",
+            self.modified_only,
+        )
+        .on_change(move |state, _, window, cx| on_change(&state, window, cx))
+    }
+
+    fn checkbox(id: &'static str, label: &'static str, checked: bool) -> Checkbox {
+        Checkbox::new(id)
+            .checked(checked)
             .accessibility_label(label)
             .flex()
             .items_center()
@@ -279,9 +324,8 @@ impl ConfigPage {
             .border_color(rgba(TRANSPARENT))
             .rounded(scaled_px(4.))
             .focus_visible(|checkbox| checkbox.border_color(style::accent()))
-            .child(checkbox_mark(self.modified_only))
+            .child(checkbox_mark(checked))
             .child(label)
-            .on_change(move |state, _, window, cx| on_change(&state, window, cx))
     }
 
     fn render_row(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {

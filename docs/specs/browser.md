@@ -30,6 +30,11 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 - [ ] `./deploy.sh activate <variant> DIGEST` and `./deploy.sh rollback <variant> DIGEST` request the named action in RM, then automatically verify its result with RM status. `./deploy.sh status <variant>` reports RM status without changing the release.
 - [ ] Submit each signed operation once. The publish client prints only the digest. For operations that return a job, print only the terminal job JSON to stdout, with no queued job ID line. If polling fails, include the job ID in the error text on stderr.
 
+## Desktop login
+
+- Desktop Settings shows **Open Browser at login**. The checkbox reflects the desktop login configuration, not a profile preference. Changing it affects the next login without starting or stopping Browser. Report failures in Settings.
+- On `aso`, use the existing `browser-gpui-try.service` in `graphical-session.target`. Do not create a second launcher. Without the unit, use `$XDG_CONFIG_HOME/autostart/browser.desktop` with the stable `~/.local/libexec/browser/bin/browser` executable. The standalone agent has no login control.
+
 ## Desktop web links
 
 - The full browser handles HTTP and HTTPS links from desktop applications. Each link opens in a selected ordinary tab, not in a private window or the Agent panel. A running browser receives the link without reopening its profile. A cold launch restores the session before opening the link.

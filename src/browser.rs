@@ -35,6 +35,7 @@ mod history_panel;
 #[cfg(not(feature = "history"))]
 #[path = "browser/history_panel_disabled.rs"]
 mod history_panel;
+mod login_start;
 mod logins;
 mod mouse;
 mod panel_commands;
