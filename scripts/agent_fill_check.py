@@ -56,6 +56,7 @@ def check_fill(env, port, wrong_port, approved):
         result = subprocess.run(
             [cli, "--browser", "browser", "--session", session, *args],
             env=env,
+            check=False,
             capture_output=True,
             text=True,
             timeout=75,
