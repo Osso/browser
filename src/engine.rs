@@ -81,6 +81,7 @@ impl InlineLogin {
 
 #[derive(Debug)]
 pub enum Command {
+    EnableAgentDialogs(TabId),
     CliPage {
         tab: TabId,
         command: crate::shared_tab::SharedCommand,
@@ -1994,6 +1995,17 @@ impl EngineState {
 
     fn dispatch_tab_action(&mut self, command: Command) {
         match command {
+            Command::EnableAgentDialogs(tab) => {
+                if let Some(entry) = self.tabs.get_mut(&tab).filter(|t| t.renders_in_background) {
+                    entry.dialogs = script_dialog::Dialogs::connect(
+                        tab,
+                        &entry.web_view,
+                        &self.events,
+                        true,
+                        false,
+                    );
+                }
+            }
             Command::CliPage {
                 tab,
                 command,
@@ -2257,7 +2269,9 @@ impl EngineState {
         };
         if let Some(view) = tab.and_then(|tab| self.tabs.get(&tab)) {
             view.page_context_menu.clear();
-            if let Some(dialogs) = &view.dialogs {
+            if let Some(dialogs) = &view.dialogs
+                && !(view.renders_in_background && matches!(command, Command::Activate(..)))
+            {
                 dialogs.cancel();
             }
         }
@@ -2593,8 +2607,12 @@ impl OpenHooks {
         if cli_driven {
             shared_view::install_runtime(&web_view);
         }
-        let dialogs =
-            script_dialog::Dialogs::connect(tab, &web_view, &self.events, agent, self.ephemeral());
+        // Only tabs created by a signed CLI session can receive Agent replies.
+        let dialogs = if agent {
+            None
+        } else {
+            script_dialog::Dialogs::connect(tab, &web_view, &self.events, false, self.ephemeral())
+        };
         let failed_requests = failed_requests::FailedRequests::connect(&web_view);
         EngineTab {
             zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),

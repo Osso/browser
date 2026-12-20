@@ -86,6 +86,23 @@ impl EngineState {
             let _ = reply.send(Err(error.into()));
             return;
         };
+        if let SharedCommand::Dialog { action, .. } = command {
+            let result = entry
+                .dialogs
+                .as_ref()
+                .ok_or_else(|| "unavailable".to_string())
+                .and_then(|dialogs| dialogs.agent_dialog(action));
+            let _ = reply.send(result);
+            return;
+        }
+        if entry
+            .dialogs
+            .as_ref()
+            .is_some_and(|dialogs| dialogs.agent_pending())
+        {
+            let _ = reply.send(Err("JavaScript dialog pending".into()));
+            return;
+        }
         if matches!(
             command,
             SharedCommand::Count(_) | SharedCommand::WaitState(..)

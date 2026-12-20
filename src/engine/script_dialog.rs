@@ -6,6 +6,7 @@ use wpe_platform::ViewExt as _;
 use wpe_webkit::{LoadEvent, ScriptDialog, ScriptDialogType, WebView, WebViewExt as _};
 
 use super::{Event, TabId, emit_event, shared_view};
+use crate::shared_tab::DialogAction;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Kind {
@@ -28,13 +29,19 @@ impl std::fmt::Debug for Request {
     }
 }
 
+enum Responder {
+    Desktop(glib::JoinHandle<()>),
+    Agent { id: String, info: String },
+}
+
 struct Pending {
     dialog: ScriptDialog,
-    task: glib::JoinHandle<()>,
+    responder: Responder,
 }
 
 pub(super) struct Dialogs {
     tab: TabId,
+    agent: bool,
     events: UnboundedSender<Event>,
     origin: RefCell<Option<String>>,
     pending: RefCell<Option<Pending>>,
@@ -48,11 +55,12 @@ impl Dialogs {
         agent: bool,
         ephemeral: bool,
     ) -> Option<Rc<Self>> {
-        if crate::APP_ID != "browser" || agent || ephemeral {
+        if ephemeral || (!agent && crate::APP_ID != "browser") {
             return None;
         }
         let dialogs = Rc::new(Self {
             tab,
+            agent,
             events: events.clone(),
             origin: RefCell::default(),
             pending: RefCell::default(),
@@ -71,7 +79,7 @@ impl Dialogs {
         web.connect_web_process_terminated(move |_, _| process.invalidate());
         let visibility = dialogs.clone();
         web.wpe_view()?.connect_mapped_notify(move |view| {
-            if !view.is_mapped() {
+            if !visibility.agent && !view.is_mapped() {
                 visibility.cancel();
             }
         });
@@ -81,7 +89,7 @@ impl Dialogs {
                 return false;
             }
             if let Some(owner) = owner.upgrade()
-                && web.wpe_view().is_some_and(|view| view.is_mapped())
+                && (owner.agent || web.wpe_view().is_some_and(|view| view.is_mapped()))
             {
                 owner.show(dialog);
             }
@@ -105,6 +113,10 @@ impl Dialogs {
             }
             _ => return,
         };
+        if self.agent {
+            self.hold_for_agent(dialog, &origin, kind);
+            return;
+        }
         let (reply, answer) = oneshot::channel();
         let request = Request {
             origin,
@@ -121,9 +133,70 @@ impl Dialogs {
         });
         self.pending.replace(Some(Pending {
             dialog: dialog.clone(),
-            task,
+            responder: Responder::Desktop(task),
         }));
         self.notify(Some(request));
+    }
+
+    fn hold_for_agent(&self, dialog: &ScriptDialog, origin: &str, kind: Kind) {
+        let id = glib::uuid_string_random().to_string();
+        let name = match kind {
+            Kind::Alert => "alert",
+            Kind::Confirm => "confirm",
+            Kind::Prompt(_) => "prompt",
+        };
+        let info = serde_json::json!({
+            "id": id, "type": name, "origin": origin,
+            "text": dialog.message().as_deref().unwrap_or_default(),
+        })
+        .to_string();
+        self.pending.replace(Some(Pending {
+            dialog: dialog.clone(),
+            responder: Responder::Agent { id, info },
+        }));
+    }
+
+    pub(super) fn agent_pending(&self) -> bool {
+        self.agent && self.pending.borrow().is_some()
+    }
+
+    pub(super) fn agent_dialog(&self, action: DialogAction) -> Result<String, String> {
+        if !self.agent {
+            return Err("unavailable".into());
+        }
+        let pending = self.pending.borrow();
+        let Some(Pending {
+            dialog,
+            responder: Responder::Agent { id, info },
+        }) = pending.as_ref()
+        else {
+            return match action {
+                DialogAction::Inspect => Ok("null".into()),
+                _ => Err("stale dialog".into()),
+            };
+        };
+        let answer = match action {
+            DialogAction::Inspect => return Ok(info.clone()),
+            DialogAction::Dismiss { id: key } if key == *id => None,
+            DialogAction::Accept { id: key } if key == *id => {
+                let text = if dialog.dialog_type() == ScriptDialogType::Prompt {
+                    dialog.prompt_get_default_text().unwrap_or_default().into()
+                } else {
+                    String::new()
+                };
+                Some(text)
+            }
+            DialogAction::Answer { id: key, text } if key == *id => {
+                if dialog.dialog_type() != ScriptDialogType::Prompt {
+                    return Err("only prompts accept text".into());
+                }
+                Some(text)
+            }
+            _ => return Err("stale dialog".into()),
+        };
+        drop(pending);
+        self.finish(answer);
+        Ok("ok".into())
     }
 
     fn notify(&self, request: Option<Request>) {
@@ -157,8 +230,10 @@ impl Dialogs {
 
     pub(super) fn cancel(&self) {
         if let Some(pending) = self.pending.take() {
-            pending.task.abort();
-            self.notify(None);
+            if let Responder::Desktop(task) = pending.responder {
+                task.abort();
+                self.notify(None);
+            }
             pending.dialog.close();
         }
     }

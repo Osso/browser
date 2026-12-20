@@ -240,6 +240,9 @@ impl Browser {
             muted: tab.muted,
             restored,
         });
+        if tab.cli_owner.is_some() {
+            self.engine.send(Command::EnableAgentDialogs(id));
+        }
         self.refresh_idle_sleep_tabs([id], cx);
         true
     }

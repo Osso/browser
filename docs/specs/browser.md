@@ -92,6 +92,8 @@ The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop 
 
 ### Shared-tab runtime events
 
+- [ ] In both builds, `dialog` (empty argument) returns JSON `null` or `{id,type,text,origin}` for a pending JavaScript alert, confirm or prompt. `origin` identifies the committed HTTP(S) top-level tab, not necessarily the calling frame. Only the signed Pi session that created the Agent tab in this Browser instance can inspect or reply. Restored and manually moved tabs have no CLI owner.
+- [ ] `dialog_reply` takes JSON `{id,action}`. `accept` uses the prompt default, `dismiss` cancels, and `answer` requires a prompt and a `text` string, including empty text. No automatic acceptance. Navigation, teardown and prior replies invalidate the ID. These commands cannot control ordinary tabs or Enpass approval.
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.
 - [x] The page script records `log`, `debug`, `info`, `warn`, `error`, `trace` and failed `assert` calls as rows with `type` and `text`. It forwards the original calls and arguments, including passing assertions. Formatting does not inspect object properties or call object coercion methods.
 - [x] The page script keeps the latest 128 rows per kind and truncates text, messages and location URLs to 1024 characters. It records caller location for the tested stack format, and records a `message` and optional `url`, `lineNumber` and `columnNumber` for the tested error and rejection events. It does not record events in subframes.
