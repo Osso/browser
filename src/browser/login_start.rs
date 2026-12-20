@@ -158,6 +158,7 @@ mod tests {
                 .set_enabled(enabled, |command| {
                     command
                         .env_clear()
+                        .env("SYSTEMD_OFFLINE", "1")
                         .env("HOME", home.path())
                         .env("XDG_CONFIG_HOME", &config)
                         .env("XDG_RUNTIME_DIR", home.path())
