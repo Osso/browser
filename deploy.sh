@@ -124,7 +124,11 @@ def job(variant, action, digest=None):
     if digest:
         args.append("releaseDigest=" + digest)
     process = subprocess.run(
-        [CLIENT, "client", *args], env=client_env(), capture_output=True, text=True
+        [CLIENT, "client", *args],
+        env=client_env(),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     # A completed job has terminal JSON. A failed poll reports its ID only on stderr.
     if process.stdout:
