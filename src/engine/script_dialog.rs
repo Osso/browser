@@ -14,10 +14,10 @@ pub(crate) enum Kind {
     Prompt(String),
 }
 
-pub(crate) struct Request {
+pub struct Request {
     pub origin: String,
     pub message: String,
-    pub kind: Kind,
+    pub(crate) kind: Kind,
     /// Dropping the sender cancels. An empty reply is still an explicit OK.
     pub reply: oneshot::Sender<String>,
 }
