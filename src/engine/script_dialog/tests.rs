@@ -60,7 +60,12 @@ async fn answer_sequence(web: &WebView, events: &mut UnboundedReceiver<Event>) {
 
 async fn hide_during_confirm(web: &WebView, events: &mut UnboundedReceiver<Event>) {
     let hide = async {
-        let old = next_request(events).await;
+        // The UI queued OK, but the tab was hidden before the engine handled it.
+        next_request(events)
+            .await
+            .reply
+            .send(String::new())
+            .unwrap();
         web.wpe_view().unwrap().unmap();
         assert!(matches!(
             events.next().await,
@@ -69,7 +74,6 @@ async fn hide_during_confirm(web: &WebView, events: &mut UnboundedReceiver<Event
                 request: None
             })
         ));
-        assert!(old.reply.send(String::new()).is_err());
     };
     let (result, ()) = futures::join!(evaluate(web, "[confirm('Hide?'), prompt('Hidden?')]"), hide);
     assert_eq!(result, "[false,null]");
