@@ -1,322 +1,343 @@
-"""Failed release and TLS module builds must not replace the running browser."""
+"""Test Release Manager deployment without running a build or submitting a job."""
 
 import hashlib
 import json
-import os
-import shutil
+import runpy
 import stat
 import subprocess
-import tempfile
-import time
 import unittest
+from contextlib import nullcontext, redirect_stdout
+from io import BytesIO, StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import ANY, Mock, call, patch
 
-from request_agent_deploy import (
-    ARTIFACT_SETS,
-    HALCYON_ARTIFACTS,
-    TIMEOUTS,
-    deploy,
-)
+REVISION = "ab" * 20
+CHANGES = "Build the Browser release"
+CLIENT = "/opt/release-manager/bin/release-manager"
+MANIFEST = b'{"revision":"fixture"}\n'
+DIGEST = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
+HOSTS = {"desktop": "aso", "agent": "agent-server"}
+COMMON = {
+    "bin/browser": 0o755,
+    "bin/browser-security-key": 0o755,
+    "browser-tls/libgiognutls.so": 0o644,
+}
+HALCYON = {
+    "halcyon/lib/libWPEWebKit-2.0.so.1": 0o644,
+    "halcyon/lib/libwpe_webgpu_native.so": 0o644,
+    "halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so": 0o644,
+    "halcyon/libexec/wpe-webkit-2.0/WPEWebProcess": 0o755,
+    "halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess": 0o755,
+    "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess": 0o755,
+    "halcyon/share/wpe-webkit-2.0/inspector.gresource": 0o644,
+}
+FILES = {"desktop": COMMON | HALCYON, "agent": COMMON}
+
+
+def git(*args):
+    return {"status": "", "rev-parse": REVISION, "log": CHANGES}[args[0]]
+
+
+def write_fixture(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def job_reply(job_id, **status):
+    return {
+        "id": job_id,
+        "state": "succeeded",
+        "output": {
+            "ok": True,
+            "output": {
+                "health": "healthy",
+                "installed": DIGEST,
+                "running": DIGEST,
+                "requested": DIGEST,
+                "diagnostic": None,
+            }
+            | status,
+        },
+    }
+
+
+def job_process(reply, wait=lambda: 0):
+    stdout = BytesIO(json.dumps(reply).encode() + b"\n")
+    return nullcontext(SimpleNamespace(stdout=stdout, wait=wait))
+
+
+def job_call(variant, action, digest=None):
+    argv = [
+        CLIENT,
+        "client",
+        "run",
+        f"action=app.{action}",
+        f"hostId={HOSTS[variant]}",
+        f"appId=browser-{variant}",
+    ]
+    if digest is not None:
+        argv.append(f"releaseDigest={digest}")
+    return call.job(argv, stdout=subprocess.PIPE, env=ANY)
 
 
 class DeployTest(unittest.TestCase):
-    def test_build_failure_preserves_running_service(self):
-        self.assert_build_failure("cargo", 42)
-
-    def test_tls_build_failure_preserves_running_service(self):
-        self.assert_build_failure("python3", 43)
-
-    def assert_build_failure(self, failing_command, exit_code):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            script = root / "deploy.sh"
-            shutil.copy(Path(__file__).resolve().parents[1] / "deploy.sh", script)
-            for name in ("cargo", "python3", "install", "systemctl", "systemd-run"):
-                executable = root / name
-                if name == failing_command:
-                    body = f"exit {exit_code}\n"
-                elif name in ("cargo", "python3"):
-                    body = "exit 0\n"
-                else:
-                    body = 'touch "$MUTATED"\n'
-                executable.write_text("#!/bin/sh\n" + body)
-                executable.chmod(0o755)
-            marker = root / "changed"
-            env = dict(
-                os.environ, PATH=f"{root}:{os.environ['PATH']}", MUTATED=str(marker)
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.stdout = self.enterContext(redirect_stdout(StringIO()))
+        self.enterContext(
+            patch.dict(
+                "os.environ",
+                HOME=str(self.root),
+                XDG_CONFIG_HOME=str(self.root / "config"),
             )
-            result = subprocess.run([script], env=env, check=False)
-            self.assertEqual(result.returncode, exit_code)
-            self.assertFalse(marker.exists())
-
-
-class AgentDeployTest(unittest.TestCase):
-    def test_managed_deployment(self):
-        repo = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            stage = root / ".deploy-agent"
-            stage.mkdir()
-            shutil.copy(repo / "deploy.sh", root)
-            (root / "scripts").mkdir()
-            shutil.copy(repo / "scripts/request_agent_deploy.py", root / "scripts")
-            (root / "scripts/build_browser_tls.py").touch()
-            for tool, command in [("cargo", "exit 0"), ("git", "echo abcdef")]:
-                stub = root / tool
-                stub.write_text(f"#!/bin/sh\n{command}\n")
-                stub.chmod(0o755)
-            artifacts = [
-                "bin/browser",
-                "bin/browser-security-key",
-                "browser-tls/libgiognutls.so",
-            ]
-            for name in artifacts:
-                path = root / "target/agent" / name.replace("bin/", "release/")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(name.encode())
-            env = dict(
-                os.environ,
-                HOME=tmp,
-                XDG_CONFIG_HOME=f"{tmp}/.config",
-                PATH=f"{tmp}:{os.environ['PATH']}",
-            )
-            for status in ["deployed", "refused", "rolled-back", "mismatch"]:
-                with self.subTest(status=status):
-                    self.check_request(root, stage, env, artifacts, status)
-            self.assertFalse((root / ".local").exists())
-            self.assertFalse((root / ".config").exists())
-
-    def check_request(self, root, stage, env, artifacts, status):
-        expected = {
-            name: hashlib.sha256(name.encode()).hexdigest() for name in artifacts
-        }
-        result = stage / "result.json"
-        result.write_text(
-            json.dumps({"status": "deployed", "rev": "abcdef", "installed": expected})
         )
-        with subprocess.Popen(
-            [root / "deploy.sh", "--agent"], env=env, stderr=subprocess.PIPE
-        ) as proc:
-            try:
-                request = stage / "request.json"
-                deadline = time.monotonic() + 5
-                while (
-                    not request.exists()
-                    and time.monotonic() < deadline
-                    and proc.poll() is None
-                ):
-                    time.sleep(0.02)
+        self.processes = Mock()
+        for mock in (self.processes.build, self.processes.output, self.processes.job):
+            mock.side_effect = AssertionError("Unexpected subprocess call")
+        self.enterContext(
+            patch.multiple(
+                subprocess,
+                run=self.processes.build,
+                check_output=self.processes.output,
+                Popen=self.processes.job,
+            )
+        )
+        script = Path(__file__).resolve().parents[1] / "deploy.sh"
+        self.main = runpy.run_path(str(script))["main"]
+        self.enterContext(patch.dict(self.main.__globals__, ROOT=self.root, git=git))
+
+    def tree(self, variant, revision=REVISION):
+        return self.root / "target/rm" / f"browser-{variant}-{revision}"
+
+    def target(self, variant):
+        target = self.root / "target"
+        return target / "agent" if variant == "agent" else target
+
+    def build_commands(self, variant):
+        target = self.target(variant)
+        cargo = ["cargo", "build", "--release", "--locked", "--bins"]
+        if variant == "agent":
+            cargo.append("--no-default-features")
+        return [
+            [*cargo, "--target-dir", target],
+            ["python3", "scripts/build_browser_tls.py", "--target-dir", target],
+        ]
+
+    def populate_build_outputs(self, variant):
+        target = self.target(variant)
+        for name in ("browser", "browser-security-key"):
+            write_fixture(target / "release" / name, f"bin/{name}".encode())
+        tls = "browser-tls/libgiognutls.so"
+        write_fixture(target / tls, tls.encode())
+        if variant == "desktop":
+            image = target / "halcyon-engine/image/home/osso/.local/libexec/browser"
+            for name in HALCYON:
+                write_fixture(image / name, name.encode())
+            webkit = image / "halcyon/lib/libWPEWebKit-2.0.so.1"
+            webkit.rename(webkit.with_suffix(".1.2.3"))
+            webkit.symlink_to(webkit.name + ".2.3")
+
+    def make_release(self, variant, revision=REVISION):
+        tree = self.tree(variant, revision)
+        for name, mode in FILES[variant].items():
+            path = tree / name
+            write_fixture(path, name.encode())
+            path.chmod(mode)
+            for parent in Path(name).parents:
+                (tree / parent).chmod(0o755)
+        return tree
+
+    def assert_release(self, variant):
+        tree = self.tree(variant)
+        expected = {}
+        for name, mode in FILES[variant].items():
+            expected[Path(name)] = stat.S_IFREG | mode
+            for parent in Path(name).parents:
+                expected[parent] = stat.S_IFDIR | 0o755
+        self.assertEqual(
+            {
+                path.relative_to(tree): path.lstat().st_mode
+                for path in [tree, *tree.rglob("*")]
+            },
+            expected,
+        )
+        for name in FILES[variant]:
+            self.assertEqual((tree / name).read_bytes(), name.encode(), name)
+
+    def test_build_creates_exact_release_trees(self):
+        for variant in HOSTS:
+            with self.subTest(variant=variant):
+                commands = self.build_commands(variant)
+                self.processes.reset_mock()
+                self.processes.build.side_effect = [
+                    subprocess.CompletedProcess(argv, 0) for argv in commands
+                ]
+                self.populate_build_outputs(variant)
+
+                self.main(["build", variant])
+
+                self.assert_release(variant)
                 self.assertEqual(
-                    json.loads(request.read_text()),
-                    {"rev": "abcdef", "sha256": expected},
+                    self.processes.mock_calls,
+                    [call.build(argv, cwd=self.root, check=True) for argv in commands],
                 )
-                request.unlink()
-                for name in artifacts:
-                    self.assertEqual((stage / name).read_bytes(), name.encode())
-                reply = {"rev": "abcdef", "status": status, "finishedAt": "new"}
-                if status in ("deployed", "mismatch"):
-                    reply.update(
-                        status="deployed",
-                        installed=expected if status == "deployed" else {},
-                    )
-                tmp = stage / "reply.tmp"
-                tmp.write_text(json.dumps(reply))
-                tmp.replace(result)
-                _, error = proc.communicate(timeout=5)
+
+    def test_build_failure_does_not_create_release(self):
+        commands = self.build_commands("agent")
+        self.populate_build_outputs("agent")
+        for index, failing_command in enumerate(commands):
+            with self.subTest(command=failing_command[0]):
+                self.processes.reset_mock()
+                self.processes.build.side_effect = [
+                    *(
+                        subprocess.CompletedProcess(argv, 0)
+                        for argv in commands[:index]
+                    ),
+                    subprocess.CalledProcessError(42, failing_command),
+                ]
+
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.main(["build", "agent"])
+
+                self.assertFalse(self.tree("agent").exists())
                 self.assertEqual(
-                    proc.returncode, 0 if status == "deployed" else 1, error
+                    self.processes.mock_calls,
+                    [
+                        call.build(argv, cwd=self.root, check=True)
+                        for argv in commands[: index + 1]
+                    ],
                 )
-                if status in ("refused", "rolled-back"):
-                    self.assertIn(status.encode(), error)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
 
-    def test_timeout_does_not_consume_stale_success(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp)
-            for name in [
-                "bin/browser",
-                "bin/browser-security-key",
-                "browser-tls/libgiognutls.so",
-            ]:
-                (stage / name).parent.mkdir(parents=True, exist_ok=True)
-                (stage / name).touch()
-            (stage / "result.json").write_text('{"rev":"old","status":"deployed"}')
-            with self.assertRaisesRegex(SystemExit, "No fresh broker result"):
-                deploy(stage, "old", timeout=0.1)
-            self.assertTrue((stage / "request.json").exists())
+    def test_stage_manifests_publishes_and_stages_only(self):
+        for variant, host in HOSTS.items():
+            with self.subTest(variant=variant):
+                tree = self.make_release(variant)
+                self.processes.reset_mock()
+                self.processes.output.side_effect = [MANIFEST, f"{DIGEST}\n".encode()]
+                self.processes.job.side_effect = [job_process(job_reply("stage-job"))]
 
+                self.main(["stage", variant])
 
-class HalcyonDeployTest(unittest.TestCase):
-    EXECUTABLES = (
-        "bin/browser",
-        "bin/browser-security-key",
-        "halcyon/libexec/wpe-webkit-2.0/WPEWebProcess",
-        "halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess",
-        "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess",
-    )
-
-    def test_managed_deployment(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, stage, env = self.fixture(tmp)
-            expected = {
-                name: hashlib.sha256(name.encode()).hexdigest()
-                for name in HALCYON_ARTIFACTS
-            }
-            result = stage / "result.json"
-            result.write_text(
-                json.dumps(
-                    {"status": "deployed", "rev": "abcdef", "installed": expected}
+                metadata = [tree, REVISION, "1", CHANGES]
+                self.assertEqual(
+                    self.processes.mock_calls,
+                    [
+                        call.output([CLIENT, "client", "manifest", *metadata], env=ANY),
+                        call.output(
+                            [
+                                CLIENT,
+                                "client",
+                                "publish",
+                                host,
+                                f"browser-{variant}",
+                                *metadata,
+                            ],
+                            env=ANY,
+                        ),
+                        job_call(variant, "stage", DIGEST),
+                    ],
                 )
-            )
-            with subprocess.Popen(
-                [root / "deploy.sh", "--halcyon"], env=env, stderr=subprocess.PIPE
-            ) as proc:
-                try:
-                    request = stage / "request.json"
-                    deadline = time.monotonic() + 10
-                    while (
-                        not request.exists()
-                        and time.monotonic() < deadline
-                        and proc.poll() is None
-                    ):
-                        time.sleep(0.02)
-                    self.assertEqual(
-                        json.loads(request.read_text()),
-                        {"rev": "abcdef", "sha256": expected},
-                    )
-                    request.unlink()
-                    for name in HALCYON_ARTIFACTS:
-                        staged = stage / name
-                        self.assertFalse(staged.is_symlink(), name)
-                        self.assertEqual(staged.read_bytes(), name.encode(), name)
-                        mode = stat.S_IMODE(staged.stat().st_mode)
-                        self.assertEqual(
-                            mode, 0o755 if name in self.EXECUTABLES else 0o644, name
-                        )
-                    reply = stage / "reply.tmp"
-                    reply.write_text(
-                        json.dumps(
-                            {
-                                "rev": "abcdef",
-                                "status": "deployed",
-                                "installed": expected,
-                            }
-                        )
-                    )
-                    reply.replace(result)
-                    _, error = proc.communicate(timeout=10)
-                    self.assertEqual(proc.returncode, 0, error)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-            self.assertFalse((root / ".local").exists())
-            self.assertFalse((root / ".config").exists())
+                manifest, publish = self.processes.output.call_args_list
+                self.assertNotIn("RM_EXPECT_DIGEST", manifest.kwargs["env"])
+                self.assertEqual(publish.kwargs["env"]["RM_EXPECT_DIGEST"], DIGEST)
+                self.assertNotIn(
+                    "RM_EXPECT_DIGEST", self.processes.job.call_args.kwargs["env"]
+                )
+                self.assertIn("stage-job", self.stdout.getvalue())
 
-    def test_missing_halcyon_file_publishes_no_request(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, stage, env = self.fixture(tmp)
-            missing = (
-                root
-                / "target/halcyon-engine/image"
-                / "home/osso"
-                / ".local/libexec/browser/halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess"
-            )
-            missing.unlink()
-            result = subprocess.run(
-                [root / "deploy.sh", "--halcyon"],
-                env=env,
-                capture_output=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertFalse((stage / "request.json").exists())
+    def test_stage_requires_a_release_for_current_head(self):
+        self.make_release("agent", "cd" * 20)
+        with self.assertRaises(SystemExit):
+            self.main(["stage", "agent"])
+        self.assertEqual(self.processes.mock_calls, [])
 
-    def test_standalone_halcyon_uses_transient_unit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, stage, env = self.fixture(tmp)
-            shutil.rmtree(stage)
-            lib = root / "target/halcyon-engine/prefix/lib"
-            lib.mkdir(parents=True)
-            for name in ("libWPEWebKit-2.0.so.1", "libwpe_webgpu_native.so"):
-                (lib / name).touch()
-            result = subprocess.run(
-                [root / "deploy.sh", "--halcyon"], env=env, check=False
-            )
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual((root / "called").read_text(), "systemd-run\n")
-            self.assertFalse((root / ".deploy-aso").exists())
-            self.assertTrue(
-                (root / ".local/share/applications/browser.desktop").exists()
-            )
+    def test_stage_rejects_extra_files_before_client(self):
+        (self.make_release("agent") / "extra").write_bytes(b"not registered")
+        with self.assertRaises(SystemExit):
+            self.main(["stage", "agent"])
+        self.assertEqual(self.processes.mock_calls, [])
 
-    def fixture(self, tmp):
-        repo = Path(__file__).resolve().parents[1]
-        root = Path(tmp)
-        shutil.copy(repo / "deploy.sh", root)
-        (root / "scripts").mkdir()
-        shutil.copy(repo / "scripts/request_agent_deploy.py", root / "scripts")
-        (root / "scripts/build_browser_tls.py").touch()
-        (root / "assets").mkdir()
-        shutil.copy(repo / "assets/browser.desktop", root / "assets/browser.desktop")
-        (root / "assets/browser.svg").touch()
-        stage = root / ".deploy-aso"
-        stage.mkdir()
-        engine = (
-            root
-            / "target/halcyon-engine/image"
-            / "home/osso/.local/libexec/browser/halcyon"
-        )
-        contents = {
-            "halcyon/lib/libwpe_webgpu_native.so": b"halcyon/lib/libwpe_webgpu_native.so",
-            "halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so": b"halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so",
-            "halcyon/libexec/wpe-webkit-2.0/WPEWebProcess": b"halcyon/libexec/wpe-webkit-2.0/WPEWebProcess",
-            "halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess": b"halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess",
-            "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess": b"halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess",
-            "halcyon/share/wpe-webkit-2.0/inspector.gresource": b"halcyon/share/wpe-webkit-2.0/inspector.gresource",
+    def test_stage_rejects_wrong_modes_before_client(self):
+        (self.make_release("desktop") / "bin/browser-security-key").chmod(0o644)
+        with self.assertRaises(SystemExit):
+            self.main(["stage", "desktop"])
+        self.assertEqual(self.processes.mock_calls, [])
+
+    def test_activate_and_rollback_verify_status(self):
+        for action, variant in (("activate", "desktop"), ("rollback", "agent")):
+            with self.subTest(action=action, variant=variant):
+                self.processes.reset_mock()
+                self.processes.job.side_effect = [
+                    job_process(job_reply(f"{action}-job")),
+                    job_process(job_reply("status-job")),
+                ]
+
+                self.main([action, variant, DIGEST])
+
+                self.assertEqual(
+                    self.processes.mock_calls,
+                    [job_call(variant, action, DIGEST), job_call(variant, "status")],
+                )
+
+    def test_selection_rejects_unhealthy_or_mismatched_status(self):
+        for changes in ({"health": "unhealthy"}, {"running": "sha256:" + "0" * 64}):
+            with self.subTest(changes=changes):
+                self.processes.reset_mock()
+                self.processes.job.side_effect = [
+                    job_process(job_reply("activate-job")),
+                    job_process(job_reply("status-job", **changes)),
+                ]
+
+                with self.assertRaises(SystemExit):
+                    self.main(["activate", "desktop", DIGEST])
+                self.assertEqual(
+                    self.processes.mock_calls,
+                    [
+                        job_call("desktop", "activate", DIGEST),
+                        job_call("desktop", "status"),
+                    ],
+                )
+
+    def test_status_runs_without_digest(self):
+        self.processes.job.side_effect = [job_process(job_reply("status-job"))]
+        self.main(["status", "agent"])
+        self.assertEqual(self.processes.mock_calls, [job_call("agent", "status")])
+        self.assertIn("status-job", self.stdout.getvalue())
+
+    def test_failed_signed_job_reports_id_without_retry(self):
+        reply = {
+            "id": "failed-job",
+            "state": "failed",
+            "output": {"ok": False, "error": "activation refused"},
         }
-        for rel, data in contents.items():
-            path = engine / rel.removeprefix("halcyon/")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        real = engine / "lib/libWPEWebKit-2.0.so.1.2.3"
-        real.parent.mkdir(parents=True, exist_ok=True)
-        real.write_bytes(b"halcyon/lib/libWPEWebKit-2.0.so.1")
-        (engine / "lib/libWPEWebKit-2.0.so.1").symlink_to("libWPEWebKit-2.0.so.1.2.3")
-        for rel in ("bin/browser", "bin/browser-security-key"):
-            path = root / "target/release" / rel.removeprefix("bin/")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(rel.encode())
-        tls = root / "target/browser-tls/libgiognutls.so"
-        tls.parent.mkdir(parents=True, exist_ok=True)
-        tls.write_bytes(b"browser-tls/libgiognutls.so")
-        env = dict(
-            os.environ,
-            HOME=tmp,
-            XDG_CONFIG_HOME=f"{tmp}/.config",
-            PATH=f"{tmp}:{os.environ['PATH']}",
-        )
-        for tool, command in [
-            ("cargo", "exit 0"),
-            ("git", "echo abcdef"),
-            ("touch", 'exec /usr/bin/touch "$@"'),
-            ("install", 'exec /usr/bin/install "$@"'),
-            ("awk", 'exec /usr/bin/awk "$@"'),
-            ("systemctl", 'exec /usr/bin/true "$@"'),
-            ("systemd-run", 'printf "systemd-run\\n" >>"$CALLED"'),
-        ]:
-            stub = root / tool
-            stub.write_text(f"#!/bin/sh\n{command}\n")
-            stub.chmod(0o755)
-        env["CALLED"] = str(root / "called")
-        return root, stage, env
+        self.processes.job.side_effect = [job_process(reply)]
 
-    def test_artifact_sets_and_timeouts(self):
-        self.assertEqual(ARTIFACT_SETS["aso"], HALCYON_ARTIFACTS)
-        self.assertEqual(len(HALCYON_ARTIFACTS), 10)
-        self.assertEqual(TIMEOUTS["aso"], 300)
-        self.assertEqual(TIMEOUTS["agent"], 120)
+        with self.assertRaisesRegex(SystemExit, "activation refused"):
+            self.main(["activate", "desktop", DIGEST])
+
+        self.assertEqual(
+            self.processes.mock_calls, [job_call("desktop", "activate", DIGEST)]
+        )
+        self.assertIn("failed-job", self.stdout.getvalue())
+
+    def test_poll_failure_reports_job_id_before_wait_without_retry(self):
+        def fail_after_job_report():
+            self.assertIn("submitted-job", self.stdout.getvalue())
+            return 1
+
+        reply = {"id": "submitted-job", "state": "queued", "output": None}
+        self.processes.job.side_effect = [
+            job_process(reply, wait=fail_after_job_report)
+        ]
+
+        with self.assertRaisesRegex(SystemExit, "check controller history"):
+            self.main(["rollback", "desktop", DIGEST])
+
+        self.assertEqual(
+            self.processes.mock_calls, [job_call("desktop", "rollback", DIGEST)]
+        )
 
 
 if __name__ == "__main__":
