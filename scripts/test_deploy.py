@@ -6,11 +6,10 @@ import runpy
 import stat
 import subprocess
 import unittest
-from contextlib import nullcontext, redirect_stdout
-from io import BytesIO, StringIO
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call, patch
 
 REVISION = "ab" * 20
@@ -63,9 +62,13 @@ def job_reply(job_id, **status):
     }
 
 
-def job_process(reply, wait=lambda: 0):
-    stdout = BytesIO(json.dumps(reply).encode() + b"\n")
-    return nullcontext(SimpleNamespace(stdout=stdout, wait=wait))
+def job_line(reply):
+    return json.dumps(reply, separators=(",", ":")) + "\n"
+
+
+def job_process(run_call, reply=None, *, returncode=0, stderr=""):
+    stdout = "" if reply is None else job_line(reply)
+    return subprocess.CompletedProcess(run_call.args[0], returncode, stdout, stderr)
 
 
 def job_call(variant, action, digest=None):
@@ -79,7 +82,7 @@ def job_call(variant, action, digest=None):
     ]
     if digest is not None:
         argv.append(f"releaseDigest={digest}")
-    return call.job(argv, stdout=subprocess.PIPE, env=ANY)
+    return call.run(argv, env=ANY, capture_output=True, text=True, check=False)
 
 
 class DeployTest(unittest.TestCase):
@@ -94,14 +97,14 @@ class DeployTest(unittest.TestCase):
             )
         )
         self.processes = Mock()
-        for mock in (self.processes.build, self.processes.output, self.processes.job):
+        for mock in (self.processes.run, self.processes.output, self.processes.Popen):
             mock.side_effect = AssertionError("Unexpected subprocess call")
         self.enterContext(
             patch.multiple(
                 subprocess,
-                run=self.processes.build,
+                run=self.processes.run,
                 check_output=self.processes.output,
-                Popen=self.processes.job,
+                Popen=self.processes.Popen,
             )
         )
         script = Path(__file__).resolve().parents[1] / "deploy.sh"
@@ -171,7 +174,7 @@ class DeployTest(unittest.TestCase):
             with self.subTest(variant=variant):
                 commands = self.build_commands(variant)
                 self.processes.reset_mock()
-                self.processes.build.side_effect = [
+                self.processes.run.side_effect = [
                     subprocess.CompletedProcess(argv, 0) for argv in commands
                 ]
                 self.populate_build_outputs(variant)
@@ -181,7 +184,7 @@ class DeployTest(unittest.TestCase):
                 self.assert_release(variant)
                 self.assertEqual(
                     self.processes.mock_calls,
-                    [call.build(argv, cwd=self.root, check=True) for argv in commands],
+                    [call.run(argv, cwd=self.root, check=True) for argv in commands],
                 )
 
     def test_build_failure_does_not_create_release(self):
@@ -190,7 +193,7 @@ class DeployTest(unittest.TestCase):
         for index, failing_command in enumerate(commands):
             with self.subTest(command=failing_command[0]):
                 self.processes.reset_mock()
-                self.processes.build.side_effect = [
+                self.processes.run.side_effect = [
                     *(
                         subprocess.CompletedProcess(argv, 0)
                         for argv in commands[:index]
@@ -205,7 +208,7 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(
                     self.processes.mock_calls,
                     [
-                        call.build(argv, cwd=self.root, check=True)
+                        call.run(argv, cwd=self.root, check=True)
                         for argv in commands[: index + 1]
                     ],
                 )
@@ -216,7 +219,9 @@ class DeployTest(unittest.TestCase):
                 tree = self.make_release(variant)
                 self.processes.reset_mock()
                 self.processes.output.side_effect = [MANIFEST, f"{DIGEST}\n".encode()]
-                self.processes.job.side_effect = [job_process(job_reply("stage-job"))]
+                stage = job_call(variant, "stage", DIGEST)
+                reply = job_reply("stage-job")
+                self.processes.run.side_effect = [job_process(stage, reply)]
 
                 self.main(["stage", variant])
 
@@ -236,16 +241,19 @@ class DeployTest(unittest.TestCase):
                             ],
                             env=ANY,
                         ),
-                        job_call(variant, "stage", DIGEST),
+                        stage,
                     ],
                 )
                 manifest, publish = self.processes.output.call_args_list
                 self.assertNotIn("RM_EXPECT_DIGEST", manifest.kwargs["env"])
                 self.assertEqual(publish.kwargs["env"]["RM_EXPECT_DIGEST"], DIGEST)
                 self.assertNotIn(
-                    "RM_EXPECT_DIGEST", self.processes.job.call_args.kwargs["env"]
+                    "RM_EXPECT_DIGEST", self.processes.run.call_args.kwargs["env"]
                 )
-                self.assertIn("stage-job", self.stdout.getvalue())
+                self.assertEqual(
+                    self.stdout.getvalue().splitlines(keepends=True)[-1],
+                    job_line(reply),
+                )
 
     def test_stage_requires_a_release_for_current_head(self):
         self.make_release("agent", "cd" * 20)
@@ -269,75 +277,94 @@ class DeployTest(unittest.TestCase):
         for action, variant in (("activate", "desktop"), ("rollback", "agent")):
             with self.subTest(action=action, variant=variant):
                 self.processes.reset_mock()
-                self.processes.job.side_effect = [
-                    job_process(job_reply(f"{action}-job")),
-                    job_process(job_reply("status-job")),
+                output_start = self.stdout.tell()
+                selection = job_call(variant, action, DIGEST)
+                status = job_call(variant, "status")
+                selection_reply = job_reply(f"{action}-job")
+                status_reply = job_reply("status-job")
+                self.processes.run.side_effect = [
+                    job_process(selection, selection_reply),
+                    job_process(status, status_reply),
                 ]
 
                 self.main([action, variant, DIGEST])
 
+                self.assertEqual(self.processes.mock_calls, [selection, status])
                 self.assertEqual(
-                    self.processes.mock_calls,
-                    [job_call(variant, action, DIGEST), job_call(variant, "status")],
+                    self.stdout.getvalue()[output_start:],
+                    job_line(selection_reply) + job_line(status_reply),
                 )
 
     def test_selection_rejects_unhealthy_or_mismatched_status(self):
         for changes in ({"health": "unhealthy"}, {"running": "sha256:" + "0" * 64}):
             with self.subTest(changes=changes):
                 self.processes.reset_mock()
-                self.processes.job.side_effect = [
-                    job_process(job_reply("activate-job")),
-                    job_process(job_reply("status-job", **changes)),
+                selection = job_call("desktop", "activate", DIGEST)
+                status = job_call("desktop", "status")
+                self.processes.run.side_effect = [
+                    job_process(selection, job_reply("activate-job")),
+                    job_process(status, job_reply("status-job", **changes)),
                 ]
 
                 with self.assertRaises(SystemExit):
                     self.main(["activate", "desktop", DIGEST])
-                self.assertEqual(
-                    self.processes.mock_calls,
-                    [
-                        job_call("desktop", "activate", DIGEST),
-                        job_call("desktop", "status"),
-                    ],
-                )
+                self.assertEqual(self.processes.mock_calls, [selection, status])
 
     def test_status_runs_without_digest(self):
-        self.processes.job.side_effect = [job_process(job_reply("status-job"))]
-        self.main(["status", "agent"])
-        self.assertEqual(self.processes.mock_calls, [job_call("agent", "status")])
-        self.assertIn("status-job", self.stdout.getvalue())
+        status = job_call("agent", "status")
+        reply = job_reply("status-job")
+        self.processes.run.side_effect = [job_process(status, reply)]
 
-    def test_failed_signed_job_reports_id_without_retry(self):
+        self.main(["status", "agent"])
+
+        self.assertEqual(self.processes.mock_calls, [status])
+        self.assertEqual(self.stdout.getvalue(), job_line(reply))
+
+    def test_failed_signed_job_emits_terminal_json_without_retry_or_status(self):
+        selection = job_call("desktop", "activate", DIGEST)
         reply = {
             "id": "failed-job",
             "state": "failed",
             "output": {"ok": False, "error": "activation refused"},
         }
-        self.processes.job.side_effect = [job_process(reply)]
-
-        with self.assertRaisesRegex(SystemExit, "activation refused"):
-            self.main(["activate", "desktop", DIGEST])
-
-        self.assertEqual(
-            self.processes.mock_calls, [job_call("desktop", "activate", DIGEST)]
-        )
-        self.assertIn("failed-job", self.stdout.getvalue())
-
-    def test_poll_failure_reports_job_id_before_wait_without_retry(self):
-        def fail_after_job_report():
-            self.assertIn("submitted-job", self.stdout.getvalue())
-            return 1
-
-        reply = {"id": "submitted-job", "state": "queued", "output": None}
-        self.processes.job.side_effect = [
-            job_process(reply, wait=fail_after_job_report)
+        stderr = "Error: job failed-job failed\n"
+        self.processes.run.side_effect = [
+            job_process(selection, reply, returncode=1, stderr=stderr)
         ]
 
-        with self.assertRaisesRegex(SystemExit, "check controller history"):
-            self.main(["rollback", "desktop", DIGEST])
+        with self.assertRaises(SystemExit) as error:
+            self.main(["activate", "desktop", DIGEST])
 
+        self.assertEqual(self.processes.mock_calls, [selection])
+        self.assertEqual(self.stdout.getvalue(), job_line(reply))
         self.assertEqual(
-            self.processes.mock_calls, [job_call("desktop", "rollback", DIGEST)]
+            str(error.exception),
+            stderr
+            + "activate failed; check controller history before any further action",
         )
+
+    def test_submit_or_poll_failure_preserves_stderr_without_retry_or_status(self):
+        selection = job_call("desktop", "rollback", DIGEST)
+        for stderr in (
+            "Error: submit operation\n",
+            "Error: poll job submitted-job\n\nCaused by:\n    connection reset\n",
+        ):
+            with self.subTest(stderr=stderr):
+                self.processes.reset_mock()
+                self.processes.run.side_effect = [
+                    job_process(selection, returncode=1, stderr=stderr)
+                ]
+
+                with self.assertRaises(SystemExit) as error:
+                    self.main(["rollback", "desktop", DIGEST])
+
+                self.assertEqual(self.processes.mock_calls, [selection])
+                self.assertEqual(self.stdout.getvalue(), "")
+                self.assertEqual(
+                    str(error.exception),
+                    stderr
+                    + "rollback failed; check controller history before any further action",
+                )
 
 
 if __name__ == "__main__":
