@@ -156,6 +156,24 @@ pending-view attachment.
 
 An ordinary launch listens on `$XDG_RUNTIME_DIR/browser/shared-tab.sock`. `src/browser_app/cli_targets.rs` enumerates tabs in the window model rather than enumerating only loaded WebViews. A page command resolves its target ID in that model. `src/browser/cli_target.rs` can wake an unloaded tab without activating it. The engine sends the operation to that tab’s WebView; it does not send input to the system compositor. See the [browser spec](../../specs/browser.md#shared-browser) for CLI selection and verification.
 
+### Agent JavaScript dialogs
+
+`src/shared_tab.rs` passes the session from the verified Pi capability to
+`new` and the dialog commands. `src/browser/cli_target.rs` stores the creator
+on the tab in memory and checks it before dispatch. The listener in
+`src/browser_app/cli_targets.rs` checks the instance before tab lookup.
+
+`Command::EnableAgentDialogs` installs the Agent handler before the initial
+navigation. `src/engine/script_dialog.rs` retains the pending WPE dialog in
+its view instead of sending an `Event::ScriptDialog` to GPUI. The native
+desktop dialog path still sends that event. `src/engine/cli_page.rs` handles
+dialog commands directly and rejects other commands routed through `CliPage`
+while the dialog is pending. Navigation start, web-process termination and
+view retirement cancel the pending dialog.
+
+See the [Agent dialog contract](../../specs/browser.md#agent-javascript-dialogs)
+for the socket format and access rules.
+
 ## Enpass view and message routing
 
 The browser connects directly to the running Enpass app. See the

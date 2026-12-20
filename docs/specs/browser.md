@@ -90,10 +90,13 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop dimensions for one `@` target, a change in the annotated image, an unchanged plain screenshot after annotation, and an empty snapshot diff. It calls the view directly and does not exercise the socket or its screenshot reply limit.
 
-### Shared-tab runtime events
+### Agent JavaScript dialogs
 
-- [ ] In both builds, `dialog` (empty argument) returns JSON `null` or `{id,type,text,origin}` for a pending JavaScript alert, confirm or prompt. `origin` identifies the committed HTTP(S) top-level tab, not necessarily the calling frame. Only the signed Pi session that created the Agent tab in this Browser instance can inspect or reply. Restored and manually moved tabs have no CLI owner.
-- [ ] `dialog_reply` takes JSON `{id,action}`. `accept` uses the prompt default, `dismiss` cancels, and `answer` requires a prompt and a `text` string, including empty text. No automatic acceptance. Navigation, teardown and prior replies invalidate the ID. These commands cannot control ordinary tabs or Enpass approval.
+- [ ] Both builds advertise `dialog` and `dialog_reply` in `capabilities`. Both commands require the current Browser `instance` and a request signed for the Pi session that created the Agent tab through `new`. Restoring a tab or manually moving it into the Agent panel does not grant ownership. These commands cannot control ordinary desktop tabs or Enpass approval.
+- [ ] With an empty `argument`, `dialog` returns JSON `null` if there is no pending dialog, or `{id,type,text,origin}` for a pending `alert`, `confirm` or `prompt`. `origin` is the committed HTTP(S) top-level tab origin, not the calling frame's origin.
+- [ ] `dialog_reply` takes a JSON object encoded as the `argument` string. Require a string `id` and an `action` of `accept`, `dismiss` or `answer`. Require a `text` string only for `answer`, which applies only to prompts and accepts an empty string. Reject `text` for the other actions. `accept` uses the default text for a prompt; `dismiss` cancels. Do not accept automatically. Navigation, teardown and a successful reply invalidate the ID.
+
+### Shared-tab runtime events
 - [x] At the WPE view boundary, `runtime_console` includes a console call from the initial document script, and `runtime_exceptions` includes an uncaught error from that script. Both reads return `[]` after navigation to a quiet document. Both commands return `unavailable` on a view without capture.
 - [x] The page script records `log`, `debug`, `info`, `warn`, `error`, `trace` and failed `assert` calls as rows with `type` and `text`. It forwards the original calls and arguments, including passing assertions. Formatting does not inspect object properties or call object coercion methods.
 - [x] The page script keeps the latest 128 rows per kind and truncates text, messages and location URLs to 1024 characters. It records caller location for the tested stack format, and records a `message` and optional `url`, `lineNumber` and `columnNumber` for the tested error and rejection events. It does not record events in subframes.
@@ -762,6 +765,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ## Tests asserting this spec
 
 - `src/shared_tab.rs` and `src/shared_tab/capability/tests.rs` — unpinned refusal, missing, mismatched, replayed and foreign-key capabilities, and exact operation hashing.
+- Agent dialog checks (pending acceptance): [`src/shared_tab.rs`](../../src/shared_tab.rs) tests argument parsing, capability discovery and forwarding of the signed session. [`src/engine/script_dialog/tests.rs`](../../src/engine/script_dialog/tests.rs) has an ignored WPE fixture for native and Agent dialog replies; it does not exercise socket targeting or session ownership. [`scripts/agent_dialog_check.py`](../../scripts/agent_dialog_check.py) is the installed-CLI smoke driver for both builds. It checks inspection, replies and stale IDs, not rejection of a different session or Browser instance.
 - `src/shared_tab/upload.rs` — path, count, size, symlink, directory and FIFO handling.
 - `assets/upload.test.js` — target eligibility, origin, form and file-count checks and file input events.
 - `src/engine/failed_requests.rs` and `src/engine/shared_view/fixture.rs` — URL sanitization and a local WPE fixture for HTTP 404, runtime reads, navigation reset and dummy-file attach in both builds. The fixture also checks selection by value, the checkbox state after repeated `check` and after `uncheck`, a successful `hover` response and nonzero viewport scroll. It does not assert pointer movement or the absence of a second click. The fixture is ignored by default and does not exercise the shared-tab socket or capability checks.
