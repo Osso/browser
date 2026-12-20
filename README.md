@@ -4,7 +4,7 @@ A Wayland browser built with GPUI and WPE WebKit. See the [Browser spec](docs/sp
 
 ## Deploy with Release Manager (RM)
 
-This is the [RM deployment contract](docs/specs/browser.md#rm-deployment). Use it with a `deploy.sh` that implements the RM commands. Do not use the old broker, local install, or local restart paths.
+Use [Release Manager](docs/specs/browser.md#rm-deployment) for both targets: `desktop` on `aso` and `agent` on `agent-server`.
 
 | Command | Result |
 | --- | --- |
