@@ -66,11 +66,11 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Agent-requested exact-account autofill
 
-- [ ] On desktop Browser, list `enpass_fill` only when the installed `browser-cli` sends a signed `capabilities` request. For each fill, require a separate [Pi authorization](browser.md#signed-requests) for `enpass_fill`, the tab ID, the nonempty current Browser instance and the exact origin/username argument. Both requests require Enpass to confirm the live CLI executable from outside the Browser trust namespace.
-- [ ] A fill request must specify one non-private Agent-panel tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document before requesting credentials from Enpass. The CLI verification request does not request credentials.
-- [ ] Before sending `agent_fill_v2`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
+- [x] On desktop Browser, list `enpass_fill` only when the installed `browser-cli` sends a signed `capabilities` request. For each fill, require a separate [Pi authorization](browser.md#signed-requests) for `enpass_fill`, the tab ID, the nonempty current Browser instance and the exact origin/username argument. Both requests require Enpass to confirm the live CLI executable from outside the Browser trust namespace.
+- [x] A fill request must specify one non-private Agent-panel tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document before requesting credentials from Enpass. The CLI verification request does not request credentials.
+- [x] Before sending `agent_fill_v2`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
 - [ ] Enpass permits `agent_fill_v2` only after a successful manual password selection in the current browser process since unlock. Vault lock or browser exit ends this grant. Saved pairing or passkey sign-in alone does not grant CLI access.
-- [ ] Require an exact account and origin match in the unlocked vault against the selected tab’s committed URL (scheme, host and effective port). The caller’s origin is a constraint, not the source of the lookup. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
+- [x] Require an exact account and origin match in the unlocked vault against the selected tab’s committed URL (scheme, host and effective port). The caller’s origin is a constraint, not the source of the lookup. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
 - [ ] Permit only one pending fill operation per tab. Navigation, tab closure, a full CLI socket close, or CLI process exit cancels the pending fill; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
 
 ## How it works
@@ -92,6 +92,11 @@ browser integration and the Enpass app specs below for the socket contracts.
 - `assets/enpass/fill.js` — isolated-world username and password fill
 
 ## Tests asserting this spec
+
+### Delegated fill
+
+- VERIFIED on aso, 2026-12-20 UTC: installed Browser `c437c0c`, CLI `8ebffd7`, Enpass `b603640`, isolated Lavapipe seat and synthetic vault. The installed CLI discovered `enpass-fill`. A Pi-signed non-CLI peer could neither discover nor dispatch it. [`agent_fill_check.py`](../../scripts/agent_fill_check.py) ran before and after native pairing and manual password selection. Before the grant, Enpass denied the request. After the grant, a fresh Agent tab at `http://localhost:42077` rejected a caller claiming port 45657, a saved account on another site and one saved at the default port. The exact account changed the fixture from `Waiting` to `Exact synthetic fill` without submission. A separate numeric `--tab` check passed on `/next.html`.
+- VERIFIED in `agent_fill_cancels_on_same_origin_navigation` with headless WebKit and a synthetic provider: a mismatched origin caused no credential request. A same-origin reload while the reply was pending closed the provider connection, returned `unavailable` and left the new field empty. This test used the isolated HTML fixture without WebKit’s child sandbox because the nested resolver mount failed. Installed Browser tests retained the sandbox. `assets/enpass/fill.test.js` checks field replacement, ambiguity, frame and document changes. Pending navigation timing, lock revocation and the full timeout were not exercised on the installed seat.
 
 - VERIFIED at `330ce1b0`: `src/enpass.rs` (`encodes_and_decodes_protocol_frames`, `registration_binds_origin_and_create_hash_and_rejects_invalid_ids`) and `src/bin/browser-security-key.rs` (`reads_the_committed_origin_shape`, `sign_in_requires_an_eight_digit_hex_code`) cover the `picker_get` envelope, native comparison text, code validation and unchanged registration.
 

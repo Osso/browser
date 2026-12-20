@@ -838,7 +838,6 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] A rejected-certificate HTTPS load sometimes ends as WebKit's "Operation was cancelled" page instead of the browser TLS error page. Site information then shows "Connection information is unavailable" and no trust action; reloading shows the TLS error page. Observed in 1 of 6 `site_connection_check.py --trust-rotation-only` runs on 2026-12-08; WebKit did not emit `load-failed-with-tls-errors` for that load. Cause unconfirmed (suspected race with WebKit's navigation preconnect, which the GLib API cannot disable). The browser does not retry; the check fails when it occurs.
-- [ ] Verify [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill) end to end with desktop Browser inside its trust namespace, the installed CLI, and Enpass outside that namespace.
 
 ## Out of scope
 
