@@ -1,174 +1,109 @@
-"""Verify registered CLI → Browser → real Enpass in a private seat with a synthetic vault."""
+"""Check the installed CLI and Browser on an isolated Enpass test-rp seat.
+
+Start the private seat, pinned Browser and unlocked disposable test-rp vault.
+The localhost form reports Waiting, Exact synthetic fill, or Unexpected submit
+in #status, and exposes #clear. Run before and after a native password pick
+in the same Browser process. Never use a normal desktop profile.
+"""
 
 import argparse
 import json
-import struct
-from threading import Thread
-from pathlib import Path
+import os
 import shutil
-import socket
 import subprocess
 import tempfile
-from contextlib import contextmanager
-
-from seat import ROOT, Seat, serve_fixtures
-from logins_check import unlock_real_enpass
-from enpass_check import ENPASS, focus, wait_text
-from links_check import navigate
+import uuid
+from pathlib import Path
 
 
-@contextmanager
-def synthetic_enpass(path, origin, tab):
-    """Answer one request with a test constant; never connect to a running vault."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with socket.socket(socket.AF_UNIX) as s:
-        s.bind(str(path))
-        s.listen(1)
-        s.settimeout(12)
-        seen = []
-
-        def answer():
-            conn, _ = s.accept()
-            with conn, conn.makefile("rb") as f:
-                size = struct.unpack("<I", f.read(4))[0]
-                msg = json.loads(f.read(size))
-                seen.append(msg)
-                assert (
-                    msg["type"] == "agent_fill"
-                    and msg["origin"] == origin
-                    and msg["username"] == "agent-test-user"
-                    and msg["tab"] == int(tab)
-                    and msg["document"]
-                    and msg["request_id"]
-                )
-                data = json.dumps(
-                    {
-                        "type": "password",
-                        "username": "agent-test-user",
-                        "password": "fixture-agent-password",
-                    }
-                ).encode()
-                conn.sendall(struct.pack("<I", len(data)) + data)
-
-        thread = Thread(target=answer)
-        thread.start()
-        try:
-            yield
-        finally:
-            thread.join(15)
-            path.unlink()
-        assert seen and not thread.is_alive()
+def check(seat_file, port, wrong_port, approved):
+    seat = json.loads(seat_file.read_text())
+    runtime = Path(seat["XDG_RUNTIME_DIR"]).resolve(strict=True)
+    original = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
+    if runtime == original or not runtime.is_relative_to(seat_file.resolve().parent):
+        raise ValueError("expected a private runtime inside the test seat")
+    env = dict(
+        os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=seat["XDG_STATE_HOME"]
+    )
+    env.pop("BROWSER_CLI_TAB", None)
+    env.pop("BROWSER_CLI_SESSION", None)
+    # Pi and Browser both resolve sockets under XDG_RUNTIME_DIR. Only the
+    # real signer needs the original runtime until Pi has a socket option.
+    signer = shutil.which("pi")
+    if not signer:
+        raise RuntimeError("Pi signer not installed")
+    with tempfile.TemporaryDirectory(dir=runtime) as directory:
+        launcher = Path(directory) / "pi"
+        launcher.write_text(
+            "#!/usr/bin/python3 -I\nimport os, sys\n"
+            f"os.environ['XDG_RUNTIME_DIR'] = {str(original)!r}\n"
+            f"os.execv({signer!r}, ['pi', *sys.argv[1:]])\n"
+        )
+        launcher.chmod(0o700)
+        env["PATH"] = directory + os.pathsep + env["PATH"]
+        check_fill(env, port, wrong_port, approved)
 
 
-def check(out):
-    if out.exists():
-        raise ValueError("use a fresh directory under the project target")
-    out.mkdir(parents=True, mode=0o700)
-    web = out / "web"
-    web.mkdir()
-    (web / "index.html").write_text("""<title>Agent test</title><h1>Agent test</h1>
-    <form><input type=password autocomplete=current-password id=p></form><output>Waiting</output>
-    <script>let p=document.querySelector('input'),s=document.querySelector('output');
-    p.onchange=()=>s.textContent=p.value==='fixture-agent-password'?'Exact synthetic fill':'Unexpected input';
-    document.forms[0].onsubmit=e=>{e.preventDefault();s.textContent='Unexpected submit'}</script>""")
-    server = serve_fixtures(web)
-    origin = f"http://localhost:{server.server_port}"
+def check_fill(env, port, wrong_port, approved):
     cli = Path.home() / ".cargo/bin/browser-cli"
-    desktop = out / "data/applications/browser.desktop"
-    desktop.parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / "assets/browser.desktop", desktop)
+    session = f"synthetic-fill-{uuid.uuid4().hex}"
+    origin = f"http://localhost:{port}"
+    other = f"http://localhost:{wrong_port}"
+    if port == wrong_port:
+        raise ValueError("use distinct fixture ports")
+
+    def call(*args, refusal=None):
+        result = subprocess.run(
+            [cli, "--browser", "browser", "--session", session, *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=75,
+        )
+        if refusal:
+            if not result.returncode or refusal not in result.stderr.lower():
+                raise AssertionError(f"expected {refusal} from {args[0]}")
+        elif result.returncode:
+            raise AssertionError(f"{args[0]} failed: exit {result.returncode}")
+        return result.stdout.strip()
+
+    def status(expected):
+        if call("get", "text", "#status") != expected:
+            raise AssertionError(f"expected fixture status {expected}")
+
+    def fill(site, account, refusal=None):
+        status("Waiting")
+        response = call(
+            "enpass-fill", "--origin", site, "--username", account, refusal=refusal
+        )
+        if not refusal and response != "✓ Enpass fill completed":
+            raise AssertionError("unexpected fill response")
+        status("Waiting" if refusal else "Exact synthetic fill")
+
+    call("open", origin + "/index.html")
     try:
-        with tempfile.TemporaryDirectory(prefix="agent-fill-vault-") as folder:
-            home = Path(folder)
-            fixture = home / "Documents/Enpass/Vaults/test-rp"
-            subprocess.run(
-                [
-                    str(ENPASS / "target/debug/examples/test-rp-vault"),
-                    str(fixture),
-                    origin,
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
-            identity = home / ".cargo/bin/browser-cli"
-            identity.parent.mkdir(parents=True)
-            identity.symlink_to(cli)
-            with Seat(
-                [str(ROOT / "target/release/browser")],
-                out,
-                scale=1,
-                env={"HOME": folder, "RUST_LOG": "browser=warn"},
-            ) as seat:
-                focus(seat, "browser")
-                navigate(seat, origin + "/index.html")
-                wait_text(seat, "ready", "Agent test")
-                env = dict(seat.env)
-                env.pop("BROWSER_CLI_SESSION", None)
-                env.pop("BROWSER_CLI_TAB", None)
-
-                def invoke(*args):
-                    return subprocess.run(
-                        [str(cli), "--browser", "browser", *args],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=75,
-                    )
-
-                tabs = json.loads(invoke("--json", "tabs", "list").stdout)
-                target = next(
-                    row["id"] for row in tabs if row["url"] == origin + "/index.html"
-                )
-
-                def request(name="agent-test-user"):
-                    return invoke(
-                        "--tab",
-                        target,
-                        "enpass-fill",
-                        "--origin",
-                        origin,
-                        "--username",
-                        name,
-                    )
-
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.connect(str(seat.runtime / "browser/shared-tab.sock"))
-                    arg = json.dumps({"origin": origin, "username": "agent-test-user"})
-                    sock.sendall(
-                        (
-                            json.dumps(
-                                {
-                                    "tab": int(target),
-                                    "command": "enpass_fill",
-                                    "argument": arg,
-                                }
-                            )
-                            + "\n"
-                        ).encode()
-                    )
-                    assert json.loads(sock.makefile().readline()) == {
-                        "ok": False,
-                        "error": "denied",
-                    }
-                with synthetic_enpass(seat.enpass_socket, origin, target):
-                    r = request()
-                    assert r.returncode == 0, (r.stdout, r.stderr)
-                    assert "fixture-agent-password" not in r.stdout + r.stderr
-                    wait_text(seat, "synthetic-delivery", "Exact synthetic fill")
-                navigate(seat, origin + "/index.html?real")
-                wait_text(seat, "fresh-document", "Waiting")
-                unlock_real_enpass(seat, ENPASS / "target/release/enpass-gui")
-                result = request()
-                assert result.returncode != 0 and "denied" in result.stderr.lower()
-                focus(seat, "browser")
-                wait_text(seat, "unpaired-no-fill", "Waiting")
-                print("PASS: unregistered CLI and unpaired browser denied; synthetic delivery did not submit the form or return the secret.")
+        call("wait", "#status", "--ready")
+        call("click", "#clear")
+        if not approved:
+            fill(origin, "agent-test-user", "denied")
+            print("PASS no native grant: denied")
+            return
+        fill(other, "agent-test-user", "unavailable")
+        fill(origin, "other-site-user", "denied")
+        fill(origin, "test-rp-user", "denied")
+        fill(origin, "agent-test-user")
+        print(
+            "PASS caller mismatch, wrong site, wrong port, exact synthetic fill without submission"
+        )
     finally:
-        server.shutdown()
-        server.server_close()
+        call("close")
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("out", type=Path)
-    check(p.parse_args().out.resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("seat", type=Path)
+    parser.add_argument("port", type=int)
+    parser.add_argument("wrong_port", type=int)
+    parser.add_argument("--approved", action="store_true")
+    args = parser.parse_args()
+    check(args.seat, args.port, args.wrong_port, args.approved)
