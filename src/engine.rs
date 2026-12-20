@@ -2269,10 +2269,12 @@ impl EngineState {
         };
         if let Some(view) = tab.and_then(|tab| self.tabs.get(&tab)) {
             view.page_context_menu.clear();
-            if let Some(dialogs) = &view.dialogs
-                && !(view.renders_in_background && matches!(command, Command::Activate(..)))
-            {
+            let Some(dialogs) = &view.dialogs else { return };
+            if !view.renders_in_background {
                 dialogs.cancel();
+            } else if dialogs.agent_pending() && !matches!(command, Command::Activate(..)) {
+                // Closing the dialog resumes the old script before WebKit reports LoadStarted.
+                dialogs.invalidate();
             }
         }
     }

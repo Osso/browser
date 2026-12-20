@@ -223,7 +223,7 @@ impl Dialogs {
         dialog.close();
     }
 
-    fn invalidate(&self) {
+    pub(super) fn invalidate(&self) {
         self.origin.take();
         self.cancel();
     }

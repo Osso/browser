@@ -155,7 +155,7 @@ async fn exercise_agent_dialogs() {
 
     let script = r#"[alert('<b>Notice</b>'), confirm('Proceed?'), confirm('Reject?'),
         prompt('Default?', 'seed'), prompt('No default?'), prompt('Edit?', 'seed'),
-        prompt('Empty?', 'seed'), prompt('Dismiss?', 'seed'), prompt('Retire?', 'seed')]"#;
+        prompt('Empty?', 'seed'), prompt('Dismiss?', 'seed'), prompt('Retire?', 'seed'), confirm('Old document?')]"#;
     let respond = async {
         let id = next_agent_dialog(&dialogs, "alert", "<b>Notice</b>").await;
         dialogs
@@ -164,7 +164,7 @@ async fn exercise_agent_dialogs() {
         reply_to_agent_confirms(&dialogs, id).await;
         reply_to_agent_prompts(&dialogs).await;
         let id = next_agent_dialog(&dialogs, "prompt", "Retire?").await;
-        dialogs.cancel();
+        dialogs.invalidate();
         assert!(
             dialogs.agent_dialog(DialogAction::Dismiss { id }).is_err(),
             "cancellation must retire the dialog id"
@@ -173,7 +173,7 @@ async fn exercise_agent_dialogs() {
     let (result, ()) = futures::join!(evaluate(&web, script), respond);
     assert_eq!(
         result,
-        r#"[null,true,false,"seed",""," edited ✓ ","",null,null]"#
+        r#"[null,true,false,"seed",""," edited ✓ ","",null,null,false]"#
     );
     assert_eq!(inspect_agent_dialog(&dialogs), Value::Null);
     assert!(
