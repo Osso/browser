@@ -28,7 +28,7 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 - [ ] `./deploy.sh build <variant>` requires a clean checkout, uses locked dependencies, and creates a clean artifact directory at `target/rm/browser-<variant>-<full HEAD>`. The variant is `desktop` or `agent`. Both include `bin/browser`, `bin/browser-security-key` and `browser-tls/libgiognutls.so`. `agent` uses `--no-default-features` and contains only those three files. `desktop` adds the three WPE subprocesses, two libraries, injected bundle and inspector resource from the [Halcyon image](../../prototypes/wpe-webgpu/README.md#build-the-halcyon-image-for-rm), for ten files total.
 - [ ] `./deploy.sh stage <variant>` takes the manifest from the `HEAD` tree, publishes the matching build, and stages the returned digest in RM. It does not activate the release.
 - [ ] `./deploy.sh activate <variant> DIGEST` and `./deploy.sh rollback <variant> DIGEST` request the named action in RM, then automatically verify its result with RM status. `./deploy.sh status <variant>` reports RM status without changing the release.
-- [ ] Submit each signed operation once. The publish client prints only the digest. Report job IDs for operations that return them.
+- [ ] Submit each signed operation once. The publish client prints only the digest. For operations that return a job, print only the terminal job JSON to stdout, with no queued job ID line. If polling fails, include the job ID in the error text on stderr.
 
 ## Desktop web links
 

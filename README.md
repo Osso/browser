@@ -14,4 +14,4 @@ Use [Release Manager](docs/specs/browser.md#rm-deployment) for both targets: `de
 | `./deploy.sh rollback <variant> DIGEST` | Roll back to the specified digest and automatically verify the result with RM status. |
 | `./deploy.sh status <variant>` | Show RM status without changing the release. |
 
-Use `desktop` for the ten-file bundle, which includes the [Halcyon image files](prototypes/wpe-webgpu/README.md#build-the-halcyon-image-for-rm), or `agent` for the three-file bundle. Use the published digest, not the commit ID, as `DIGEST`. Submit each signed operation once. The publish client prints only the digest; report job IDs where RM returns them.
+Use `desktop` for the ten-file bundle, which includes the [Halcyon image files](prototypes/wpe-webgpu/README.md#build-the-halcyon-image-for-rm), or `agent` for the three-file bundle. Use the published digest, not the commit ID, as `DIGEST`.
