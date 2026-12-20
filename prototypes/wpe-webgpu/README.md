@@ -37,15 +37,11 @@ For optional page-console diagnostics, apply `patch -d "$S" -p1 < "$P/probe-cons
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
 
-## Build for the managed aso desktop
+## Build the Halcyon image for RM
 
 Use the source, native library and patches above with a fresh CMake build directory. Replace `-DCMAKE_INSTALL_PREFIX="$T/prefix"` with `-DCMAKE_INSTALL_PREFIX=/home/osso/.local/libexec/browser/halcyon -DUSE_LIBBACKTRACE=OFF`. WebKit compiles its process and sandbox paths into the release library. `WEBKIT_EXEC_PATH` is only available in developer builds. Changing the install directory after compilation does not relocate these paths.
 
-Use `DESTDIR="$T/image" cmake --build "$T/build" -j5 --target install` instead of installing directly. When `$HOME/.deploy-aso` is a directory, `./deploy.sh --halcyon` takes the engine files from `$T/image/home/osso/.local/libexec/browser/halcyon`, stages them with the browser artifacts, and requests deployment from the broker on `aso`. It does not restart the local `browser-gpui-try` unit. The local probes above expect the standalone prefix. Check process paths and library mappings on `aso` after a successful broker result.
-
-## Try it in the daily browser (standalone checkout)
-
-If `$HOME/.deploy-aso` is not a directory, build the private engine under `$T/prefix`. Run `./deploy.sh --halcyon` after `probe_halcyon.py` passes. This restarts the `browser-gpui-try` user service with the normal profile and sets the library path for that service only. Open `https://halcyon-framework.org/` in the restarted window. Run `./deploy.sh` without the option to restart with stock WebKit. Neither command replaces system WebKit.
+Use `DESTDIR="$T/image" cmake --build "$T/build" -j5 --target install` to write the image under the checkout, not to the live prefix. The [RM desktop build](../../docs/specs/browser.md#rm-deployment) takes the engine files from `target/halcyon-engine/image/home/osso/.local/libexec/browser/halcyon/`. The local probes above still use `$T/prefix` and do not deploy Browser.
 
 ## Offscreen texture test
 

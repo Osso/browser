@@ -2,8 +2,10 @@
 
 Usage: python scripts/identity_check.py OUT_DIR [--full PATH] [--agent PATH]
 
-The agent binary is the `--no-default-features` build (deploy.sh --agent writes it to
-target/agent/release/browser).
+The agent binary is the `--no-default-features` build. For RM artifacts, pass
+`--full target/rm/browser-desktop-<full HEAD>/bin/browser` and
+`--agent target/rm/browser-agent-<full HEAD>/bin/browser` with the full commit ID.
+The default paths are for local Cargo builds.
 """
 
 import argparse
