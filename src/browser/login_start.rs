@@ -32,7 +32,10 @@ impl LoginStart {
 
     fn read_from_paths(home: &Path, xdg_config: Option<&Path>) -> Result<Self, String> {
         let default_config = home.join(".config");
-        let user_units = default_config.join("systemd/user");
+        let config = xdg_config
+            .filter(|path| path.is_absolute())
+            .unwrap_or(&default_config);
+        let user_units = config.join("systemd/user");
         let unit = user_units.join(UNIT);
         if read_presence(&unit, fs::metadata(&unit))? {
             return Ok(Self::Systemd {
@@ -40,11 +43,8 @@ impl LoginStart {
             });
         }
 
-        let config = xdg_config.filter(|path| path.is_absolute());
         Ok(Self::Desktop {
-            entry: config
-                .unwrap_or(&default_config)
-                .join("autostart/browser.desktop"),
+            entry: config.join("autostart/browser.desktop"),
             executable: home.join(EXECUTABLE),
         })
     }
@@ -135,41 +135,36 @@ fn encode_desktop_entry(executable: &Path) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::{fs::symlink, process::ExitStatusExt};
-    use std::process::ExitStatus;
-
     use super::*;
 
     #[test]
     fn systemd_uses_wants_link_and_toggles_only_the_unit() {
         let home = tempfile::tempdir().unwrap();
-        let unit_dir = home.path().join(".config/systemd/user");
-        let wants_dir = unit_dir.join(WANTS_DIR);
-        fs::create_dir_all(&wants_dir).unwrap();
-        let unit = unit_dir.join(UNIT);
-        fs::write(&unit, "[Install]\nWantedBy=graphical-session.target\n").unwrap();
-        let wants_link = wants_dir.join(UNIT);
         let config = home.path().join("xdg-config");
+        let unit_dir = config.join("systemd/user");
+        fs::create_dir_all(&unit_dir).unwrap();
+        let unit = unit_dir.join(UNIT);
+        fs::write(
+            &unit,
+            "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=graphical-session.target\n",
+        )
+        .unwrap();
+        let wants_link = unit_dir.join(WANTS_DIR).join(UNIT);
         let login = LoginStart::read_from_paths(home.path(), Some(&config)).unwrap();
 
         assert!(!login.read_enabled().unwrap());
-        for (enabled, action) in [(true, "enable"), (false, "disable")] {
+        for enabled in [true, false] {
             login
                 .set_enabled(enabled, |command| {
-                    assert_eq!(command.get_program(), "systemctl");
-                    assert!(command.get_args().eq(["--user", action, UNIT]));
-                    if enabled {
-                        symlink(&unit, &wants_link)?;
-                    } else {
-                        fs::remove_file(&wants_link)?;
-                    }
-                    Ok(Output {
-                        status: ExitStatus::from_raw(0),
-                        stdout: vec![],
-                        stderr: vec![],
-                    })
+                    command
+                        .env_clear()
+                        .env("HOME", home.path())
+                        .env("XDG_CONFIG_HOME", &config)
+                        .env("XDG_RUNTIME_DIR", home.path())
+                        .output()
                 })
                 .unwrap();
+            assert_eq!(wants_link.is_symlink(), enabled);
             assert_eq!(login.read_enabled().unwrap(), enabled);
             assert!(!config.join("autostart/browser.desktop").exists());
         }
