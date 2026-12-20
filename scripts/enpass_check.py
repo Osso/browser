@@ -201,7 +201,7 @@ def dismiss_chooser(seat, name, url):
 
 
 # Enpass shifts the whole card while a status notification is present.
-PROMPT_REGION = (412, 145, 460, 430)
+PROMPT_REGION = (412, 80, 460, 570)
 
 
 def prompt_text(image):

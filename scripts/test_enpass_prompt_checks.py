@@ -9,7 +9,13 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw, ImageFont
 
-from enpass_check import click_prompt_button, pairing_code, wait_chooser, wait_prompt
+from enpass_check import (
+    click_prompt_button,
+    pairing_code,
+    prompt_text,
+    wait_chooser,
+    wait_prompt,
+)
 
 
 def exercise_prompt_guards(root):
@@ -52,6 +58,20 @@ def exercise_prompt_guards(root):
 
 
 class PromptChecks(unittest.TestCase):
+    def test_expanded_pairing_heading_is_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "pair.png"
+            frame = Image.new("RGB", (1280, 720), "black")
+            ImageDraw.Draw(frame).text(
+                (560, 138),
+                "PAIR BROWSER",
+                anchor="lt",
+                fill="white",
+                font=ImageFont.truetype("DejaVuSans.ttf", 12),
+            )
+            frame.save(image)
+            self.assertIn("PAIR BROWSER", prompt_text(image))
+
     def test_chooser_code_requires_all_eight_digits(self):
         self.assertEqual(pairing_code("Browser code: 662f4570"), "662f4570")
         with self.assertRaisesRegex(AssertionError, "Browser code"):
