@@ -11,27 +11,22 @@ from pathlib import Path
 from seat import Seat, executable_path, serve_fixtures
 from session_store import read_session
 
-PAGE = """<!doctype html><script>
+PAGE = """<!doctype html><title>Busy fixture</title><script>
 addEventListener('load', () => setTimeout(() => {
-    document.title = 'Busy fixture';
     const end = performance.now() + 30000;
     while (performance.now() < end) {}
 }, 100));
 </script>"""
 
 
-def wait_for_busy_page(seat):
+def wait_for_page(seat, title):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         window = json.loads(seat.run("niri", "msg", "--json", "focused-window"))
-        if (
-            window
-            and window["app_id"] == "browser"
-            and "Busy fixture" in window["title"]
-        ):
+        if window and window["app_id"] == "browser" and title in window["title"]:
             return window["pid"]
         time.sleep(0.1)
-    raise AssertionError("busy fixture did not load")
+    raise AssertionError(f"{title} did not load")
 
 
 def check(binary, root):
@@ -46,8 +41,18 @@ def check(binary, root):
     ):
         seat.wait_for_window("browser")
         url = f"http://127.0.0.1:{server.server_port}/"
+        expected = {url}
+        for name in ("Atlas", "Birch"):
+            (site / f"{name}.html").write_text(f"<title>{name}</title>")
+            address = f"{url}{name}.html"
+            expected.add(address)
+            seat.navigate(address)
+            wait_for_page(seat, name)
+            seat.key("t", ("ctrl",))
         seat.navigate(url)
-        pid = wait_for_busy_page(seat)
+        pid = wait_for_page(seat, "Busy fixture")
+        # The page publishes its title before the busy timer blocks the event loop.
+        time.sleep(1)
         seat.key("a")
         # Give WPE's input responsiveness timer time to mark the process unresponsive.
         time.sleep(5)
@@ -56,9 +61,10 @@ def check(binary, root):
         seat.wait_for_app_exit()
         elapsed = time.monotonic() - started
         session = read_session(root / "data/browser")
-        if session["windows"][0]["tabs"][0]["url"] != url:
-            raise AssertionError("quit lost the busy tab")
-        print(f"SIGTERM: exit 0 after {elapsed:.3f}s; busy tab saved")
+        saved = {tab["url"] for tab in session["windows"][0]["tabs"]}
+        if saved != expected:
+            raise AssertionError(f"expected {expected}, saved {saved}")
+        print(f"SIGTERM: exit 0 after {elapsed:.3f}s; all three tabs saved")
 
 
 if __name__ == "__main__":
