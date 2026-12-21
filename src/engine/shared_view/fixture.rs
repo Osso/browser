@@ -38,7 +38,8 @@ fn serve() -> String {
 async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<String, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     execute(view, origin, command, tx);
-    for _ in 0..100 {
+    // Allow the full three-second actionability timeout plus the WebKit round trip.
+    for _ in 0..150 {
         if let Ok(result) = rx.try_recv() {
             return result;
         }
@@ -64,7 +65,7 @@ async fn check_readiness(view: &WebView, origin: &str) {
         assert_eq!(state, expected, "{kind}");
     }
     for (op, reason) in [
-        (Click("button".into()), "disabled"),
+        (Click("button".into()), "click timed out: disabled"),
         (Fill("#locked".into(), "x".into()), "not editable"),
         (Type(".dup".into(), "x".into()), "ambiguous target"),
     ] {
@@ -173,6 +174,49 @@ async fn check_controls(view: &WebView, origin: &str) {
         "80"
     );
     surface.map();
+}
+
+async fn check_clicks(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let setup = r#"
+        document.body.innerHTML = `<button id="open">Open</button>
+            <div hidden style="transition:transform .3s;transform:translateY(40px)">
+                <button id="ok">OK</button>
+            </div>`;
+        const dialog = document.querySelector('div');
+        window.events = [];
+        document.querySelector('#open').onclick = () => {
+            dialog.hidden = false;
+            requestAnimationFrame(() => requestAnimationFrame(() => dialog.style.transform = 'none'));
+        };
+        document.querySelector('#ok').onclick = () => setTimeout(() => {
+            const button = document.createElement('button');
+            button.id = 'late';
+            button.textContent = 'Late';
+            for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+                button.addEventListener(type, e => window.events.push([e.type, e.buttons, e.isTrusted]));
+            }
+            document.body.append(button);
+        }, 500);
+        true
+    "#;
+    issue(view, origin, Eval(setup.into())).await.unwrap();
+    for selector in ["#open", "#ok", "#late"] {
+        issue(view, origin, Click(selector.into())).await.unwrap();
+    }
+    let events = issue(view, origin, Eval("window.events".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&events).unwrap(),
+        json!([
+            ["pointerdown", 1, true],
+            ["mousedown", 1, true],
+            ["pointerup", 0, true],
+            ["mouseup", 0, true],
+            ["click", 0, true]
+        ])
+    );
 }
 
 async fn check_screenshots(view: &WebView, origin: &str) {
@@ -316,6 +360,7 @@ fn shared_document_fixture() {
         }
         attach_dummy(&view, &origin).await;
         check_controls(&view, &origin).await;
+        check_clicks(&view, &origin).await;
         check_screenshots(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))

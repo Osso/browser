@@ -259,13 +259,16 @@ fn click_point(rect: ClickRect, zoom: f64) -> Result<(f64, f64), String> {
 
 fn dispatch_click(view: &wpe_platform::View, x: f64, y: f64) {
     use wpe_platform::ViewExt as _;
-    for (event_type, count) in [(EventType::PointerDown, 1), (EventType::PointerUp, 0)] {
+    for (event_type, modifiers, count) in [
+        (EventType::PointerDown, Modifiers::POINTER_BUTTON1, 1),
+        (EventType::PointerUp, Modifiers::empty(), 0),
+    ] {
         let event = Event::pointer_button_new(
             event_type,
             view,
             InputSource::Mouse,
             0,
-            Modifiers::empty(),
+            modifiers,
             1,
             x,
             y,
