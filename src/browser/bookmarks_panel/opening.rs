@@ -5,7 +5,7 @@ use gpui_kit::{Context, Window};
 use super::{BookmarkOpen, Browser, bookmarkable_url};
 use crate::bookmarks::{BookmarkId, Bookmarks, Kind, OTHER, TabBookmark, TabBookmarkDetails};
 use crate::browser::tab_menu::GROUP_URL;
-use crate::browser_app::{self, StartWindow};
+use crate::browser_app::StartWindow;
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::tabs::{PanelId, Placement};
@@ -53,9 +53,11 @@ impl Browser {
             return;
         }
         let opened = match target {
-            BookmarkOpen::Window => self.open_bookmark_window(tabs, StartWindow::Empty, window, cx),
+            BookmarkOpen::Window => {
+                return self.open_bookmark_window(ids, tabs, StartWindow::Empty, cx);
+            }
             BookmarkOpen::PrivateWindow => {
-                self.open_bookmark_window(tabs, StartWindow::PrivateEmpty, window, cx)
+                return self.open_bookmark_window(ids, tabs, StartWindow::PrivateEmpty, cx);
             }
             BookmarkOpen::Foreground(panel) | BookmarkOpen::Background(panel) => {
                 let activate = matches!(target, BookmarkOpen::Foreground(_));
@@ -100,13 +102,14 @@ impl Browser {
 
     fn open_bookmark_window(
         &mut self,
+        ids: &[BookmarkId],
         tabs: Vec<TabBookmark>,
         start: StartWindow,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let result = browser_app::open_browser_window(start, cx).and_then(|opened| {
-            opened.update(cx, |browser, window, cx| {
+    ) {
+        let ids = ids.to_vec();
+        self.with_new_window(start, cx, move |source, opened, window, cx| {
+            let opened = opened.update(cx, |browser, window, cx| {
                 browser
                     .open_bookmark_tabs(
                         &tabs,
@@ -120,15 +123,12 @@ impl Browser {
                         cx,
                     )
                     .is_some()
-            })
-        });
-        match result {
-            Ok(opened) => opened,
-            Err(error) => {
-                self.show_bookmark_error(error, window, cx);
-                false
+            })?;
+            if opened {
+                source.remove_opened_bookmarks(&ids, false, window, cx);
             }
-        }
+            Ok(())
+        });
     }
 
     pub(super) fn open_bookmark_tabs(

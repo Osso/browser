@@ -116,9 +116,47 @@ impl Browser {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = browser_app::open_browser_window(StartWindow::Blank, cx) {
-            self.report_window_error(error, cx);
-        }
+        self.with_new_window(StartWindow::Blank, cx, |_, _, _, _| Ok(()));
+    }
+
+    pub(super) fn with_new_window(
+        &self,
+        start: StartWindow,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, &BrowserWindow, &mut Window, &mut Context<Self>) -> Result<()>
+        + 'static,
+    ) {
+        let source_id = self.window_controls.id;
+        cx.spawn(async move |this, cx| {
+            let opened = browser_app::open_browser_window(start, cx).await;
+            let result = opened.and_then(|target| {
+                cx.update(|cx| {
+                    let result = browser_app::windows(cx)
+                        .into_iter()
+                        .find(|w| w.id() == source_id)
+                        .context("source window closed")
+                        .and_then(|source| {
+                            source.update(cx, |browser, window, cx| {
+                                apply(browser, &target, window, cx)
+                            })?
+                        });
+                    if result.is_err() {
+                        target.update(cx, |browser, window, cx| {
+                            browser.close_browser_window(window, cx)
+                        })?;
+                    }
+                    result
+                })
+            });
+            if let Err(error) = result {
+                if let Err(closed) =
+                    this.update(cx, |browser, cx| browser.report_window_error(error, cx))
+                {
+                    log::error!("window request lost its source: {closed:#}");
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn window_title(&self) -> String {
@@ -207,38 +245,17 @@ impl Browser {
         (!tab.url.is_empty() && !is_internal_url(&tab.url)).then_some(self.active)
     }
 
-    pub(super) fn move_tabs_to_new_window(
-        &mut self,
-        ids: &[TabId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn move_tabs_to_new_window(&mut self, ids: &[TabId], cx: &mut Context<Self>) {
         if self.private {
-            self.reopen_tabs_in_new_window(ids, StartWindow::PrivateEmpty, window, cx);
+            self.reopen_tabs_in_new_window(ids, StartWindow::PrivateEmpty, cx);
             return;
         }
-        let Some(transfer) = Transfer::plan(&self.tree, self.active, self.active_panel, ids) else {
-            return;
-        };
-        match browser_app::open_browser_window(StartWindow::Empty, cx) {
-            Ok(target) => self.move_to_empty_window(transfer, &target, window, cx),
-            Err(error) => self.report_window_error(error, cx),
-        }
-    }
-
-    fn move_to_empty_window(
-        &mut self,
-        transfer: Transfer,
-        target: &BrowserWindow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Err(error) = self.move_tabs(transfer, target, None, window, cx) {
-            let _ = target.update(cx, |target, window, cx| {
-                target.close_browser_window(window, cx)
-            });
-            self.report_window_error(error, cx);
-        }
+        let ids = ids.to_vec();
+        self.with_new_window(StartWindow::Empty, cx, move |source, target, window, cx| {
+            let transfer = Transfer::plan(&source.tree, source.active, source.active_panel, &ids)
+                .context("tabs closed before transfer")?;
+            source.move_tabs(transfer, target, None, window, cx)
+        });
     }
 
     pub(super) fn move_tabs_to_window(

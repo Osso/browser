@@ -78,7 +78,19 @@ struct BrowserApp {
 
 impl Global for BrowserApp {}
 
-pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
+pub(crate) async fn start(profile: Profile, cx: &mut AsyncApp) -> Result<()> {
+    let saved = cx.update(|cx| initialize_profile(profile, cx))?;
+    open_session(saved, cx).await?;
+    if !crate::automation::Profile::is_enabled() {
+        cx.update(|cx| match cli_targets::listen(cx) {
+            Ok(listener) => cx.global_mut::<BrowserApp>().cli_listener = Some(listener),
+            Err(error) => log::warn!("browser-cli listener unavailable: {error:#}"),
+        });
+    }
+    Ok(())
+}
+
+fn initialize_profile(profile: Profile, cx: &mut App) -> Result<Vec<WindowSession>> {
     let session_db = session_store::open_session(&profile);
     let saved = session_db
         .as_ref()
@@ -101,68 +113,73 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         session_save: None,
     });
     subscribe_lifecycle(cx)?;
-    open_session(saved, cx)?;
-    if !crate::automation::Profile::is_enabled() {
-        match cli_targets::listen(cx) {
-            Ok(listener) => cx.global_mut::<BrowserApp>().cli_listener = Some(listener),
-            Err(error) => log::warn!("browser-cli listener unavailable: {error:#}"),
-        }
-    }
-    Ok(())
+    Ok(saved)
 }
 
-fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {
+async fn open_session(saved: Vec<WindowSession>, cx: &mut AsyncApp) -> Result<()> {
     let mut saved = saved
         .into_iter()
         .filter(|window| !window.tabs.is_empty())
         .peekable();
     if saved.peek().is_none() {
-        open_browser_window(StartWindow::Blank, cx)?;
+        open_browser_window(StartWindow::Blank, cx).await?;
     }
     for session in saved {
-        open_browser_window(StartWindow::Restore(session), cx)?;
+        open_browser_window(StartWindow::Restore(session), cx).await?;
     }
     Ok(())
 }
 
-pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<BrowserWindow> {
-    let options = browser_window_options(cx);
+pub(crate) async fn open_browser_window(
+    start: StartWindow,
+    cx: &mut AsyncApp,
+) -> Result<BrowserWindow> {
     let private = start.is_private();
-    let (handle, browser) = gpui_kit::open_window(options, cx, |window, cx| {
-        let engine = shared_engine(window, cx);
-        engine.send(Command::SetWebsiteAppearance(window.appearance()));
-        if private {
-            engine.send(Command::OpenPrivateWindow(
-                window.window_handle().window_id(),
-            ));
-        }
-        let app = cx.global::<BrowserApp>();
-        let profile = app.profile.clone();
-        #[cfg(feature = "bookmarks")]
-        let bookmarks = app.bookmarks.clone();
-        cx.new(|cx| {
-            Browser::new(
-                engine,
-                profile,
-                #[cfg(feature = "bookmarks")]
-                bookmarks,
-                start,
-                window,
-                cx,
-            )
+    let (handle, browser) = cx
+        .update(|cx| {
+            gpui_kit::open_window(browser_window_options(cx), cx, move |window, cx| {
+                build_browser(start, window, cx)
+            })
         })
-    })
-    .context("open browser window")?;
+        .await
+        .context("open browser window")?;
     let opened = BrowserWindow {
         handle,
         browser: browser.downgrade(),
         private,
     };
-    cx.global_mut::<BrowserApp>()
-        .windows
-        .insert(opened.id().as_u64(), opened.clone());
-    cx.refresh_windows();
+    cx.update(|cx| {
+        cx.global_mut::<BrowserApp>()
+            .windows
+            .insert(opened.id().as_u64(), opened.clone());
+        cx.refresh_windows();
+    });
     Ok(opened)
+}
+
+fn build_browser(start: StartWindow, window: &mut Window, cx: &mut App) -> Entity<Browser> {
+    let engine = shared_engine(window, cx);
+    engine.send(Command::SetWebsiteAppearance(window.appearance()));
+    if start.is_private() {
+        engine.send(Command::OpenPrivateWindow(
+            window.window_handle().window_id(),
+        ));
+    }
+    let app = cx.global::<BrowserApp>();
+    let profile = app.profile.clone();
+    #[cfg(feature = "bookmarks")]
+    let bookmarks = app.bookmarks.clone();
+    cx.new(|cx| {
+        Browser::new(
+            engine,
+            profile,
+            #[cfg(feature = "bookmarks")]
+            bookmarks,
+            start,
+            window,
+            cx,
+        )
+    })
 }
 
 fn shared_engine(window: &Window, cx: &mut App) -> Rc<Engine> {

@@ -6,7 +6,7 @@ use super::{
 use crate::browser_app::{StartWindow, open_browser_window, windows};
 use anyhow::{Context, Result, anyhow, ensure};
 use futures::{StreamExt, channel::mpsc};
-use gpui_kit::App;
+use gpui_kit::AsyncApp;
 use std::fs::File;
 use std::io::{ErrorKind, Write};
 use std::os::unix::net::UnixStream;
@@ -97,35 +97,34 @@ fn receive(stream: &mut UnixStream, tx: &mpsc::UnboundedSender<(Url, Reply)>) ->
 }
 
 impl Launch {
-    pub(crate) fn start(self, cx: &mut App) -> Result<()> {
+    pub(crate) async fn start(self, cx: &mut AsyncApp) -> Result<()> {
         let Self {
             initial,
             listener,
             mut requests,
         } = self;
         if let Some(url) = initial {
-            open(&url, cx)?;
+            open(&url, cx).await?;
         }
-        cx.spawn(async move |cx| {
-            let _listener = listener;
-            while let Some((url, reply)) = requests.next().await {
-                let result = cx.update(|cx| open(&url, cx));
-                let _ = reply.send(result.map(|()| String::new()).map_err(|e| e.to_string()));
-            }
-        })
-        .detach();
+        let _listener = listener;
+        while let Some((url, reply)) = requests.next().await {
+            let result = open(&url, cx).await;
+            let _ = reply.send(result.map(|()| String::new()).map_err(|e| e.to_string()));
+        }
         Ok(())
     }
 }
 
-fn open(url: &Url, cx: &mut App) -> Result<()> {
-    let regular = windows(cx).into_iter().find(|window| !window.is_private());
+async fn open(url: &Url, cx: &mut AsyncApp) -> Result<()> {
+    let regular = cx.update(|cx| windows(cx).into_iter().find(|window| !window.is_private()));
     let owner = match regular {
         Some(owner) => owner,
-        None => open_browser_window(StartWindow::Empty, cx)?,
+        None => open_browser_window(StartWindow::Empty, cx).await?,
     };
-    owner.update(cx, |browser, window, cx| {
-        browser.open_desktop_link(url, window, cx)
+    cx.update(|cx| {
+        owner.update(cx, |browser, window, cx| {
+            browser.open_desktop_link(url, window, cx)
+        })
     })?
 }
 

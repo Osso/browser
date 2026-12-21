@@ -26,14 +26,12 @@ impl Browser {
             let Some(browser) = browser.upgrade() else {
                 return;
             };
-            if let Err(error) = open_window(browser, target, cx) {
-                log::error!("open panel settings window: {error:#}");
-            }
+            open_window(browser, target, cx);
         });
     }
 }
 
-fn open_window(browser: Entity<Browser>, target: PanelSettingsTarget, cx: &mut App) -> Result<()> {
+fn open_window(browser: Entity<Browser>, target: PanelSettingsTarget, cx: &mut App) {
     let mut options = crate::browser_window_options(cx);
     options.titlebar.as_mut().expect("browser titlebar").title = Some(TITLE.into());
     options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
@@ -42,7 +40,7 @@ fn open_window(browser: Entity<Browser>, target: PanelSettingsTarget, cx: &mut A
         cx,
     )));
     options.kind = WindowKind::Floating;
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         let id = window.window_handle().window_id();
         browser.update(cx, |browser, cx| {
             let form = browser.build_settings_form(target, window, cx);
@@ -52,8 +50,8 @@ fn open_window(browser: Entity<Browser>, target: PanelSettingsTarget, cx: &mut A
                 .extend(form.map(|form| (id, form)));
         });
         cx.new(|cx| SettingsWindow::new(&browser, id, cx))
-    })?;
-    Ok(())
+    })
+    .detach_and_log_err(cx);
 }
 
 impl SettingsWindow {

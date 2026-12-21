@@ -118,7 +118,7 @@ impl Browser {
         if event.modifiers.control {
             self.copy_tabs_to_new_window(&ids, cx);
         } else {
-            self.move_tabs_to_new_window(&ids, window, cx);
+            self.move_tabs_to_new_window(&ids, cx);
         }
     }
 

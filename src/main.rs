@@ -69,14 +69,22 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             initialize_app(cx);
-            browser_app::start(profile.take().expect("one profile"), cx)
-                .unwrap_or_else(|error| exit(&format!("{error:#}")));
+            let profile = profile.take().expect("one profile");
             #[cfg(feature = "panels")]
-            if let Some(launch) = desktop.take() {
-                launch
-                    .start(cx)
-                    .unwrap_or_else(|error| exit(&format!("desktop link: {error:#}")));
-            }
+            let desktop = desktop.take();
+            cx.spawn(async move |cx| {
+                browser_app::start(profile, cx)
+                    .await
+                    .unwrap_or_else(|error| exit(&format!("{error:#}")));
+                #[cfg(feature = "panels")]
+                if let Some(launch) = desktop {
+                    launch
+                        .start(cx)
+                        .await
+                        .unwrap_or_else(|error| exit(&format!("desktop link: {error:#}")));
+                }
+            })
+            .detach();
         });
 }
 

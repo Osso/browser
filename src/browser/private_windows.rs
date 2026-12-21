@@ -33,9 +33,7 @@ impl Browser {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = browser_app::open_browser_window(StartWindow::PrivateBlank, cx) {
-            self.report_window_error(error, cx);
-        }
+        self.with_new_window(StartWindow::PrivateBlank, cx, |_, _, _, _| Ok(()));
     }
 
     pub(super) fn opposite_window_start(&self) -> StartWindow {
@@ -50,14 +48,12 @@ impl Browser {
         &mut self,
         ids: &[TabId],
         start: StartWindow,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let result = browser_app::open_browser_window(start, cx)
-            .and_then(|destination| self.reopen_tabs(ids, &destination, window, cx));
-        if let Err(error) = result {
-            self.report_window_error(error, cx);
-        }
+        let ids = ids.to_vec();
+        self.with_new_window(start, cx, move |source, target, window, cx| {
+            source.reopen_tabs(&ids, target, window, cx)
+        });
     }
 
     pub(super) fn reopen_tabs_in_opposite_window(
@@ -101,11 +97,10 @@ impl Browser {
         } else {
             StartWindow::Empty
         };
-        let result = browser_app::open_browser_window(start, cx)
-            .and_then(|target| self.copy_tabs_to_window(ids, &target, cx));
-        if let Err(error) = result {
-            self.report_window_error(error, cx);
-        }
+        let ids = ids.to_vec();
+        self.with_new_window(start, cx, move |source, target, _, cx| {
+            source.copy_tabs_to_window(&ids, target, cx)
+        });
     }
 
     fn copy_tabs_to_window(

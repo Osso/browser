@@ -88,7 +88,7 @@ impl Browser {
             Action::EditPanelInSidebar(panel) => self.edit_panel_popup(panel, window, cx),
             #[cfg(feature = "panels")]
             Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
-            Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, window, cx),
+            Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, cx),
             Action::ChooseWindow => self.open_window_picker(
                 ids,
                 super::super::window_picker::WindowPick::Move,
@@ -96,7 +96,7 @@ impl Browser {
                 cx,
             ),
             Action::ReopenInNewWindow => {
-                self.reopen_tabs_in_new_window(ids, self.opposite_window_start(), window, cx)
+                self.reopen_tabs_in_new_window(ids, self.opposite_window_start(), cx)
             }
             Action::CopyInWindow => self.open_window_picker(
                 ids,
