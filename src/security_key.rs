@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use std::ffi::OsStr;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Provider {
+pub enum Provider {
     Enpass,
     Usb,
     Denied,
@@ -48,7 +48,7 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 }
 
 #[derive(Debug)]
-pub(crate) struct Chooser {
+pub struct Chooser {
     pub origin: String,
     pub create: bool,
     pub reply: oneshot::Sender<Provider>,
