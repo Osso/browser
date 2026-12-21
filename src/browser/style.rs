@@ -5,6 +5,9 @@
 //! `sidebar/bar.pinned-tabs.styl`, `sidebar/panel.tabs.styl`). Colours are
 //! Sidebery's dark fallbacks, used when the Firefox theme gives none.
 
+mod noctalia;
+
+pub(crate) use noctalia::follow_accent;
 use std::sync::OnceLock;
 
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
@@ -180,9 +183,16 @@ pub fn active_fg() -> Rgba {
     rgb(0xffffff)
 }
 
-/// Drop markers and selection (`--s-accent` fallback).
 pub fn accent() -> Rgba {
-    rgb(0x47cfff)
+    sidebar_accent(true)
+}
+
+pub fn sidebar_accent(dark: bool) -> Rgba {
+    noctalia::primary().unwrap_or_else(|| rgb(if dark { 0x47cfff } else { 0x146fd9 }))
+}
+
+pub fn on_accent() -> Rgba {
+    noctalia::foreground().unwrap_or_else(address_bg)
 }
 
 /// Tree level lines: 85% frame background, 15% frame foreground.

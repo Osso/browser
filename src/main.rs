@@ -141,6 +141,7 @@ fn initialize_app(cx: &mut App) {
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::global_mut(cx).font_size = browser::style::rem_size();
+    browser::style::follow_accent(cx);
     browser::bind_keys(cx);
 }
 

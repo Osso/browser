@@ -594,7 +594,7 @@ pub(in crate::browser) fn checkbox_mark(checked: bool) -> Div {
                     svg()
                         .path("icons/check.svg")
                         .size(scaled_px(12.))
-                        .text_color(style::address_bg()),
+                        .text_color(style::on_accent()),
                 )
         })
 }

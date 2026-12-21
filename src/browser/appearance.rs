@@ -24,8 +24,6 @@ const LIGHT_HOVER: u32 = 0x00000012;
 const LIGHT_INDENT: u32 = 0xcccccc;
 const LIGHT_YELLOW: u32 = 0xf7c500;
 const LIGHT_PURPLE: u32 = 0xaf51f5;
-/// Sidebery's `--status-active` on a light frame.
-const LIGHT_ACCENT: u32 = 0x146fd9;
 const DARK_SCROLLBAR: u32 = 0xffffff46;
 const LIGHT_SCROLLBAR: u32 = 0x00000046;
 
@@ -185,7 +183,7 @@ impl SidebarAppearance {
 
     /// Drop markers, selection and highlights (`--accent`).
     pub fn accent(&self) -> Rgba {
-        self.palette(style::accent(), LIGHT_ACCENT)
+        style::sidebar_accent(self.dark)
     }
 
     pub fn indent_line(&self) -> Rgba {
