@@ -88,7 +88,7 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 `assets/shared_page.test.js` covers script-level conditions and action checks. The ignored WPE fixture in `src/engine/shared_view/fixture.rs` tests wait states directly after load. It also attaches during a same-URL reload and checks that only the new document receives the file. It does not cover socket parsing, `wait_state` during load, or the tab model’s title selection.
 
-- [ ] `click` sends a trusted primary-button press and release. The press reports `buttons=1` and the release reports `buttons=0`.
+- [ ] `click` moves the pointer to the target with no button held, then sends a trusted primary-button press and release. Entry events report `buttons=0`, the press reports `buttons=1` and the release reports `buttons=0`.
 - [ ] `select` acts on a native select control. Select the first option with the exact value, not the label. If no option matches, the failure reason is `target not found`. If the matching option is disabled, the reason is `disabled`. On success, send bubbling `input` and `change` events.
 - [ ] `check` and `uncheck` act on native checkbox and radio inputs. Click only if the input is not already in the requested state. If it does not reach that state, return `invalid argument`. A checked radio button cannot normally be unchecked by clicking it.
 - [ ] `hover` moves the page pointer to the target’s center without clicking.

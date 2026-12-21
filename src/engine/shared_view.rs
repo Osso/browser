@@ -213,11 +213,11 @@ fn page_result(
             let rect: ClickRect = serde_json::from_value(value)
                 .map_err(|_| "click target rectangle is invalid".to_owned())?;
             let (x, y) = click_point(rect, zoom)?;
+            super::dispatch_input(
+                view,
+                crate::input::PageInput::PointerMove { x, y, modifiers: 0 },
+            );
             if operation == "hover" {
-                super::dispatch_input(
-                    view,
-                    crate::input::PageInput::PointerMove { x, y, modifiers: 0 },
-                );
                 Ok("ok".into())
             } else {
                 dispatch_click(view, x, y);
