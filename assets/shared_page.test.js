@@ -16,6 +16,10 @@ class FakeElement {
     this.disabled = options.disabled ?? false;
     this.type = options.type;
     this.value = options.value ?? "";
+    this.checked = options.checked ?? false;
+    this.options = options.options ?? [];
+    this.selectedIndex = options.selectedIndex ?? -1;
+    this.index = options.index ?? 0;
     this.textContent = options.textContent ?? "";
     this.innerText = options.innerText ?? this.textContent;
     this.rectValue = options.rect ?? { x: 10, y: 20, width: 40, height: 20 };
@@ -29,6 +33,7 @@ class FakeElement {
     this.parentElement = options.parentElement ?? null;
     this.scrollCalls = [];
     this.focusCalls = 0;
+    this.clickCalls = 0;
     this.events = [];
     this.idle = options.idle ?? false;
   }
@@ -60,6 +65,11 @@ class FakeElement {
     if (selector === ":disabled") return this.disabled;
     if (selector === "a[href]")
       return this.localName === "a" && this.attrs.has("href");
+    if (selector === "input[type=checkbox],input[type=radio]")
+      return (
+        this.localName === "input" &&
+        (this.type === "checkbox" || this.type === "radio")
+      );
     return false;
   }
 
@@ -75,6 +85,13 @@ class FakeElement {
     this.focusCalls += 1;
   }
 
+  click() {
+    this.clickCalls += 1;
+    if (this.localName !== "input") return;
+    if (this.type === "checkbox") this.checked = !this.checked;
+    if (this.type === "radio") this.checked = true;
+  }
+
   dispatchEvent(event) {
     this.events.push({ type: event.type, bubbles: event.bubbles });
     return true;
@@ -84,14 +101,15 @@ class FakeElement {
 function makePage(options = {}) {
   const bySelector = new Map(Object.entries(options.bySelector ?? {}));
   const stack = options.stack ?? null;
+  let now = 0;
   const timers = [];
-  const delay =
-    options.delay ??
-    ((ms) =>
-      new Promise((resolve) => {
-        timers.push(ms);
-        setTimeout(resolve, 0);
-      }));
+  const customDelay = options.delay;
+  const delay = (ms) => {
+    timers.push(ms);
+    now += ms;
+    if (customDelay) return Promise.resolve(customDelay(ms));
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  };
 
   const documentMock = {
     documentElement: { localName: "html" },
@@ -126,6 +144,9 @@ function makePage(options = {}) {
     location: locationMock,
     stack,
     timers,
+    get elapsed() {
+      return now;
+    },
     title: options.title ?? "Example title",
     origin: options.origin ?? ALLOWED,
   };
@@ -152,6 +173,7 @@ function makePage(options = {}) {
     Node: { ELEMENT_NODE: 1 },
     CSS: { escape: (text) => String(text).replace(/[^a-zA-Z0-9_-]/g, "\\$&") },
     getComputedStyle,
+    performance: { now: () => now },
     setTimeout: (fn, ms) => delay(ms).then(fn),
     Event: class {
       constructor(type, init = {}) {
@@ -385,7 +407,9 @@ test("click accepts only a descendant at the top of the hit stack", async () => 
   // A descendant buried under another element does not receive the click.
   const blocker = new FakeElement();
   page.stack = [blocker, child, element];
-  assert.deepEqual(await page.run("click", "#go"), { error: "obstructed" });
+  assert.deepEqual(await page.run("click", "#go"), {
+    error: "click timed out: obstructed",
+  });
 });
 
 test("click rejects a target covered at the top of the hit stack", async () => {
@@ -395,7 +419,9 @@ test("click rejects a target covered at the top of the hit stack", async () => {
     bySelector: { "#go": [element] },
     stack: [blocker, element],
   });
-  assert.deepEqual(await page.run("click", "#go"), { error: "obstructed" });
+  assert.deepEqual(await page.run("click", "#go"), {
+    error: "click timed out: obstructed",
+  });
 });
 
 test("click rejects missing, ambiguous, hidden, disabled and obstructed targets", async () => {
@@ -414,17 +440,19 @@ test("click rejects missing, ambiguous, hidden, disabled and obstructed targets"
     stack: [other],
   });
   assert.deepEqual(await page.run("click", "#missing"), {
-    error: "target not found",
+    error: "click timed out: target not found",
   });
   assert.deepEqual(await page.run("click", "#two"), {
     error: "ambiguous target",
   });
   assert.deepEqual(await page.run("click", "#hidden"), {
-    error: "not visible",
+    error: "click timed out: not visible",
   });
-  assert.deepEqual(await page.run("click", "#disabled"), { error: "disabled" });
+  assert.deepEqual(await page.run("click", "#disabled"), {
+    error: "click timed out: disabled",
+  });
   assert.deepEqual(await page.run("click", "#covered"), {
-    error: "obstructed",
+    error: "click timed out: obstructed",
   });
   assert.deepEqual(await page.run("click", "!!invalid"), {
     error: "invalid selector",
@@ -432,13 +460,16 @@ test("click rejects missing, ambiguous, hidden, disabled and obstructed targets"
   assert.deepEqual(await page.run("click", ""), { error: "invalid argument" });
 });
 
-test("click rejects a target whose rect moves during the stability wait", async () => {
-  // Rect calls: visible() before scroll, the pre-delay rect, then post-delay.
+test("click rejects a target that never stops moving during the stability wait", async () => {
+  let x = 10;
   const element = new FakeElement({
-    rects: [rect(), rect(), rect({ x: 99 })],
+    rect: () => ({ ...rect(), x: (x += 10) }),
   });
   const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });
-  assert.deepEqual(await page.run("click", "#go"), { error: "not stable" });
+  assert.deepEqual(await page.run("click", "#go"), {
+    error: "click timed out: not stable",
+  });
+  assert.ok(page.elapsed <= 3000);
 });
 
 test("click rejects a target replaced during the stability wait as stale", async () => {
@@ -455,6 +486,7 @@ test("click rejects a target replaced during the stability wait as stale", async
   assert.deepEqual(await page.run("click", "#go"), {
     error: "stale reference",
   });
+  assert.equal(page.elapsed, 50);
 });
 
 test("click rejects a target disconnected during the stability wait", async () => {
@@ -469,6 +501,282 @@ test("click rejects a target disconnected during the stability wait", async () =
   assert.deepEqual(await page.run("click", "#go"), {
     error: "stale reference",
   });
+  assert.equal(page.elapsed, 50);
+});
+
+const actionKinds = [
+  { name: "click", operation: "click", value: "", expected: rect() },
+  { name: "hover", operation: "hover", value: "", expected: rect() },
+  { name: "check", operation: "check", value: "true", expected: "ok" },
+  { name: "uncheck", operation: "check", value: "false", expected: "ok" },
+  { name: "select", operation: "select", value: "two", expected: "ok" },
+];
+
+const makeActionTarget = (kind) => {
+  if (kind.name === "check" || kind.name === "uncheck") {
+    return new FakeElement({
+      localName: "input",
+      type: "checkbox",
+      checked: kind.name === "uncheck",
+    });
+  }
+  if (kind.name === "select") {
+    const option = new FakeElement({
+      localName: "option",
+      value: "two",
+      index: 0,
+    });
+    return new FakeElement({
+      localName: "select",
+      options: [option],
+    });
+  }
+  return new FakeElement({ rect: rect() });
+};
+
+test(
+  "transient actionability errors retry for click, hover, check, uncheck and select",
+  async () => {
+    const transientErrors = [
+      "target not found",
+      "not visible",
+      "disabled",
+      "not stable",
+      "obstructed",
+    ];
+    for (const kind of actionKinds) {
+      for (const error of transientErrors) {
+        const element = makeActionTarget(kind);
+        const blocker = new FakeElement();
+        let moving = false;
+        let moveStep = 10;
+        if (error === "not stable") {
+          moving = true;
+          element.rectValue = () => ({
+            ...rect(),
+            x: moving ? (moveStep += 10) : 10,
+          });
+        }
+        if (error === "not visible") element.display = "none";
+        if (error === "disabled") element.disabled = true;
+        let delays = 0;
+        const page = makePage({
+          bySelector: {
+            "#target": error === "target not found" ? [] : [element],
+          },
+          stack: error === "obstructed" ? [blocker, element] : [element],
+          delay: async () => {
+            delays += 1;
+            if (error === "target not found" && delays === 1) {
+              page.bySelector.set("#target", [element]);
+              page.stack = [element];
+            } else if (error === "not visible" && delays === 1) {
+              element.display = "block";
+            } else if (error === "disabled" && delays === 1) {
+              element.disabled = false;
+            } else if (error === "not stable" && delays === 2) {
+              moving = false;
+            } else if (error === "obstructed" && delays === 2) {
+              page.stack = [element];
+            }
+          },
+        });
+        const label = `${kind.name} ${error}`;
+        assert.deepEqual(
+          await page.run(kind.operation, "#target", kind.value),
+          kind.expected,
+          label,
+        );
+        assert.ok(page.elapsed <= 3000, label);
+        if (kind.name === "check" || kind.name === "uncheck") {
+          assert.equal(element.clickCalls, 1, label);
+          assert.equal(element.checked, kind.name === "check", label);
+        }
+        if (kind.name === "select") {
+          assert.equal(element.selectedIndex, 0, label);
+          assert.deepEqual(
+            element.events,
+            [
+              { type: "input", bubbles: true },
+              { type: "change", bubbles: true },
+            ],
+            label,
+          );
+        }
+      }
+    }
+  },
+  { timeout: 10000 },
+);
+
+test("select retries missing and disabled options before selecting once", async () => {
+  const option = new FakeElement({
+    localName: "option",
+    value: "two",
+    index: 1,
+  });
+  const select = new FakeElement({ localName: "select", options: [] });
+  let delays = 0;
+  const page = makePage({
+    bySelector: { "#choice": [select] },
+    stack: [select],
+    delay: async () => {
+      delays += 1;
+      if (delays === 2) {
+        option.disabled = true;
+        select.options = [option];
+      } else if (delays === 4) {
+        option.disabled = false;
+      }
+    },
+  });
+  assert.equal(await page.run("select", "#choice", "two"), "ok");
+  assert.equal(select.selectedIndex, 1);
+  assert.equal(delays, 5);
+  assert.deepEqual(select.events, [
+    { type: "input", bubbles: true },
+    { type: "change", bubbles: true },
+  ]);
+});
+
+test("invalid, ambiguous and stale results do not retry", async () => {
+  const first = new FakeElement({ rect: rect() });
+  const second = new FakeElement({ rect: rect() });
+  const ambiguous = makePage({
+    bySelector: { "#two": [first, second] },
+    stack: [first],
+  });
+  assert.deepEqual(await ambiguous.run("click", "#two"), {
+    error: "ambiguous target",
+  });
+  assert.equal(ambiguous.elapsed, 0);
+  assert.deepEqual(ambiguous.timers, []);
+
+  const invalidSelector = makePage();
+  assert.deepEqual(await invalidSelector.run("click", "!!invalid"), {
+    error: "invalid selector",
+  });
+  assert.equal(invalidSelector.elapsed, 0);
+
+  const invalidTarget = makePage();
+  assert.deepEqual(await invalidTarget.run("click", ""), {
+    error: "invalid argument",
+  });
+  assert.equal(invalidTarget.elapsed, 0);
+
+  const plain = new FakeElement();
+  const check = makePage({
+    bySelector: { "#plain": [plain] },
+    stack: [plain],
+  });
+  assert.deepEqual(await check.run("check", "#plain", "true"), {
+    error: "invalid argument",
+  });
+  assert.equal(check.elapsed, 50);
+  assert.equal(plain.clickCalls, 0);
+
+  const select = makePage({
+    bySelector: { "#plain": [plain] },
+    stack: [plain],
+  });
+  assert.deepEqual(await select.run("select", "#plain", "x"), {
+    error: "invalid argument",
+  });
+  assert.equal(select.elapsed, 50);
+
+  const fill = makePage();
+  assert.deepEqual(await fill.run("fill", "#missing", "x"), {
+    error: "target not found",
+  });
+  assert.equal(fill.elapsed, 0);
+  assert.deepEqual(fill.timers, []);
+});
+
+test("check does not repeat a click after the input fails to reach the requested state", async () => {
+  const radio = new FakeElement({
+    localName: "input",
+    type: "radio",
+    checked: true,
+  });
+  const page = makePage({
+    bySelector: { "#radio": [radio] },
+    stack: [radio],
+  });
+  assert.deepEqual(await page.run("check", "#radio", "false"), {
+    error: "invalid argument",
+  });
+  assert.equal(radio.clickCalls, 1);
+  assert.equal(radio.checked, true);
+  assert.equal(page.elapsed, 50);
+  assert.deepEqual(page.timers, [50]);
+
+  const already = new FakeElement({
+    localName: "input",
+    type: "checkbox",
+    checked: true,
+  });
+  const settled = makePage({
+    bySelector: { "#box": [already] },
+    stack: [already],
+  });
+  assert.equal(await settled.run("check", "#box", "true"), "ok");
+  assert.equal(already.clickCalls, 0);
+});
+
+test("retryable failures stop after three seconds", async () => {
+  const hidden = new FakeElement({ display: "none" });
+  const page = makePage({
+    bySelector: { "#hidden": [hidden] },
+    stack: [hidden],
+  });
+  assert.deepEqual(await page.run("click", "#hidden"), {
+    error: "click timed out: not visible",
+  });
+  assert.equal(page.elapsed, 3000);
+  assert.ok(page.timers.length > 1);
+});
+
+test("retry timeouts name the operation for every action", async () => {
+  for (const kind of actionKinds) {
+    const element = makeActionTarget(kind);
+    element.disabled = true;
+    const page = makePage({
+      bySelector: { "#target": [element] },
+      stack: [element],
+    });
+    assert.deepEqual(
+      await page.run(kind.operation, "#target", kind.value),
+      { error: `${kind.operation} timed out: disabled` },
+      kind.name,
+    );
+    assert.equal(page.elapsed, 3000, kind.name);
+  }
+});
+
+test("wait_state ready stays a single probe without retries", async () => {
+  const hidden = new FakeElement({ display: "none" });
+  const hiddenPage = makePage({
+    bySelector: { "#hidden": [hidden] },
+    stack: [hidden],
+  });
+  assert.equal(await hiddenPage.run("wait_state", "#hidden", "ready"), "false");
+  assert.equal(hiddenPage.elapsed, 0);
+  assert.deepEqual(hiddenPage.timers, []);
+  assert.equal(await hiddenPage.run("wait_state", "#missing", "ready"), "false");
+  assert.equal(hiddenPage.elapsed, 0);
+
+  const covered = new FakeElement({ rect: rect() });
+  const blocker = new FakeElement();
+  const obstructed = makePage({
+    bySelector: { "#covered": [covered] },
+    stack: [blocker, covered],
+  });
+  assert.equal(
+    await obstructed.run("wait_state", "#covered", "ready"),
+    "false",
+  );
+  assert.equal(obstructed.elapsed, 50);
+  assert.deepEqual(obstructed.timers, [50]);
 });
 
 test("fill replaces and type appends, dispatching one bubbling input event", async () => {

@@ -104,6 +104,54 @@ const actionableTarget = async (selector) => {
   return { element, rect };
 };
 
+const RETRYABLE_ERRORS = new Set([
+  "target not found",
+  "not visible",
+  "disabled",
+  "not stable",
+  "obstructed",
+]);
+const RETRY_WINDOW_MS = 3000;
+const RETRY_DELAY_MS = 50;
+
+const isRetryable = (result) => RETRYABLE_ERRORS.has(result.error);
+
+const retryTransient = async (operation, attempt) => {
+  const deadline = performance.now() + RETRY_WINDOW_MS;
+  for (;;) {
+    const result = await attempt();
+    if (!isRetryable(result)) return result;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0)
+      return fail(`${operation} timed out: ${result.error}`);
+    await delay(Math.min(RETRY_DELAY_MS, remaining));
+    if (performance.now() >= deadline)
+      return fail(`${operation} timed out: ${result.error}`);
+  }
+};
+
+const performAction = async (operation, target, value) => {
+  const result = await actionableTarget(target);
+  if (result.error) return result;
+  const el = result.element;
+  if (operation === "click" || operation === "hover") return result.rect;
+  if (operation === "select") {
+    if (el.localName !== "select") return fail("invalid argument");
+    const option = [...el.options].find((item) => item.value === value);
+    if (!option) return fail("target not found");
+    if (option.matches(":disabled")) return fail("disabled");
+    el.selectedIndex = option.index;
+    for (const event of ["input", "change"])
+      el.dispatchEvent(new Event(event, { bubbles: true }));
+    return "ok";
+  }
+  if (!el.matches("input[type=checkbox],input[type=radio]"))
+    return fail("invalid argument");
+  const checked = value === "true";
+  if (el.checked !== checked) el.click();
+  return el.checked === checked ? "ok" : fail("invalid argument");
+};
+
 const textInputTypes = new Set([
   "",
   "text",
@@ -210,33 +258,12 @@ switch (operation) {
     return "ok";
   }
   case "select":
-  case "check": {
-    const result = await actionableTarget(target);
-    if (result.error) return result;
-    const el = result.element;
-    if (operation === "select") {
-      if (el.localName !== "select") return fail("invalid argument");
-      const option = [...el.options].find((item) => item.value === value);
-      if (!option) return fail("target not found");
-      if (option.matches(":disabled")) return fail("disabled");
-      el.selectedIndex = option.index;
-      for (const event of ["input", "change"])
-        el.dispatchEvent(new Event(event, { bubbles: true }));
-      return "ok";
-    }
-    if (!el.matches("input[type=checkbox],input[type=radio]"))
-      return fail("invalid argument");
-    const checked = value === "true";
-    if (el.checked !== checked) el.click();
-    return el.checked === checked ? "ok" : fail("invalid argument");
-  }
+  case "check":
   case "hover":
-  case "click": {
-    const actionable = await actionableTarget(target);
-    if (actionable.error) return actionable;
-    const { x, y, width, height } = actionable.rect;
-    return { x, y, width, height };
-  }
+  case "click":
+    return retryTransient(operation, () =>
+      performAction(operation, target, value),
+    );
   case "snapshot": {
     const controls = globalThis.__browserControls;
     if (!controls?.snapshot) return fail("controls unavailable");
