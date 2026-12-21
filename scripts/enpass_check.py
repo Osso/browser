@@ -207,21 +207,13 @@ def chooser_problems(text, origin):
                 code = normalize_code(match.group(1))
             except AssertionError as error:
                 problems.append(str(error))
-    label_words = {
-        word.casefold() for label in CHOOSER_BUTTONS for word in label.split()
-    }
-    button_rows = []
-    for line in lines:
-        words = [
-            re.sub(r'[^0-9a-z]+', '', word.casefold()) for word in line.split()
-        ]
-        words = [word for word in words if word]
-        if words and all(word in label_words for word in words):
-            button_rows.append(' '.join(words))
-    buttons = ' '.join(button_rows)
-    for label in CHOOSER_BUTTONS:
-        expected = ' '.join(label.casefold().split())
-        if not re.search(rf'(?<!\w){re.escape(expected)}(?!\w)', buttons):
+    # OCR can drop the spaces inside a small button label.
+    labels = {re.sub(r'\W+', '', label.casefold()): label for label in CHOOSER_BUTTONS}
+    button_row = re.compile(f'(?:{"|".join(labels)})+')
+    rows = [re.sub(r'\W+', '', line.casefold()) for line in lines]
+    buttons = ' '.join(row for row in rows if button_row.fullmatch(row))
+    for key, label in labels.items():
+        if key not in buttons:
             problems.append(f'missing button {label!r}')
     return problems, code
 

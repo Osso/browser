@@ -148,6 +148,8 @@ class PromptChecks(unittest.TestCase):
             "Enpass USB security key Cancel\n"
         )
         self.assertEqual(chooser_problems(valid, origin), ([], "69c0cadc"))
+        unspaced = valid.replace("USB security key", "USBsecuritykey")
+        self.assertEqual(chooser_problems(unspaced, origin), ([], "69c0cadc"))
         joined, _ = chooser_problems(
             f"{CHOOSER_HEADING}\n{origin} Browser code: 69c0cadc\n"
             "Enpass USB security key Cancel\n",
