@@ -13,6 +13,7 @@ from enpass_check import (
     click_prompt_button,
     pairing_code,
     prompt_text,
+    read_pairing_code,
     wait_chooser,
     wait_prompt,
 )
@@ -72,7 +73,22 @@ class PromptChecks(unittest.TestCase):
             frame.save(image)
             self.assertIn("PAIR BROWSER", prompt_text(image))
 
+    def test_dark_pairing_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "pair.png"
+            frame = Image.new("RGB", (460, 150), "#2b2d30")
+            ImageDraw.Draw(frame).text(
+                (80, 50), "Browser code: a06665ce", fill="white",
+                font=ImageFont.truetype("DejaVuSans.ttf", 14),
+            )
+            frame.save(image)
+            self.assertEqual(read_pairing_code(image, (0, 0, 460, 150)), "a06665ce")
+
     def test_chooser_code_requires_all_eight_digits(self):
+        self.assertEqual(pairing_code("browser code: 69cocadc"), "69c0cadc")
+        self.assertEqual(pairing_code("Browser code: lI23abcd"), "1123abcd")
+        with self.assertRaisesRegex(AssertionError, "Browser code"):
+            pairing_code("Browser code: a0D6665ce")
         self.assertEqual(pairing_code("Browser code: 662f4570"), "662f4570")
         with self.assertRaisesRegex(AssertionError, "Browser code"):
             pairing_code("Browser code: 6624570")

@@ -20,7 +20,8 @@ from urllib.request import urlopen
 from layout import PAGE_MIDDLE, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
-from tab_menu_check import text_positions, words
+from sidebar_check import crop, words
+from tab_menu_check import text_positions
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
@@ -210,12 +211,38 @@ def prompt_text(image):
     )
 
 
+def normalize_code(value):
+    code = value.lower().translate(str.maketrans('lio', '110'))
+    if not re.fullmatch(r'[0-9a-f]{8}', code):
+        raise AssertionError(f'Invalid Browser code: {value!r}')
+    return code
+
+
 def pairing_code(text):
-    # The UI uses lowercase hex. OCR reads 1 as l and 0 as O in the Enpass font.
-    codes = re.findall(r'Browser code:\s*([0-9a-flio]{8})\b', text, re.IGNORECASE)
+    codes = re.findall(r'Browser code:\s*(\S+)', text, re.IGNORECASE)
     if len(codes) != 1:
         raise AssertionError(f'Expected one Browser code: {text!r}')
-    return codes[0].lower().translate(str.maketrans('lio', '110'))
+    return normalize_code(codes[0])
+
+
+def read_pairing_code(image, region):
+    # Locate the label before restricting the alphabet to the value alone.
+    tokens = words(image, region, factor=4, psm=11)
+    positions = [
+        (x, y)
+        for (first, _, _), (second, _, label_y), (_, x, y)
+        in zip(tokens, tokens[1:], tokens[2:])
+        if first.lower() == 'browser' and second.lower() == 'code:' and abs(label_y - y) < 6
+    ]
+    if len(positions) != 1:
+        raise AssertionError(f'Expected one Browser code in {image}')
+    x, y = positions[0]
+    box = (x - 2, y - 10, region[0] + region[2] - x + 2, 20)
+    value = read_image_text(
+        image, '--psm', '7', '-c', 'tessedit_char_whitelist=0123456789abcdefABCDEF',
+        crop=crop(image, box, factor=4),
+    )
+    return normalize_code(value.strip())
 
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
@@ -229,7 +256,7 @@ def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
         raise AssertionError(
             f'Expected {heading} and origin {origin!r} in {image}: {text}'
         )
-    if code is not None and pairing_code(text) != code:
+    if code is not None and read_pairing_code(image, PROMPT_REGION) != code:
         raise AssertionError(f'Browser code differs in {image}: {text}')
     return image
 

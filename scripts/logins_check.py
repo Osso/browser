@@ -33,6 +33,7 @@ from enpass_check import (
     focus,
     prepare_browser_desktop,
     prepare_vault,
+    read_pairing_code,
     text_positions,
     wait_prompt,
     wait_text,
@@ -496,12 +497,6 @@ def unlock_real_enpass(seat, binary):
     seat.key("Escape")
 
 
-def pairing_code(text):
-    match = re.search(r"Browser code:\s*([0-9a-f]{8})\b", text, re.IGNORECASE)
-    assert match, f"missing pairing code in {text!r}"
-    return match.group(1).upper()
-
-
 def check_account_username(image, row, bounds=POPUP):
     # This smaller line uses muted text. Read the row, not the page behind it.
     top = bounds[1] + 60 + 48 * row
@@ -546,10 +541,10 @@ def click_enpass_button(seat, prompt, label):
 
 def check_pairing(seat, origin, name):
     image = open_real_picker(seat, f"{name}-browser-code")
-    code = pairing_code(ocr(image, POPUP))
+    code = read_pairing_code(image, (*POPUP[:2], POPUP_WIDTH, ACCOUNTS_HEIGHT))
     select_real_account(seat, image)
     prompt = wait_prompt(
-        seat, f"{name}-enpass-prompt", origin, "PAIR BROWSER", code=code.lower()
+        seat, f"{name}-enpass-prompt", origin, "PAIR BROWSER", code=code
     )
     (deny,) = text_positions(prompt, "Deny", PROMPT_REGION)
     y = deny[1] - 53
