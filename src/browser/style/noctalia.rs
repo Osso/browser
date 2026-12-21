@@ -6,7 +6,7 @@ use gpui_kit::component::{Colorize, Theme, ThemeColor};
 use gpui_kit::{App, Hsla, Rgba};
 use serde::Deserialize;
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 struct Accent {
     #[serde(rename = "mPrimary")]
     primary: Rgba,
@@ -14,9 +14,24 @@ struct Accent {
     foreground: Rgba,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Palette {
+    Missing,
+    Invalid,
+    Valid(Accent),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    None,
+    Restore,
+    Install(Accent),
+}
+
 // Browser's custom controls render on the GPUI thread without an App argument.
 thread_local! {
     static CURRENT: Cell<Option<Accent>> = const { Cell::new(None) };
+    static ORIGINAL: Cell<Option<ThemeColor>> = const { Cell::new(None) };
 }
 
 pub(super) fn primary() -> Option<Rgba> {
@@ -48,32 +63,61 @@ pub(crate) fn follow_accent(cx: &mut App) {
     .detach();
 }
 
-fn read_accent(path: &Path) -> Option<Accent> {
+fn read_accent(path: &Path) -> Palette {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Palette::Missing,
         Err(error) => {
             log::debug!("Cannot read {}: {error}", path.display());
-            return None;
+            return Palette::Invalid;
         }
     };
-    serde_json::from_slice(&bytes)
-        .inspect_err(|error| log::debug!("Invalid palette at {}: {error}", path.display()))
-        .ok()
-}
-
-fn apply_change(accent: Option<Accent>, cx: &mut App) {
-    if let Some(accent) = changed_accent(accent) {
-        Theme::update(cx, |theme| accent.install(&mut theme.colors));
+    match serde_json::from_slice(&bytes) {
+        Ok(accent) => Palette::Valid(accent),
+        Err(error) => {
+            log::debug!("Invalid palette at {}: {error}", path.display());
+            Palette::Invalid
+        }
     }
 }
 
-fn changed_accent(accent: Option<Accent>) -> Option<Accent> {
-    accent.filter(|new| CURRENT.get() != Some(*new))
+fn apply_change(palette: Palette, cx: &mut App) {
+    let change = changed_accent(palette);
+    if change != Change::None {
+        Theme::update(cx, |theme| change.apply(&mut theme.colors));
+    }
+}
+
+fn changed_accent(palette: Palette) -> Change {
+    match palette {
+        Palette::Missing if CURRENT.get().is_some() => Change::Restore,
+        Palette::Valid(accent) if CURRENT.get() != Some(accent) => Change::Install(accent),
+        Palette::Missing | Palette::Invalid | Palette::Valid(_) => Change::None,
+    }
+}
+
+impl Change {
+    fn apply(self, colors: &mut ThemeColor) {
+        match self {
+            Change::None => {}
+            Change::Restore => restore(colors),
+            Change::Install(accent) => accent.install(colors),
+        }
+    }
+}
+
+fn restore(colors: &mut ThemeColor) {
+    if let Some(original) = ORIGINAL.take() {
+        *colors = original;
+    }
+    CURRENT.set(None);
 }
 
 impl Accent {
     fn install(self, colors: &mut ThemeColor) {
+        if CURRENT.get().is_none() {
+            ORIGINAL.set(Some(*colors));
+        }
         CURRENT.set(Some(self));
         let primary = Hsla::from(self.primary);
         let foreground = Hsla::from(self.foreground);
@@ -101,17 +145,20 @@ mod tests {
     fn noctalia_reloads_complete_pairs_only() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("colors.json");
-        let mut colors = *ThemeColor::dark();
+        let original = *ThemeColor::dark();
+        let mut colors = original;
         let poll = || changed_accent(read_accent(&path));
-        assert!(poll().is_none());
+        assert_eq!(poll(), Change::None);
         assert_eq!(style::accent(), rgb(0x47cfff));
+        assert_eq!(style::sidebar_accent(false), rgb(0x146fd9));
+        assert_eq!(style::on_accent(), style::address_bg());
         std::fs::write(
             &path,
             r##"{"mPrimary":"#e6b450","mOnPrimary":"#0b0e14","other":1}"##,
         )
         .unwrap();
-        poll().unwrap().install(&mut colors);
-        assert!(poll().is_none());
+        poll().apply(&mut colors);
+        assert_eq!(poll(), Change::None);
         assert_eq!(style::accent(), rgb(0xe6b450));
         assert_eq!(style::sidebar_accent(false), style::accent());
         assert_eq!(style::on_accent(), rgb(0x0b0e14));
@@ -120,19 +167,46 @@ mod tests {
         assert_eq!(colors.ring, colors.primary);
 
         std::fs::write(&path, r##"{"mPrimary":"#112233","mOnPrimary":"bad"}"##).unwrap();
-        assert!(poll().is_none());
+        assert_eq!(poll(), Change::None);
         assert_eq!(style::accent(), rgb(0xe6b450));
         std::fs::write(&path, r##"{"mPrimary":"#e6b450","mOnPrimary":"#112233"}"##).unwrap();
-        poll().unwrap().install(&mut colors);
+        poll().apply(&mut colors);
         assert_eq!(style::on_accent(), rgb(0x112233));
         assert_eq!(
             colors.button_primary_foreground,
             Hsla::from(style::on_accent())
         );
         std::fs::write(&path, r##"{"mPrimary":"#abcdef","mOnPrimary":"#112233"}"##).unwrap();
-        poll().unwrap().install(&mut colors);
+        poll().apply(&mut colors);
         assert_eq!(style::accent(), rgb(0xabcdef));
         assert_eq!(colors.primary, Hsla::from(style::accent()));
-        CURRENT.set(None);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(poll(), Change::None);
+        assert_eq!(style::accent(), rgb(0xabcdef));
+        assert_eq!(colors.primary, Hsla::from(style::accent()));
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(poll(), Change::Restore);
+        poll().apply(&mut colors);
+        assert_eq!(poll(), Change::None);
+        assert_eq!(colors, original);
+        assert_eq!(style::accent(), rgb(0x47cfff));
+        assert_eq!(style::sidebar_accent(false), rgb(0x146fd9));
+        assert_eq!(style::on_accent(), style::address_bg());
+
+        std::fs::write(&path, r##"{"mPrimary":"#abcdef","mOnPrimary":"#112233"}"##).unwrap();
+        let change = poll();
+        assert!(matches!(change, Change::Install(_)));
+        change.apply(&mut colors);
+        assert_eq!(poll(), Change::None);
+        assert_eq!(style::accent(), rgb(0xabcdef));
+        assert_eq!(style::on_accent(), rgb(0x112233));
+        assert_eq!(colors.primary, Hsla::from(style::accent()));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(poll(), Change::Restore);
+        poll().apply(&mut colors);
+        assert_eq!(colors, original);
+        assert_eq!(poll(), Change::None);
     }
 }
