@@ -86,15 +86,14 @@ def exercise_prompt_guards(root):
     with (
         patch("enpass_check.focus"),
         patch.object(seat, "screenshot", return_value=image),
-        patch.object(seat, "text", return_value=valid_chooser),
+        patch("enpass_check.chooser_text", return_value=valid_chooser),
     ):
         check.assertEqual(wait_chooser(seat, "chooser", url), (image, "69c0cadc"))
     with (
         patch("enpass_check.focus"),
         patch.object(seat, "screenshot", return_value=image),
-        patch.object(
-            seat,
-            "text",
+        patch(
+            "enpass_check.chooser_text",
             return_value=valid_chooser.replace("69cocadc", "69c0cad"),
         ),
         check.assertRaisesRegex(AssertionError, "Invalid Browser code"),
@@ -118,7 +117,7 @@ def exercise_prompt_guards(root):
     with (
         patch("security_key_check.focus_app"),
         patch.object(security_seat, "screenshot", return_value=image),
-        patch.object(security_seat, "text", return_value=valid_chooser),
+        patch("security_key_check.chooser_text", return_value=valid_chooser),
     ):
         check.assertEqual(
             wait_security_key_chooser(
@@ -129,7 +128,7 @@ def exercise_prompt_guards(root):
     with (
         patch("security_key_check.focus_app"),
         patch.object(security_seat, "screenshot", return_value=image),
-        patch.object(security_seat, "text", return_value="incomplete"),
+        patch("security_key_check.chooser_text", return_value="incomplete"),
         patch("security_key_check.time.monotonic", side_effect=[0, 0, 11]),
         patch("security_key_check.time.sleep"),
         check.assertRaisesRegex(AssertionError, "in-window provider chooser"),

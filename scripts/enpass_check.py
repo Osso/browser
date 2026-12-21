@@ -20,8 +20,6 @@ from urllib.request import urlopen
 from layout import (
     PAGE_MIDDLE,
     ROOT,
-    SCREEN_HEIGHT,
-    SCREEN_WIDTH,
     TOOLBAR_HEIGHT,
     tab_row,
 )
@@ -172,6 +170,22 @@ def normalized_chooser_lines(text):
     return [' '.join(line.split()) for line in text.splitlines() if line.strip()]
 
 
+# The card is centered on the 1280x720 seat. Full-screen OCR misreads its small text.
+CHOOSER_REGION = (420, 240, 440, 240)
+
+
+def chooser_words(image):
+    return words(image, CHOOSER_REGION, factor=3, psm=6)
+
+
+def chooser_text(image):
+    rows = {}
+    for word, _, y in chooser_words(image):
+        row = next((top for top in rows if abs(top - y) <= 6), y)
+        rows.setdefault(row, []).append(word)
+    return '\n'.join(' '.join(row) for row in rows.values())
+
+
 def chooser_heading_visible(text):
     heading = ' '.join(CHOOSER_HEADING.casefold().split())
     return any(
@@ -302,7 +316,7 @@ def wait_chooser(seat, name, url):
     while time.monotonic() < deadline:
         require_browser_chooser_window(seat)
         image = seat.screenshot(name)
-        text = seat.text(image)
+        text = chooser_text(image)
         problems, code = chooser_problems(text, origin)
         if not problems:
             print(f'PASS {name}: {image}', flush=True)
@@ -317,17 +331,13 @@ def wait_chooser(seat, name, url):
 
 
 def click_chooser_label(seat, image, label):
-    box = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
-    headings = text_positions(image, CHOOSER_HEADING, box)
-    targets = text_positions(image, label, box)
+    first = label.split()[0]
+    targets = [(x, y) for word, x, y in chooser_words(image) if word == first]
     if not targets:
         raise AssertionError(f'Expected chooser button {label!r} in {image}')
-    if headings:
-        heading_y = headings[0][1]
-        below = [target for target in targets if target[1] >= heading_y]
-        if below:
-            targets = below
-    seat.click(*min(targets, key=lambda position: (position[1], position[0])))
+    # The buttons are the last row of the card. Aim inside the label's first word.
+    x, y = max(targets, key=lambda position: position[1])
+    seat.click(x + 8, y + 6)
 
 
 def choose_enpass(seat, name, url):

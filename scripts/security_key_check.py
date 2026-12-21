@@ -22,6 +22,8 @@ from urllib.request import urlopen
 from enpass_check import (
     chooser_code_failed,
     chooser_problems,
+    chooser_text,
+    click_chooser_label,
     require_browser_chooser_window,
 )
 from layout import ROOT
@@ -199,7 +201,7 @@ def wait_chooser(seat, name, origin, timeout=10):
     while time.monotonic() < deadline:
         require_browser_chooser_window(seat)
         image = seat.screenshot(name)
-        text = seat.text(image)
+        text = chooser_text(image)
         problems, _ = chooser_problems(text, origin)
         if not problems:
             print(f"PASS {name}: {image}", flush=True)
@@ -226,7 +228,7 @@ def verified_count(log):
 def check_success(seat, origin, log, page, prefix=""):
     before = verified_count(log)
     chooser = request_assertion(seat, page, prefix + "usb-chooser", origin)
-    click_text(seat, chooser, "USB")
+    click_chooser_label(seat, chooser, "USB security key")
     wait_dialog(seat, "Security key", ["touch it"], prefix + "usb-prompt")
     (seat.out / "touch").touch()
     focus_app(seat, "browser")
@@ -241,7 +243,7 @@ def check_success(seat, origin, log, page, prefix=""):
 def check_cancellations(seat, page, origin, log):
     chooser = request_assertion(seat, page, "cancel-chooser", origin)
     before = verified_count(log)
-    click_text(seat, chooser, "Cancel")
+    click_chooser_label(seat, chooser, "Cancel")
     page = wait_page(seat, "chooser-cancelled", "NotAllowedError")
     if verified_count(log) != before:
         raise AssertionError(
@@ -250,7 +252,7 @@ def check_cancellations(seat, page, origin, log):
 
     (seat.out / "touch").unlink()
     chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
-    click_text(seat, chooser, "USB")
+    click_chooser_label(seat, chooser, "USB security key")
     wait_dialog(seat, "Security key", ["touch it"], "cancel-usb-prompt")
     before = verified_count(log)
     seat.key("Escape")
@@ -285,7 +287,7 @@ def check_discoverable_pin(seat, origin, log, mock_log):
     before = verified_count(log)
     attempts = mock_log.read_text().splitlines().count("get_assert")
     chooser = request_assertion(seat, page, "pin-chooser", origin)
-    click_text(seat, chooser, "USB")
+    click_chooser_label(seat, chooser, "USB security key")
     wait_dialog(seat, "Security key PIN", [origin], "pin-required")
     seat.type("123456")  # Synthetic key only.
     seat.key("Return")
