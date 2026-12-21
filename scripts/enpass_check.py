@@ -5,6 +5,7 @@ Use a fresh directory and prebuilt ../enpass/target/debug/{enpass-gui,examples/t
 """
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 import json
 import os
@@ -174,16 +175,27 @@ def normalized_chooser_lines(text):
 CHOOSER_REGION = (420, 240, 440, 240)
 
 
-def chooser_words(image):
-    return words(image, CHOOSER_REGION, factor=3, psm=6)
+def chooser_words(image, factor=3):
+    return words(image, CHOOSER_REGION, factor=factor, psm=6)
+
+
+def chooser_lines(image, factor):
+    rows = {}
+    for word, _, y in chooser_words(image, factor):
+        row = next((top for top in rows if abs(top - y) <= 6), y)
+        rows.setdefault(row, []).append(word)
+    return [' '.join(row) for row in rows.values()]
 
 
 def chooser_text(image):
-    rows = {}
-    for word, _, y in chooser_words(image):
-        row = next((top for top in rows if abs(top - y) <= 6), y)
-        rows.setdefault(row, []).append(word)
-    return '\n'.join(' '.join(row) for row in rows.values())
+    reads = [chooser_lines(image, factor) for factor in (3, 2, 4)]
+    lines = reads[0]
+    code = agreed_code('\n'.join(read) for read in reads)
+    if code is not None:
+        lines = [
+            f'Browser code: {code}' if code_words(line) else line for line in lines
+        ]
+    return '\n'.join(lines)
 
 
 def chooser_heading_visible(text):
@@ -379,14 +391,25 @@ def pairing_code(text):
     return normalize_code(codes[0])
 
 
+def agreed_code(texts):
+    """Return the one code that two reads share, without knowing the expected value."""
+    counts = Counter()
+    for text in texts:
+        try:
+            counts[pairing_code(text)] += 1
+        except AssertionError:
+            continue  # An invalid read cannot vote.
+    agreed = [code for code, count in counts.items() if count >= 2]
+    return agreed[0] if len(agreed) == 1 else None
+
+
 def read_pairing_code(image, text):
-    # Require two identical whole words, independent of the expected value.
     reads = [text, prompt_text(image, 2), prompt_text(image, 3)]
-    values = [code_words(line) for line in reads]
-    for value in values:
-        if len(value) == 1 and values.count(value) >= 2:
-            return normalize_code(value[0])
-    raise AssertionError(f'No Browser code consensus in {image}: {values}')
+    code = agreed_code(reads)
+    if code is None:
+        values = [code_words(read) for read in reads]
+        raise AssertionError(f'No Browser code consensus in {image}: {values}')
+    return code
 
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):

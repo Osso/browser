@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from enpass_check import (
     CHOOSER_HEADING,
+    agreed_code,
     chooser_problems,
     click_prompt_button,
     pairing_code,
@@ -272,6 +273,13 @@ class PromptChecks(unittest.TestCase):
 
     def test_chooser_code_requires_all_eight_digits(self):
         self.assertEqual(pairing_code("browser code: 69cocadc"), "69c0cadc")
+        for reads, expected in [
+            (["d05479\u00a2ee", "dO5479ee", "d05479ee"], "d05479ee"),
+            (["d1441aeS5", "d1441ae5", "d1447ae5"], None),
+            (["d05479ee"], None),
+        ]:
+            texts = [f"Browser code: {read}" for read in reads]
+            self.assertEqual(agreed_code(texts), expected)
         self.assertEqual(pairing_code("Browser code: lI23abcd"), "1123abcd")
         with self.assertRaisesRegex(AssertionError, "Browser code"):
             pairing_code("Browser code: a0D6665ce")
