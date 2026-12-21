@@ -275,7 +275,7 @@ impl TabTree {
                         .find(|node| node.panel == closing.panel)
                 })
         };
-        local
+        let successor = local
             .or_else(|| {
                 if policy.stay_in_panel {
                     local_fallback()
@@ -287,7 +287,16 @@ impl TabTree {
             .or(previous_panel_tab)
             .or_else(|| ready().next().map(|(node, _)| node.id))
             .or_else(|| visible().next().map(|(node, _)| node.id))
-            .or_else(|| candidates.first().map(|(node, _, _)| node.id))
+            .or_else(|| candidates.first().map(|(node, _, _)| node.id))?;
+        let replaces_tab_with_pin = !closing.pinned && self.is_pinned(successor);
+        if !replaces_tab_with_pin {
+            return Some(successor);
+        }
+        // Only pins are loaded. Load an ordinary tab of this panel instead.
+        let ordinary = visible()
+            .map(|(node, _)| node)
+            .find(|node| !node.pinned && node.panel == closing.panel);
+        Some(ordinary.map_or(successor, |node| node.id))
     }
 
     /// Pairs each candidate node with whether it is visible to the policy and
@@ -420,6 +429,36 @@ mod tests {
         };
         assert_eq!(successor(false), Some(2));
         assert_eq!(successor(true), Some(3));
+    }
+
+    #[test]
+    fn closing_an_ordinary_tab_selects_a_pin_only_when_no_ordinary_tab_remains() {
+        // Pins 1 (this panel) and 2 (another panel) are loaded; 4 and 5 are not.
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 1, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+        for id in [3, 4, 5] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let close = |closing, doomed: &[TabId], successor, stay_in_panel| {
+            let policy = ClosePolicy {
+                successor,
+                stay_in_panel,
+                ..ClosePolicy::default()
+            };
+            let doomed = doomed.iter().copied().collect();
+            tree.close_successor_for(closing, &doomed, policy, |id| id < 4, None)
+        };
+        for successor in [Successor::Next, Successor::Previous] {
+            for stay_in_panel in [false, true] {
+                assert_eq!(close(3, &[3], successor, stay_in_panel), Some(4));
+                assert_eq!(close(3, &[3, 4], successor, stay_in_panel), Some(5));
+                assert_eq!(close(4, &[4], successor, stay_in_panel), Some(3));
+                assert_eq!(close(3, &[3, 4, 5], successor, stay_in_panel), Some(1));
+            }
+        }
     }
 
     #[test]
