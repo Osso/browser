@@ -166,9 +166,30 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(wants_link.is_symlink(), enabled);
-            assert_eq!(login.read_enabled().unwrap(), enabled);
+            let restarted = LoginStart::read_from_paths(home.path(), Some(&config)).unwrap();
+            assert_eq!(restarted.read_enabled().unwrap(), enabled);
             assert!(!config.join("autostart/browser.desktop").exists());
         }
+    }
+
+    #[test]
+    fn unreadable_registration_is_an_error_instead_of_disabled() {
+        let read = |config: &Path| {
+            LoginStart::read_from_paths(config, Some(config)).and_then(|login| login.read_enabled())
+        };
+        // A file in place of a directory makes the lookup fail with ENOTDIR, even for root.
+        for blocked in ["systemd", "autostart"] {
+            let config = tempfile::tempdir().unwrap();
+            fs::write(config.path().join(blocked), "").unwrap();
+            assert!(read(config.path()).unwrap_err().contains(blocked));
+        }
+
+        let config = tempfile::tempdir().unwrap();
+        let unit_dir = config.path().join("systemd/user");
+        fs::create_dir_all(&unit_dir).unwrap();
+        fs::write(unit_dir.join(UNIT), "").unwrap();
+        fs::write(unit_dir.join(WANTS_DIR), "").unwrap();
+        assert!(read(config.path()).unwrap_err().contains(WANTS_DIR));
     }
 
     #[test]
