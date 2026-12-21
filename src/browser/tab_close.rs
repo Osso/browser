@@ -296,6 +296,7 @@ impl Browser {
     }
 
     fn retire_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.cancel_passkey_chooser_for(id);
         self.selection.forget(id);
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);

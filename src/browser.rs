@@ -45,6 +45,7 @@ mod panel_nav;
 #[cfg(not(feature = "panels"))]
 #[path = "browser/panel_nav_disabled.rs"]
 mod panel_nav;
+mod passkey_chooser;
 mod previous_session;
 mod private_windows;
 mod script_dialog;
@@ -287,6 +288,7 @@ pub struct Browser {
     group_focus: FocusHandle,
     group_draft: Option<GroupDraft>,
     script_dialog: Option<script_dialog::Dialog>,
+    passkey_chooser: Option<passkey_chooser::Dialog>,
     pinned_groups: HashMap<(TabId, PanelId), TabId>,
     fold_unloads: HashMap<TabId, Task<()>>,
     idle_sleep: tab_idle_sleep::IdleSleep,
@@ -390,6 +392,7 @@ impl Browser {
             group_focus: cx.focus_handle(),
             group_draft: None,
             script_dialog: None,
+            passkey_chooser: None,
             pinned_groups: HashMap::new(),
             fold_unloads: HashMap::new(),
             idle_sleep: tab_idle_sleep::IdleSleep::default(),
@@ -581,6 +584,9 @@ impl Browser {
             Event::ScriptDialog { tab, request } => {
                 self.update_script_dialog(tab, request, window, cx);
             }
+            Event::PasskeyChooser { tab, request } => {
+                self.update_passkey_chooser(tab, request, window, cx);
+            }
             Event::PageCopiedText { tab, text } => {
                 if self.active_web_tab() == Some(tab) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -603,9 +609,13 @@ impl Browser {
                 query,
                 outcome,
             } => self.finish_login_fill(tab, query, outcome, window, cx),
-            Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
+            Event::Closed(tab) => {
+                self.dismiss_passkey_chooser_for(tab, window, cx);
+                self.forget_closed_tab(tab, window, cx);
+            }
             Event::Unloaded(tab) => {
                 self.finish_unload(tab);
+                self.dismiss_passkey_chooser_for(tab, window, cx);
                 self.update_tab(tab, TabState::clear_media_playback);
                 self.skip_retired_reload(tab, window, cx);
             }
@@ -1233,6 +1243,7 @@ impl Browser {
         });
         if switched {
             self.script_dialog = None;
+            self.passkey_chooser = None;
             self.close_logins(cx);
             self.update_tree_activation(id, cx);
         }
@@ -1485,6 +1496,9 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dismiss_passkey_chooser(window, cx) {
+            return;
+        }
         if self.script_dialog.is_some() {
             self.finish_script_dialog(false, window, cx);
             return;
@@ -1602,6 +1616,7 @@ impl Render for Browser {
             .children(self.render_group_config(cx))
             .children(self.render_window_picker(window, cx))
             .children(self.render_script_dialog(window, cx))
+            .children(self.render_passkey_chooser(window, cx))
     }
 }
 

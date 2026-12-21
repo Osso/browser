@@ -227,6 +227,7 @@ impl Browser {
             | Event::Navigation { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }
+            | Event::PasskeyChooser { tab, .. }
             | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::OpenInlineLogins { tab, .. }
@@ -440,6 +441,7 @@ impl Browser {
     ) -> HashMap<TabId, TabState> {
         if ids.contains(&self.active) {
             self.close_logins(cx);
+            self.cancel_passkey_chooser_for(self.active);
         }
         let states = ids
             .iter()
@@ -519,7 +521,8 @@ impl Browser {
         (has_tabs && browser_app::snapshot_on_close(cx)).then(|| self.session_snapshot())
     }
 
-    pub(super) fn close_browser_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_browser_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.passkey_chooser = None;
         let snapshot = self.snapshot_for_close(cx);
         browser_app::prepare_close(self.window_controls.id, snapshot, cx);
         window.remove_window();

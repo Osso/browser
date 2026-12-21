@@ -122,6 +122,7 @@ impl Browser {
     }
 
     pub(super) fn mark_tab_unloaded(&mut self, id: TabId) {
+        self.cancel_passkey_chooser_for(id);
         self.suspend_idle_sleep_tab(id);
         self.update_tab(id, |tab| {
             tab.view = ViewLifecycle::Unloaded;
@@ -316,6 +317,7 @@ impl Browser {
             | Event::SessionHistory { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }
+            | Event::PasskeyChooser { tab, .. }
             | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::OpenInlineLogins { tab, .. }
