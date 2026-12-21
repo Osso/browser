@@ -541,7 +541,9 @@ def click_enpass_button(seat, prompt, label):
 
 def check_pairing(seat, origin, name):
     image = open_real_picker(seat, f"{name}-browser-code")
-    code = read_pairing_code(image, (*POPUP[:2], POPUP_WIDTH, ACCOUNTS_HEIGHT))
+    code = read_pairing_code(
+        image, (*POPUP[:2], POPUP_WIDTH, ACCOUNTS_HEIGHT), browser_popup=True
+    )
     select_real_account(seat, image)
     prompt = wait_prompt(
         seat, f"{name}-enpass-prompt", origin, "PAIR BROWSER", code=code
