@@ -17,7 +17,14 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from layout import PAGE_MIDDLE, ROOT, TOOLBAR_HEIGHT, tab_row
+from layout import (
+    PAGE_MIDDLE,
+    ROOT,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    TOOLBAR_HEIGHT,
+    tab_row,
+)
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
 from sidebar_check import words
@@ -26,7 +33,8 @@ from tab_menu_check import text_positions
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
 RP = ENPASS / 'browser/test-rp'
-CHOOSER_TITLE = 'Choose a sign-in method'
+CHOOSER_HEADING = 'Choose a sign-in method'
+CHOOSER_BUTTONS = ('Enpass', 'USB security key', 'Cancel')
 REGISTRATION_ACCOUNT = 'new-user@localhost'
 
 
@@ -155,50 +163,190 @@ def click_prompt_button(seat, prompt, label, bounds, center):
     seat.click(*center)
 
 
-def require_no_chooser(seat, stage):
+def url_origin(url):
+    parsed = urlsplit(url)
+    return f'{parsed.scheme}://{parsed.netloc}'
+
+
+def normalized_chooser_lines(text):
+    return [' '.join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def chooser_heading_visible(text):
+    heading = ' '.join(CHOOSER_HEADING.casefold().split())
+    return any(
+        ' '.join(line.casefold().split()) == heading
+        for line in normalized_chooser_lines(text)
+    )
+
+
+def chooser_problems(text, origin):
+    lines = normalized_chooser_lines(text)
+    problems = []
+    if not chooser_heading_visible(text):
+        problems.append(f'missing heading {CHOOSER_HEADING!r}')
+    origin_key = ''.join(origin.casefold().split())
+    if not any(''.join(line.casefold().split()) == origin_key for line in lines):
+        problems.append(f'missing origin line {origin!r}')
+    code_lines = [
+        line for line in lines if re.search(r'Browser\s+code:', line, re.IGNORECASE)
+    ]
+    code = None
+    if len(code_lines) != 1:
+        problems.append(f'expected one Browser code line, got {code_lines!r}')
+    else:
+        match = re.fullmatch(
+            r'Browser\s+code:\s*(\S+)', code_lines[0], re.IGNORECASE
+        )
+        if not match:
+            problems.append(
+                f'Browser code is not on its own line: {code_lines[0]!r}'
+            )
+        else:
+            try:
+                code = normalize_code(match.group(1))
+            except AssertionError as error:
+                problems.append(str(error))
+    label_words = {
+        word.casefold() for label in CHOOSER_BUTTONS for word in label.split()
+    }
+    button_rows = []
+    for line in lines:
+        words = [
+            re.sub(r'[^0-9a-z]+', '', word.casefold()) for word in line.split()
+        ]
+        words = [word for word in words if word]
+        if words and all(word in label_words for word in words):
+            button_rows.append(' '.join(words))
+    buttons = ' '.join(button_rows)
+    for label in CHOOSER_BUTTONS:
+        expected = ' '.join(label.casefold().split())
+        if not re.search(rf'(?<!\w){re.escape(expected)}(?!\w)', buttons):
+            problems.append(f'missing button {label!r}')
+    return problems, code
+
+
+def chooser_code_failed(problems):
+    prefixes = (
+        'Invalid Browser code',
+        'Browser code is not on its own line',
+        'expected one Browser code line',
+    )
+    return bool(problems) and all(problem.startswith(prefixes) for problem in problems)
+
+
+def require_browser_chooser_window(seat):
     windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
-    if any(window.get('title') == CHOOSER_TITLE for window in windows):
-        raise AssertionError(f'Unexpected provider chooser during {stage}')
+    separate = [
+        window
+        for window in windows
+        if CHOOSER_HEADING.casefold()
+        in (window.get('title') or '').casefold()
+    ]
+    if separate:
+        raise AssertionError(
+            'Unexpected separate provider chooser window '
+            f'(found {len(separate)}): {separate}'
+        )
+    browsers = [window for window in windows if window.get('app_id') == 'browser']
+    if len(browsers) != 1:
+        raise AssertionError(
+            'Expected one Browser window for provider chooser, '
+            f'found {len(browsers)}: {windows}'
+        )
+    return browsers[0]
+
+
+def capture_browser_window(seat, name, *, restore_focus=False):
+    browser = require_browser_chooser_window(seat)
+    previous = None
+    if restore_focus:
+        focused = json.loads(seat.run('niri', 'msg', '--json', 'focused-window'))
+        if isinstance(focused, dict):
+            previous = focused.get('id')
+        if previous != browser['id']:
+            seat.run(
+                'niri',
+                'msg',
+                'action',
+                'focus-window',
+                '--id',
+                str(browser['id']),
+            )
+            time.sleep(0.25)
+    try:
+        image = seat.screenshot(name)
+        text = seat.text(image)
+    finally:
+        if restore_focus and previous is not None and previous != browser['id']:
+            seat.run(
+                'niri',
+                'msg',
+                'action',
+                'focus-window',
+                '--id',
+                str(previous),
+            )
+            time.sleep(0.25)
+    return image, text
+
+
+def require_no_chooser(seat, stage):
+    name = f'no-chooser-{stage.replace(" ", "-")}'
+    image, text = capture_browser_window(seat, name, restore_focus=True)
+    if chooser_heading_visible(text):
+        raise AssertionError(
+            f'Unexpected provider chooser during {stage}: {image}\n{text}'
+        )
 
 
 def wait_chooser(seat, name, url):
-    title = CHOOSER_TITLE
+    focus(seat, 'browser')
+    origin = url_origin(url)
     deadline = time.monotonic() + 10
+    problems = ['provider chooser not found']
+    image = None
+    text = ''
     while time.monotonic() < deadline:
-        windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
-        matches = [window for window in windows if window.get('title') == title]
-        if matches:
-            if len(matches) != 1:
-                raise AssertionError(f'Expected one chooser, found {len(matches)}')
-            image = seat.screenshot(name)
-            text = seat.text(image)
-            parsed = urlsplit(url)
-            origin = f'{parsed.scheme}://{parsed.netloc}'
-            for expected in (origin, 'Enpass', 'USB security key', 'Cancel'):
-                if ''.join(expected.lower().split()) not in ''.join(
-                    text.lower().split()
-                ):
-                    break
-            else:
-                # The fixed scale-1 chooser loses narrow glyphs such as f in
-                # sparse block OCR. Read its code line as one line of text.
-                line = words(image, (556, 300, 200, 20), factor=2, psm=7)
-                code = pairing_code(' '.join(word for word, _, _ in line))
-                print(f'PASS {name}: {image}', flush=True)
-                return image, code
+        require_browser_chooser_window(seat)
+        image = seat.screenshot(name)
+        text = seat.text(image)
+        problems, code = chooser_problems(text, origin)
+        if not problems:
+            print(f'PASS {name}: {image}', flush=True)
+            return image, code
+        if chooser_code_failed(problems):
+            break
         time.sleep(0.2)
-    raise AssertionError(f'chooser window {title!r} not found: {windows}')
+    raise AssertionError(
+        f'{name}: in-window provider chooser not visible in Browser window: '
+        f'{"; ".join(problems)}; {image}\n{text!r}'
+    )
+
+
+def click_chooser_label(seat, image, label):
+    box = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
+    headings = text_positions(image, CHOOSER_HEADING, box)
+    targets = text_positions(image, label, box)
+    if not targets:
+        raise AssertionError(f'Expected chooser button {label!r} in {image}')
+    if headings:
+        heading_y = headings[0][1]
+        below = [target for target in targets if target[1] >= heading_y]
+        if below:
+            targets = below
+    seat.click(*min(targets, key=lambda position: (position[1], position[0])))
 
 
 def choose_enpass(seat, name, url):
     image, code = wait_chooser(seat, name, url)
-    click_dialog_label(seat, image, 'Enpass')
+    click_chooser_label(seat, image, 'Enpass')
     return code
 
 
 def dismiss_chooser(seat, name, url):
     chooser, _ = wait_chooser(seat, name, url)
-    click_dialog_label(seat, chooser, 'Cancel')
+    click_chooser_label(seat, chooser, 'Cancel')
 
 
 # Enpass shifts the whole card while a status notification is present.
@@ -242,8 +390,7 @@ def read_pairing_code(image, text):
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
     focus(seat, 'enpass-gui')
     image = wait_text(seat, name, heading, read=prompt_text)
-    parsed = urlsplit(url)
-    origin = f'{parsed.scheme}://{parsed.netloc}'
+    origin = url_origin(url)
     # OCR can split the numeric port from the colon. Compare the whole origin.
     text = re.sub(r'(?<=localhost:) +(?=\d)', '', prompt_text(image))
     if heading not in text or origin not in text.split():

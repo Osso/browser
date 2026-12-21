@@ -19,6 +19,11 @@ import time
 from pathlib import Path
 from urllib.request import urlopen
 
+from enpass_check import (
+    chooser_code_failed,
+    chooser_problems,
+    require_browser_chooser_window,
+)
 from layout import ROOT
 from links_check import navigate
 from seat import Seat
@@ -185,16 +190,33 @@ def wait_dialog(seat, title, expected, name, timeout=10):
     raise AssertionError(f"{title!r}: expected {expected!r}; got {text!r}")
 
 
+def wait_chooser(seat, name, origin, timeout=10):
+    focus_app(seat, "browser")
+    deadline = time.monotonic() + timeout
+    problems = ["provider chooser not found"]
+    image = None
+    text = ""
+    while time.monotonic() < deadline:
+        require_browser_chooser_window(seat)
+        image = seat.screenshot(name)
+        text = seat.text(image)
+        problems, _ = chooser_problems(text, origin)
+        if not problems:
+            print(f"PASS {name}: {image}", flush=True)
+            return image
+        if chooser_code_failed(problems):
+            break
+        time.sleep(0.2)
+    raise AssertionError(
+        f"{name}: in-window provider chooser not visible in Browser window: "
+        f"{'; '.join(problems)}; {image}\n{text!r}"
+    )
+
+
 def request_assertion(seat, page, chooser_name, origin):
     focus_app(seat, "browser")
     click_text(seat, page, "Start")
-    chooser = wait_dialog(
-        seat,
-        "Choose a sign-in method",
-        [origin, "Enpass", "USB security key", "Cancel"],
-        chooser_name,
-    )
-    return chooser
+    return wait_chooser(seat, chooser_name, origin)
 
 
 def verified_count(log):

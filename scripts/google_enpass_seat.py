@@ -15,11 +15,18 @@ import time
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageOps
-from enpass_check import focus, choose_enpass
+from enpass_check import (
+    chooser_problems,
+    choose_enpass,
+    focus,
+    require_browser_chooser_window,
+)
 from google_passkey_check import ROOT, START, RECEIPT, reached_settings
 from links_check import navigate
 from logins_check import KEY
 from seat import Seat
+
+GOOGLE_ORIGIN = "https://accounts.google.com"
 
 
 def wait_for(predicate, message, seconds=25):
@@ -100,8 +107,10 @@ def select_account(seat, account):
 
 
 def chooser_visible(seat):
-    windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
-    return any(w.get("title") == "Choose a sign-in method" for w in windows)
+    require_browser_chooser_window(seat)
+    image = seat.screenshot("chooser-current")
+    problems, _ = chooser_problems(seat.text(image), GOOGLE_ORIGIN)
+    return not problems
 
 
 def google_step(text):
@@ -124,7 +133,9 @@ def google_step(text):
 def wait_for_passkey_chooser(seat):
     try:
         wait_for(
-            lambda: chooser_visible(seat), "No native passkey chooser appeared.", 30
+            lambda: chooser_visible(seat),
+            "No in-window passkey chooser appeared.",
+            30,
         )
     except RuntimeError as error:
         raise RuntimeError(f"{error} {google_step(page(seat))}") from None
@@ -185,7 +196,7 @@ def run(account, directory, socket):
                 )
             seat.click(*point)
             wait_for_passkey_chooser(seat)
-        choose_enpass(seat, "provider", "https://accounts.google.com")
+        choose_enpass(seat, "provider", GOOGLE_ORIGIN)
         print(
             "Passkey requested. Approve the Google passkey sign-in in Enpass.",
             flush=True,

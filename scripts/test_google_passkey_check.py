@@ -2,11 +2,44 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from google_passkey_check import prepare_profile, reached_settings
 
 
 class GoogleAcceptanceTest(unittest.TestCase):
+    def test_chooser_visibility_requires_browser_overlay_content(self):
+        from google_enpass_seat import GOOGLE_ORIGIN, chooser_visible
+
+        seat = Mock()
+        seat.run.return_value = json.dumps(
+            [{"app_id": "browser", "id": 1, "title": "Google sign-in"}]
+        )
+        valid = (
+            "Choose a sign-in method\n"
+            f"{GOOGLE_ORIGIN}\n"
+            "Browser code: deadbeef\n"
+            "Enpass USB security key Cancel\n"
+        )
+        with (
+            patch.object(seat, "screenshot", return_value=Path("chooser.png")),
+            patch.object(seat, "text", return_value=valid),
+        ):
+            self.assertTrue(chooser_visible(seat))
+        with (
+            patch.object(seat, "screenshot", return_value=Path("chooser.png")),
+            patch.object(seat, "text", return_value=valid.replace("Cancel\n", "")),
+        ):
+            self.assertFalse(chooser_visible(seat))
+        seat.run.return_value = json.dumps(
+            [
+                {"app_id": "browser", "id": 1, "title": "Google sign-in"},
+                {"id": 2, "title": "Choose a sign-in method"},
+            ]
+        )
+        with self.assertRaisesRegex(AssertionError, "separate provider chooser"):
+            chooser_visible(seat)
+
     def test_google_error_is_reported_without_account_or_challenge_text(self):
         from google_enpass_seat import google_step
 

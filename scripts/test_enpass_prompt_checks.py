@@ -1,5 +1,6 @@
 """Run the Enpass prompt guards with optimized Python and synthetic inputs."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -10,13 +11,18 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageFont
 
 from enpass_check import (
+    CHOOSER_HEADING,
+    chooser_problems,
     click_prompt_button,
     pairing_code,
     prompt_text,
     read_pairing_code,
+    require_browser_chooser_window,
+    require_no_chooser,
     wait_chooser,
     wait_prompt,
 )
+from security_key_check import wait_chooser as wait_security_key_chooser
 
 
 def exercise_prompt_guards(root):
@@ -56,14 +62,177 @@ def exercise_prompt_guards(root):
         with check.assertRaisesRegex(AssertionError, "origin"):
             wait_prompt(seat, "save", "http://localhost:4634/", "SAVE PASSKEY")
 
-    seat.run.return_value = (
-        '[{"title":"Choose a sign-in method"},{"title":"Choose a sign-in method"}]'
+    valid_chooser = (
+        "Choose a sign-in method\n"
+        f"{url}\n"
+        "Browser code: 69cocadc\n"
+        "Enpass USB security key Cancel\n"
     )
-    with check.assertRaisesRegex(AssertionError, "found 2"):
+    check.assertEqual(chooser_problems(valid_chooser, url), ([], "69c0cadc"))
+    posed_lines, _ = chooser_problems(
+        "Choose a sign-in method\n"
+        f"{url} Browser code: 69c0cadc\n"
+        "Enpass USB security key Cancel\n",
+        url,
+    )
+    check.assertTrue(posed_lines)
+    seat.run.return_value = json.dumps(
+        [{"app_id": "browser", "id": 1, "title": "Test"}]
+    )
+    check.assertEqual(
+        require_browser_chooser_window(seat),
+        {"app_id": "browser", "id": 1, "title": "Test"},
+    )
+    with (
+        patch("enpass_check.focus"),
+        patch.object(seat, "screenshot", return_value=image),
+        patch.object(seat, "text", return_value=valid_chooser),
+    ):
+        check.assertEqual(wait_chooser(seat, "chooser", url), (image, "69c0cadc"))
+    with (
+        patch("enpass_check.focus"),
+        patch.object(seat, "screenshot", return_value=image),
+        patch.object(
+            seat,
+            "text",
+            return_value=valid_chooser.replace("69cocadc", "69c0cad"),
+        ),
+        check.assertRaisesRegex(AssertionError, "Invalid Browser code"),
+    ):
         wait_chooser(seat, "chooser", url)
+    seat.run.return_value = json.dumps(
+        [
+            {"id": 1, "title": CHOOSER_HEADING},
+            {"id": 2, "title": CHOOSER_HEADING},
+        ]
+    )
+    with (
+        patch("enpass_check.focus"),
+        check.assertRaisesRegex(AssertionError, "found 2"),
+    ):
+        wait_chooser(seat, "chooser", url)
+    security_seat = Mock()
+    security_seat.run.return_value = json.dumps(
+        [{"app_id": "browser", "id": 3, "title": "Security key test RP"}]
+    )
+    with (
+        patch("security_key_check.focus_app"),
+        patch.object(security_seat, "screenshot", return_value=image),
+        patch.object(security_seat, "text", return_value=valid_chooser),
+    ):
+        check.assertEqual(
+            wait_security_key_chooser(
+                security_seat, "security-chooser", url, timeout=1
+            ),
+            image,
+        )
+    with (
+        patch("security_key_check.focus_app"),
+        patch.object(security_seat, "screenshot", return_value=image),
+        patch.object(security_seat, "text", return_value="incomplete"),
+        patch("security_key_check.time.monotonic", side_effect=[0, 0, 11]),
+        patch("security_key_check.time.sleep"),
+        check.assertRaisesRegex(AssertionError, "in-window provider chooser"),
+    ):
+        wait_security_key_chooser(
+            security_seat, "security-chooser", url, timeout=10
+        )
 
 
 class PromptChecks(unittest.TestCase):
+    def test_chooser_requires_own_lines_and_buttons(self):
+        origin = "https://fixture.example"
+        valid = (
+            f"{CHOOSER_HEADING}\n{origin}\n"
+            "Browser code: 69cocadc\n"
+            "Enpass USB security key Cancel\n"
+        )
+        self.assertEqual(chooser_problems(valid, origin), ([], "69c0cadc"))
+        joined, _ = chooser_problems(
+            f"{CHOOSER_HEADING}\n{origin} Browser code: 69c0cadc\n"
+            "Enpass USB security key Cancel\n",
+            origin,
+        )
+        self.assertIn("origin", " ".join(joined))
+        self.assertIn("Browser code", " ".join(joined))
+        missing_button, _ = chooser_problems(
+            f"{CHOOSER_HEADING}\n{origin}\n"
+            "Browser code: 69c0cadc\n"
+            "Enpass cancellation test\n"
+            "Enpass USB security key\n",
+            origin,
+        )
+        self.assertIn("Cancel", " ".join(missing_button))
+        short_code, _ = chooser_problems(
+            f"{CHOOSER_HEADING}\n{origin}\n"
+            "Browser code: 6624570\n"
+            "Enpass USB security key Cancel\n",
+            origin,
+        )
+        self.assertIn("Invalid Browser code", " ".join(short_code))
+        extra_code_text, _ = chooser_problems(
+            f"{CHOOSER_HEADING}\n{origin}\n"
+            "Browser code: deadbeef extra\n"
+            "Enpass USB security key Cancel\n",
+            origin,
+        )
+        self.assertIn("own line", " ".join(extra_code_text))
+
+    def test_chooser_requires_one_browser_window_and_no_separate_window(self):
+        seat = Mock()
+        browser = {"app_id": "browser", "id": 1, "title": "Test"}
+        seat.run.return_value = json.dumps([browser])
+        self.assertEqual(require_browser_chooser_window(seat), browser)
+        seat.run.return_value = json.dumps([browser, {**browser, "id": 2}])
+        with self.assertRaisesRegex(AssertionError, "found 2"):
+            require_browser_chooser_window(seat)
+        seat.run.return_value = json.dumps(
+            [browser, {"id": 3, "title": CHOOSER_HEADING}]
+        )
+        with self.assertRaisesRegex(AssertionError, "separate provider chooser"):
+            require_browser_chooser_window(seat)
+        seat.run.return_value = json.dumps([{"id": 3, "title": "Security key"}])
+        with self.assertRaisesRegex(AssertionError, "Expected one Browser window"):
+            require_browser_chooser_window(seat)
+
+    def test_no_chooser_checks_browser_overlay_and_restores_focus(self):
+        origin = "https://fixture.example"
+        seat = Mock()
+        browser = {"app_id": "browser", "id": 1, "title": "Test"}
+        enpass = {"app_id": "enpass-gui", "id": 2, "title": "Enpass Vault"}
+        focused = [2]
+
+        def run(*command, **_):
+            if "windows" in command:
+                return json.dumps([browser, enpass])
+            if "focused-window" in command:
+                return json.dumps({"id": focused[0]})
+            if "focus-window" in command:
+                focused[0] = int(command[command.index("--id") + 1])
+                return ""
+            raise AssertionError(command)
+
+        seat.run.side_effect = run
+        with (
+            patch("enpass_check.time.sleep"),
+            patch.object(seat, "screenshot", return_value=Path("no-chooser.png")),
+            patch.object(seat, "text", return_value="SAVE PASSKEY"),
+        ):
+            require_no_chooser(seat, "platform registration")
+        self.assertEqual(focused[0], 2)
+        with (
+            patch("enpass_check.time.sleep"),
+            patch.object(seat, "screenshot", return_value=Path("chooser.png")),
+            patch.object(
+                seat,
+                "text",
+                return_value=f"{CHOOSER_HEADING}\n{origin}\nBrowser code: deadbeef\n",
+            ),
+            self.assertRaisesRegex(AssertionError, "Unexpected provider chooser"),
+        ):
+            require_no_chooser(seat, "platform registration")
+        self.assertEqual(focused[0], 2)
+
     def test_expanded_pairing_heading_is_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / "pair.png"
