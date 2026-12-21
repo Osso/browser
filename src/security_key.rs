@@ -1,14 +1,14 @@
 //! Trusted provider selection for document-bound WebAuthn ceremonies.
+use crate::engine::{Event, TabId};
 use crate::enpass::{self, Attachment, Ceremony, Reply, Request};
 use anyhow::{Context, Result, ensure};
+use futures::channel::{mpsc::UnboundedSender, oneshot};
 use gio::{SubprocessFlags, SubprocessLauncher};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::ffi::OsStr;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Provider {
+#[derive(Debug, PartialEq)]
+pub(crate) enum Provider {
     Enpass,
     Usb,
     Denied,
@@ -47,26 +47,67 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
     )?)
 }
 
-async fn choose_provider(request: &Request) -> Result<Provider> {
-    let prompt = match &request.ceremony {
-        Ceremony::Get { .. } => serde_json::json!({
-            "origin": request.origin, "create": false, "code": enpass::picker_code()
-        }),
-        Ceremony::Create(registration) => match registration.attachment {
-            Some(Attachment::Platform) => return Ok(Provider::Enpass),
-            Some(Attachment::CrossPlatform) => return Ok(Provider::Usb),
-            None => serde_json::json!({"origin": request.origin, "create": true}),
-        },
+#[derive(Debug)]
+pub(crate) struct Chooser {
+    pub origin: String,
+    pub create: bool,
+    pub reply: oneshot::Sender<Provider>,
+}
+
+struct OpenChooser<'a> {
+    tab: TabId,
+    events: &'a UnboundedSender<Event>,
+}
+
+impl Drop for OpenChooser<'_> {
+    fn drop(&mut self) {
+        // Navigation can abort the WebKit task while the chooser is visible.
+        crate::engine::emit_event(
+            self.events,
+            Event::PasskeyChooser {
+                tab: self.tab,
+                request: None,
+            },
+        );
+    }
+}
+
+async fn choose_provider(
+    tab: TabId,
+    events: &UnboundedSender<Event>,
+    request: &Request,
+) -> Provider {
+    if let Ceremony::Create(registration) = &request.ceremony {
+        match registration.attachment {
+            Some(Attachment::Platform) => return Provider::Enpass,
+            Some(Attachment::CrossPlatform) => return Provider::Usb,
+            None => (),
+        }
+    }
+    let _open = OpenChooser { tab, events };
+    let (reply, choice) = oneshot::channel();
+    let chooser = Chooser {
+        origin: request.origin.clone(),
+        create: matches!(request.ceremony, Ceremony::Create(_)),
+        reply,
     };
-    run_helper("choose", &prompt).await
+    crate::engine::emit_event(
+        events,
+        Event::PasskeyChooser {
+            tab,
+            request: Some(chooser),
+        },
+    );
+    choice.await.unwrap_or(Provider::Denied)
 }
 
 pub async fn request_passkey(
-    tab: crate::engine::TabId,
+    tab: TabId,
+    events: &UnboundedSender<Event>,
     request: &Request,
 ) -> Result<(Reply, Option<Attachment>)> {
     let create = matches!(request.ceremony, Ceremony::Create(_));
-    let (reply, attachment) = match choose_provider(request).await? {
+    let (reply, attachment) = match choose_provider(tab, events, request).await {
         Provider::Enpass => {
             let reply = enpass::request_passkey(request).await?;
             if matches!(reply, Reply::Assertion { .. }) {

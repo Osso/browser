@@ -15,14 +15,6 @@ const MAX_CREDENTIALS: usize = 64;
 const MAX_FIELD_BYTES: usize = 4096;
 const ZENITY: &str = "/usr/bin/zenity";
 
-#[derive(Deserialize)]
-struct OriginInput {
-    origin: String,
-    #[serde(default)]
-    create: bool,
-    code: Option<String>,
-}
-
 #[derive(Clone, Deserialize)]
 struct UsbRequest {
     origin: String,
@@ -135,52 +127,6 @@ fn dialog_value(bytes: Vec<u8>) -> Result<String> {
         text.pop();
     }
     Ok(text)
-}
-
-fn chooser_text(input: &OriginInput) -> Result<(&'static str, String)> {
-    let origin = &input.origin;
-    if input.create {
-        return Ok((
-            "--title=Save a passkey",
-            format!("Where do you want to save a passkey for {origin}?"),
-        ));
-    }
-    let code = input.code.as_deref().context("missing browser code")?;
-    ensure!(
-        code.len() == 8 && code.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "invalid browser code"
-    );
-    Ok((
-        "--title=Choose a sign-in method",
-        format!("{origin}  Browser code: {code}"),
-    ))
-}
-
-fn choose_provider(input: &OriginInput) -> Result<&'static str> {
-    validate_origin(&input.origin)?;
-    let (title, text) = chooser_text(input)?;
-    let choice = zenity(&[
-        "--question",
-        "--no-markup",
-        title,
-        "--text",
-        &text,
-        "--ok-label=Enpass",
-        "--extra-button=USB security key",
-        "--cancel-label=Cancel",
-    ])?
-    .wait_with_output()
-    .context("wait for provider choice")?;
-    Ok(provider_selection(choice.status.code(), &choice.stdout))
-}
-
-fn provider_selection(status: Option<i32>, output: &[u8]) -> &'static str {
-    // Zenity writes the extra button's label and exits with its cancel status.
-    match (status, output) {
-        (Some(1), b"USB security key\n") => "usb",
-        (Some(0), b"") => "enpass",
-        _ => "denied",
-    }
 }
 
 fn list_devices(origin: &str) -> Result<Option<String>> {
@@ -357,12 +303,8 @@ fn request_key(operation: device::Operation) -> Result<UsbResult> {
 fn run() -> Result<()> {
     let mode = std::env::args()
         .nth(1)
-        .context("expected choose, usb or create mode")?;
+        .context("expected usb or create mode")?;
     match mode.as_str() {
-        "choose" => {
-            let input: OriginInput = read_json(io::stdin())?;
-            write_json(&choose_provider(&input)?)
-        }
         "usb" => {
             let request: UsbRequest = read_json(io::stdin())?;
             validate_request(&request)?;
@@ -390,17 +332,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_INPUT_BYTES, OriginInput, UsbResult, dialog_value, parse_json};
-
-    #[test]
-    fn matches_the_three_native_button_results() {
-        assert_eq!(
-            super::provider_selection(Some(1), b"USB security key\n"),
-            "usb"
-        );
-        assert_eq!(super::provider_selection(Some(0), b""), "enpass");
-        assert_eq!(super::provider_selection(Some(1), b""), "denied");
-    }
+    use super::{MAX_INPUT_BYTES, UsbResult, dialog_value, parse_json};
 
     fn usb_request() -> super::UsbRequest {
         super::UsbRequest {
@@ -453,53 +385,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_committed_origin_shape() {
-        let input: OriginInput =
-            parse_json(br#"{"origin":"https://example.test","create":false,"code":"01ab23cd"}"#)
-                .unwrap();
-        assert_eq!(
-            super::chooser_text(&input).unwrap(),
-            (
-                "--title=Choose a sign-in method",
-                "https://example.test  Browser code: 01ab23cd".into()
-            )
-        );
-        let save = parse_json(br#"{"origin":"https://example.test","create":true}"#).unwrap();
-        assert_eq!(
-            super::chooser_text(&save).unwrap().1,
-            "Where do you want to save a passkey for https://example.test?"
-        );
-    }
-
-    #[test]
-    fn sign_in_requires_an_eight_digit_hex_code() {
-        for code in [None, Some("0123456"), Some("0123456g"), Some("01234567\n")] {
-            let input = OriginInput {
-                origin: "https://example.test".into(),
-                create: false,
-                code: code.map(str::to_owned),
-            };
-            assert!(super::chooser_text(&input).is_err());
-        }
-    }
-
-    #[test]
     fn rejects_input_over_the_protocol_limit() {
-        let input = vec![b' '; MAX_INPUT_BYTES + 1];
-        assert!(parse_json::<OriginInput>(&input).is_err());
         let mut padded = br#"{"origin":"o"}"#.to_vec();
         padded.resize(MAX_INPUT_BYTES, b' ');
-        assert_eq!(parse_json::<OriginInput>(&padded).unwrap().origin, "o");
-        // Reading stops one byte past the limit, so oversized input is
-        // rejected rather than silently truncated into valid JSON.
-        let mut oversized = br#"{"origin":"o"}"#.to_vec();
-        oversized.resize(MAX_INPUT_BYTES + 1, b' ');
-        assert!(super::read_json::<OriginInput>(&oversized[..]).is_err());
+        let read: serde_json::Value = parse_json(&padded).unwrap();
+        assert_eq!(read["origin"], "o");
+        padded.push(b' ');
+        assert!(parse_json::<serde_json::Value>(&padded).is_err());
+        assert!(super::read_json::<serde_json::Value>(&padded[..]).is_err());
         let mut trailing = vec![b' '; MAX_INPUT_BYTES - 14];
         trailing.extend_from_slice(br#"{"origin":"o"}"#);
-        assert_eq!(trailing.len(), MAX_INPUT_BYTES);
-        let read = super::read_json::<OriginInput>(&trailing[..]).unwrap();
-        assert_eq!(read.origin, "o");
+        let read = super::read_json::<serde_json::Value>(&trailing[..]).unwrap();
+        assert_eq!(read["origin"], "o");
     }
 
     #[test]

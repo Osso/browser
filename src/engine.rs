@@ -318,6 +318,10 @@ pub enum Event {
         tab: TabId,
         cursor: CursorStyle,
     },
+    PasskeyChooser {
+        tab: TabId,
+        request: Option<crate::security_key::Chooser>,
+    },
     ScriptDialog {
         tab: TabId,
         request: Option<script_dialog::Request>,
@@ -1086,7 +1090,7 @@ fn route_passkey_message(
             if conditional {
                 state.borrow_mut().defer_passkey(request, &view);
             } else {
-                start_passkey_request(tab, &state, &view, request);
+                start_passkey_request(tab, &state, &view, request, events);
             }
         }
         PasskeyMessage::Cancel { id } => {
@@ -1177,6 +1181,7 @@ fn start_passkey_request(
     state: &ViewPasskeyState,
     view: &WebView,
     waiting: WaitingPasskey,
+    events: &UnboundedSender<Event>,
 ) {
     let WaitingPasskey { id, page, respond } = waiting;
     let mut passkeys = state.borrow_mut();
@@ -1202,8 +1207,9 @@ fn start_passkey_request(
         return;
     };
     let weak_state = Rc::downgrade(state);
+    let events = events.clone();
     let task = glib::MainContext::default().spawn_local(async move {
-        let result = crate::security_key::request_passkey(tab, &request).await;
+        let result = crate::security_key::request_passkey(tab, &events, &request).await;
         if let Some(state) = weak_state.upgrade() {
             let pending = state.borrow_mut().pending.take();
             if let Some(pending) = pending {
@@ -1625,7 +1631,7 @@ impl EngineTab {
         });
     }
 
-    fn use_passkey(&self, tab: TabId, query: u64) {
+    fn use_passkey(&self, tab: TabId, query: u64, events: &UnboundedSender<Event>) {
         let mut state = self.passkeys.borrow_mut();
         let Some(binding) = state.login_binding(&self.web_view) else {
             return;
@@ -1635,7 +1641,7 @@ impl EngineTab {
         };
         state.cancel_logins();
         drop(state);
-        start_passkey_request(tab, &self.passkeys, &self.web_view, waiting);
+        start_passkey_request(tab, &self.passkeys, &self.web_view, waiting, events);
     }
 
     fn cancel_logins(&self, query: u64) {
@@ -2042,7 +2048,7 @@ impl EngineState {
             }
             Command::UsePasskey { tab, query } => {
                 if let Some(engine_tab) = self.tabs.get(&tab) {
-                    engine_tab.use_passkey(tab, query);
+                    engine_tab.use_passkey(tab, query, &self.events);
                 }
             }
             Command::FillLogin {
@@ -3019,7 +3025,7 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
     emit_event(events, event);
 }
 
-fn emit_event(events: &UnboundedSender<Event>, event: Event) {
+pub(crate) fn emit_event(events: &UnboundedSender<Event>, event: Event) {
     if events.unbounded_send(event).is_err() {
         log::debug!("webkit event receiver is gone");
     }
