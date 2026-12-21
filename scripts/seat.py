@@ -185,11 +185,11 @@ def is_unused_tmp_directory(path: Path) -> bool:
 OCR_TIMEOUT_SECONDS = 15
 
 
-def read_image_text(image: Path, *options: str, crop: bytes | None = None) -> str:
+def _ocr_command(image: Path, *args: str, data: bytes | None = None) -> bytes:
     try:
         result = subprocess.run(
-            ["tesseract", str(image) if crop is None else "stdin", "-", *options],
-            input=crop,
+            args,
+            input=data,
             capture_output=True,
             timeout=OCR_TIMEOUT_SECONDS,
         )
@@ -199,7 +199,17 @@ def read_image_text(image: Path, *options: str, crop: bytes | None = None) -> st
         ) from error
     if result.returncode:
         raise RuntimeError(f"OCR failed for {image}: {result.stderr.decode(errors='replace').strip()}")
-    return result.stdout.decode()
+    return result.stdout
+
+
+def read_image_text(image: Path, *options: str, crop: bytes | None = None) -> str:
+    gray = ("magick", str(image) if crop is None else "-", "-colorspace", "gray")
+    mean = _ocr_command(image, *gray, "-format", "%[fx:mean]", "info:", data=crop)
+    # Invert dim text on dark backgrounds without losing color contrast on light pages.
+    if float(mean) < 0.5:
+        crop = _ocr_command(image, *gray, "-negate", "png:-", data=crop)
+    source = str(image) if crop is None else "stdin"
+    return _ocr_command(image, "tesseract", source, "-", *options, data=crop).decode()
 
 
 def write_text_scale(config_home: Path):

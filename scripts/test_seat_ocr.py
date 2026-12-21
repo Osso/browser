@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -6,11 +7,27 @@ from pathlib import Path
 from unittest.mock import patch
 
 from history_check import history_row_time
-from seat import Seat
+from seat import Seat, read_image_text
 from sidebar_check import digit, words
 
 
 class ScreenshotTextTest(unittest.TestCase):
+    def test_dark_placeholder_preserves_word_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "unlock.png"
+            subprocess.run(
+                [
+                    "magick", "-background", "#2b2d30", "-fill", "#8e9093",
+                    "-font", "Noto-Sans", "-pointsize", "28", "label:Master password",
+                    "-bordercolor", "#2b2d30", "-border", "20", str(image),
+                ],
+                check=True,
+            )
+            self.assertIn("Master password", Seat.text(image))
+            self.assertIn("Master password", read_image_text(image, crop=image.read_bytes()))
+            x, y = Seat.find_text(image, "password")
+            self.assertTrue(125 < x < 260 and 20 < y < 60, (x, y))
+
     def test_unreadable_image_is_not_a_negative_match(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing.png"
