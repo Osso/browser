@@ -20,7 +20,7 @@ from urllib.request import urlopen
 from layout import PAGE_MIDDLE, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
-from sidebar_check import command, crop, words
+from sidebar_check import crop, words
 from tab_menu_check import text_positions
 
 ENPASS = ROOT.parent / 'enpass'
@@ -225,7 +225,7 @@ def pairing_code(text):
     return normalize_code(codes[0])
 
 
-def read_pairing_code(image, region, *, browser_popup=False):
+def read_pairing_code(image, region):
     # Locate the label before restricting the alphabet to the value alone.
     tokens = words(image, region, factor=4, psm=11)
     positions = [
@@ -238,13 +238,9 @@ def read_pairing_code(image, region, *, browser_popup=False):
         raise AssertionError(f'Expected one Browser code in {image}')
     x, y = positions[0]
     box = (x - 2, y - 10, region[0] + region[2] - x + 2, 20)
-    pixels = crop(image, box, factor=4)
-    if browser_popup:
-        # In the small popup font the antialiased edges make 4 look like d.
-        pixels = command('magick', '-', '-threshold', '70%', 'png:-', input=pixels)
     value = read_image_text(
         image, '--psm', '7', '-c', 'tessedit_char_whitelist=0123456789abcdefABCDEF',
-        crop=pixels,
+        crop=crop(image, box, factor=4),
     )
     return normalize_code(value.strip())
 

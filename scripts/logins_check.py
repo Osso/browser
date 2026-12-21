@@ -33,7 +33,6 @@ from enpass_check import (
     focus,
     prepare_browser_desktop,
     prepare_vault,
-    read_pairing_code,
     text_positions,
     wait_prompt,
     wait_text,
@@ -539,11 +538,22 @@ def click_enpass_button(seat, prompt, label):
     seat.click(position[0] // scale, position[1] // scale)
 
 
-def check_pairing(seat, origin, name):
+def fixture_picker_code(seat, origin):
+    # Browser keeps one comparison code for its lifetime. Query the synthetic
+    # fixture before starting Enpass, without selecting or filling an account.
+    seat.enpass_socket.parent.mkdir(parents=True, exist_ok=True)
+    with FakeEnpass(seat.enpass_socket) as fake:
+        seat.click(*KEY)
+        request = expect_picker(fake, origin)
+        popup_text(seat, "fixture-picker", "Test RP Login", bounds=POPUP)
+        seat.key("Escape")
+        return request["code"].lower()
+
+
+def check_pairing(seat, origin, name, code):
     image = open_real_picker(seat, f"{name}-browser-code")
-    code = read_pairing_code(
-        image, (*POPUP[:2], POPUP_WIDTH, ACCOUNTS_HEIGHT), browser_popup=True
-    )
+    if "browser code:" not in ocr(image, POPUP):
+        raise AssertionError(f"Missing Browser code label in {image}")
     select_real_account(seat, image)
     prompt = wait_prompt(
         seat, f"{name}-enpass-prompt", origin, "PAIR BROWSER", code=code
@@ -668,9 +678,10 @@ def check_real(seat, origin, binary):
     seat.click(*KEY)
     popup_text(seat, "no-connection", "Cannot connect to Enpass")
     seat.key("Escape")
+    code = fixture_picker_code(seat, origin)
     unlock_real_enpass(seat, binary)
     focus(seat, "browser")
-    check_pairing(seat, origin, "first-picker")
+    check_pairing(seat, origin, "first-picker", code)
     check_paired_fill(seat, origin)
     check_real_cancellation(seat, origin)
     restart_private_enpass(seat, binary)
