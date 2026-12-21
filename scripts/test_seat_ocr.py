@@ -15,10 +15,11 @@ class ScreenshotTextTest(unittest.TestCase):
     def test_dark_placeholder_preserves_word_coordinates(self):
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / "unlock.png"
+            font = subprocess.check_output(["fc-match", "-f", "%{file}", "sans"], text=True)
             subprocess.run(
                 [
                     "magick", "-background", "#2b2d30", "-fill", "#8e9093",
-                    "-font", "Noto-Sans", "-pointsize", "28", "label:Master password",
+                    "-font", font, "-pointsize", "28", "label:Master password",
                     "-bordercolor", "#2b2d30", "-border", "20", str(image),
                 ],
                 check=True,
