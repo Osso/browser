@@ -7,7 +7,7 @@ use gio::{SubprocessFlags, SubprocessLauncher};
 use serde::de::DeserializeOwned;
 use std::ffi::OsStr;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Provider {
     Enpass,
     Usb,

@@ -115,7 +115,14 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        if !matches!(key, "escape" | "enter" | "space") {
+        // A key already on its way to the page must not choose a provider.
+        // Enter and Space work only after Tab moves the focus to a button.
+        let on_button = self
+            .passkey_chooser
+            .as_ref()
+            .is_some_and(|dialog| !dialog.focus.is_focused(window));
+        let handled = key == "escape" || (matches!(key, "enter" | "space") && !on_button);
+        if !handled {
             return;
         }
         window.prevent_default();
