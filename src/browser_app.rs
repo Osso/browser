@@ -211,6 +211,14 @@ pub(crate) fn update_profile_containers(
     cx.global_mut::<BrowserApp>().profile.containers = containers;
 }
 
+pub(crate) fn window_by_id(id: WindowId, cx: &App) -> Result<BrowserWindow> {
+    cx.global::<BrowserApp>()
+        .windows
+        .get(&id.as_u64())
+        .cloned()
+        .context("source window closed")
+}
+
 pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
     cx.global::<BrowserApp>()
         .windows

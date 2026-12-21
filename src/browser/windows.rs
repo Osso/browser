@@ -128,35 +128,37 @@ impl Browser {
     ) {
         let source_id = self.window_controls.id;
         cx.spawn(async move |this, cx| {
-            let opened = browser_app::open_browser_window(start, cx).await;
-            let result = opened.and_then(|target| {
-                cx.update(|cx| {
-                    let result = browser_app::windows(cx)
-                        .into_iter()
-                        .find(|w| w.id() == source_id)
-                        .context("source window closed")
-                        .and_then(|source| {
-                            source.update(cx, |browser, window, cx| {
-                                apply(browser, &target, window, cx)
-                            })?
-                        });
-                    if result.is_err() {
-                        target.update(cx, |browser, window, cx| {
-                            browser.close_browser_window(window, cx)
-                        })?;
-                    }
-                    result
-                })
-            });
-            if let Err(error) = result {
-                if let Err(closed) =
+            let result = Self::open_destination(source_id, start, apply, cx).await;
+            if let Err(error) = result
+                && let Err(closed) =
                     this.update(cx, |browser, cx| browser.report_window_error(error, cx))
-                {
-                    log::error!("window request lost its source: {closed:#}");
-                }
+            {
+                log::error!("window request lost its source: {closed:#}");
             }
         })
         .detach();
+    }
+
+    async fn open_destination(
+        source_id: WindowId,
+        start: StartWindow,
+        apply: impl FnOnce(&mut Self, &BrowserWindow, &mut Window, &mut Context<Self>) -> Result<()>,
+        cx: &mut AsyncApp,
+    ) -> Result<()> {
+        let target = browser_app::open_browser_window(start, cx).await?;
+        cx.update(|cx| {
+            let result = browser_app::window_by_id(source_id, cx).and_then(|source| {
+                source.update(cx, |browser, window, cx| {
+                    apply(browser, &target, window, cx)
+                })?
+            });
+            if result.is_err() {
+                target.update(cx, |browser, window, cx| {
+                    browser.close_browser_window(window, cx)
+                })?;
+            }
+            result
+        })
     }
 
     pub(super) fn window_title(&self) -> String {

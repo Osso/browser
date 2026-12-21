@@ -60,10 +60,7 @@ fn main() {
     let automation_profile = automation
         .then(|| automation::Profile::create().unwrap_or_else(|e| exit(&format!("{e:#}"))));
     presenter::failure::record_process_start();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
-        .init();
-    let text_scale = read_desktop_text_scale(gio::SettingsSchemaSource::default());
-    browser::style::initialize_text_scale(text_scale);
+    initialize_environment();
     let mut profile = Some(load_profile(automation_profile));
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -86,6 +83,13 @@ fn main() {
             })
             .detach();
         });
+}
+
+fn initialize_environment() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
+        .init();
+    let text_scale = read_desktop_text_scale(gio::SettingsSchemaSource::default());
+    browser::style::initialize_text_scale(text_scale);
 }
 
 fn read_desktop_text_scale(source: Option<gio::SettingsSchemaSource>) -> f64 {

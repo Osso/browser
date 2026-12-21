@@ -32,9 +32,7 @@ pub struct Page {
     /// at native surfaces, so the page sets the window cursor itself.
     hovered: bool,
     origin: Point<Pixels>,
-    /// Logical page viewport size reported to the engine.
-    viewport: Size<Pixels>,
-    sent_size: Option<(u32, u32, f32)>,
+    sent_size: (u32, u32, f32),
     device_bounds: Bounds<DevicePixels>,
     /// The browser draws an internal or stopped page in place of the active
     /// tab's native surface.
@@ -77,8 +75,7 @@ impl Page {
             cursors: HashMap::new(),
             hovered: false,
             origin: Point::default(),
-            viewport: Size::default(),
-            sent_size: None,
+            sent_size: (0, 0, 0.),
             device_bounds: Bounds::default(),
             covered: false,
             _focus_subscriptions: [focus_in, focus_out],
@@ -258,10 +255,9 @@ impl Page {
         let (width, surface_width) = align_page_axis(origin.x, device_bounds.size.width, scale);
         let (height, surface_height) = align_page_axis(origin.y, device_bounds.size.height, scale);
         device_bounds.size = size(surface_width, surface_height);
-        self.viewport = size(px(width as f32), px(height as f32));
         let size = (width, height, scale);
-        if self.sent_size != Some(size) {
-            self.sent_size = Some(size);
+        if self.sent_size != size {
+            self.sent_size = size;
             self.engine.send(Command::Resize {
                 window: self.window,
                 width: size.0,
@@ -297,7 +293,9 @@ impl Page {
         if matches!(event, PlatformInput::MouseDown(_)) {
             self.focus.focus(window, cx);
         }
-        if let Some(input) = input::pointer_input(&event, self.origin, self.viewport) {
+        let (width, height, _) = self.sent_size;
+        let viewport = size(px(width as f32), px(height as f32));
+        if let Some(input) = input::pointer_input(&event, self.origin, viewport) {
             self.send_input(input);
         }
     }
