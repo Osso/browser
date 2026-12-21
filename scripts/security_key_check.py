@@ -202,7 +202,13 @@ def wait_chooser(seat, name, origin, timeout=10):
         require_browser_chooser_window(seat)
         image = seat.screenshot(name)
         text = chooser_text(image)
-        problems, _ = chooser_problems(text, origin)
+        # USB never sends the code, so only its label matters here. enpass_check
+        # compares the digits, which OCR can misread.
+        problems = [
+            problem
+            for problem in chooser_problems(text, origin)[0]
+            if not problem.startswith("Invalid Browser code")
+        ]
         if not problems:
             print(f"PASS {name}: {image}", flush=True)
             return image
