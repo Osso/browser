@@ -193,7 +193,7 @@ async fn check_clicks(view: &WebView, origin: &str) {
             const button = document.createElement('button');
             button.id = 'late';
             button.textContent = 'Late';
-            const types = ['pointerover', 'pointerenter', 'mouseover', 'mouseenter',
+            const types = ['pointerover', 'mouseover', 'pointerenter', 'mouseenter',
                 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
             for (const type of types) {
                 button.addEventListener(type, e => {
@@ -220,8 +220,8 @@ async fn check_clicks(view: &WebView, origin: &str) {
         serde_json::from_str::<Value>(&events).unwrap(),
         json!([
             ["pointerover", 0, true],
-            ["pointerenter", 0, true],
             ["mouseover", 0, true],
+            ["pointerenter", 0, true],
             ["mouseenter", 0, true],
             ["pointerdown", 1, true],
             ["mousedown", 1, true],
