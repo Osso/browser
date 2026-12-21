@@ -563,7 +563,9 @@ async fn run_commands(
         }
     }
     state.close_all();
-    main_loop.quit();
+    // WebKit queues page closes on its run loop. Let them run before thread
+    // teardown destroys the callbacks under the same lock they can acquire.
+    glib::idle_add_local_once(move || main_loop.quit());
 }
 
 enum EngineInput {

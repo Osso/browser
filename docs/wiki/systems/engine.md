@@ -51,6 +51,13 @@ already allowed in each session until the browser restarts.
 
 Channels are `futures` unbounded channels; neither side polls.
 
+After closing the views, the engine schedules GLib loop exit at idle priority.
+This lets WebKit dispatch queued page closes before thread teardown. Otherwise
+`RunLoop::threadWillExit` can destroy a pending close under the queue lock.
+Checking an unresponsive process for cache reuse then tries to dispatch back
+onto that same locked queue. `python -B scripts/engine_shutdown_check.py
+ target/release/browser` checks SIGTERM and the saved tab on a private seat.
+
 ## Frame path (zero-copy)
 
 1. `Page::add_tab` creates a gpui-fast native surface (`WindowComposition::create_native_surface`): a desynchronized `wl_subsurface` with a `wp_viewport` sized to the page area's logical bounds. Its `wl_surface` pointer goes to the engine in `Command::Open`.
