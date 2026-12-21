@@ -114,20 +114,16 @@ const RETRYABLE_ERRORS = new Set([
 const RETRY_WINDOW_MS = 3000;
 const RETRY_DELAY_MS = 50;
 
-const isRetryable = (result) => RETRYABLE_ERRORS.has(result.error);
-
-const retryTransient = async (operation, attempt) => {
+const retryTransient = async () => {
   const deadline = performance.now() + RETRY_WINDOW_MS;
-  for (;;) {
-    const result = await attempt();
-    if (!isRetryable(result)) return result;
+  let result;
+  do {
+    result = await performAction(operation, target, value);
+    if (!RETRYABLE_ERRORS.has(result.error)) return result;
     const remaining = deadline - performance.now();
-    if (remaining <= 0)
-      return fail(`${operation} timed out: ${result.error}`);
-    await delay(Math.min(RETRY_DELAY_MS, remaining));
-    if (performance.now() >= deadline)
-      return fail(`${operation} timed out: ${result.error}`);
-  }
+    if (remaining > 0) await delay(Math.min(RETRY_DELAY_MS, remaining));
+  } while (performance.now() < deadline);
+  return fail(`${operation} timed out: ${result.error}`);
 };
 
 const performAction = async (operation, target, value) => {
@@ -261,9 +257,7 @@ switch (operation) {
   case "check":
   case "hover":
   case "click":
-    return retryTransient(operation, () =>
-      performAction(operation, target, value),
-    );
+    return retryTransient();
   case "snapshot": {
     const controls = globalThis.__browserControls;
     if (!controls?.snapshot) return fail("controls unavailable");
