@@ -184,7 +184,7 @@ async fn check_clicks(view: &WebView, origin: &str) {
                 <button id="ok">OK</button>
             </div>`;
         const dialog = document.querySelector('div');
-        window.events = [];
+        const events = [];
         document.querySelector('#open').onclick = () => {
             dialog.hidden = false;
             requestAnimationFrame(() => requestAnimationFrame(() => dialog.style.transform = 'none'));
@@ -194,7 +194,10 @@ async fn check_clicks(view: &WebView, origin: &str) {
             button.id = 'late';
             button.textContent = 'Late';
             for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-                button.addEventListener(type, e => window.events.push([e.type, e.buttons, e.isTrusted]));
+                button.addEventListener(type, e => {
+                    events.push([e.type, e.buttons, e.isTrusted]);
+                    document.body.dataset.events = JSON.stringify(events);
+                });
             }
             document.body.append(button);
         }, 500);
@@ -204,9 +207,13 @@ async fn check_clicks(view: &WebView, origin: &str) {
     for selector in ["#open", "#ok", "#late"] {
         issue(view, origin, Click(selector.into())).await.unwrap();
     }
-    let events = issue(view, origin, Eval("window.events".into()))
-        .await
-        .unwrap();
+    let events = issue(
+        view,
+        origin,
+        Eval("JSON.parse(document.body.dataset.events)".into()),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&events).unwrap(),
         json!([
