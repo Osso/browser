@@ -541,7 +541,8 @@ def click_enpass_button(seat, prompt, label):
 def fixture_picker_code(seat, origin):
     # Browser keeps one comparison code for its lifetime. Query the synthetic
     # fixture before starting Enpass, without selecting or filling an account.
-    seat.enpass_socket.parent.mkdir(parents=True, exist_ok=True)
+    seat.enpass_socket.parent.parent.mkdir(mode=0o700, exist_ok=True)
+    seat.enpass_socket.parent.mkdir(mode=0o700, exist_ok=True)
     with FakeEnpass(seat.enpass_socket) as fake:
         seat.click(*KEY)
         request = expect_picker(fake, origin)

@@ -87,7 +87,18 @@ class PromptChecks(unittest.TestCase):
                 font=ImageFont.truetype("DejaVuSans.ttf", 14),
             )
             frame.save(image)
-            self.assertEqual(read_pairing_code(image, (0, 0, 460, 150)), "a06665ce")
+            with patch("enpass_check.PROMPT_REGION", (0, 0, 460, 150)):
+                self.assertEqual(
+                    read_pairing_code(image, "Browser code: a0D6665ce"), "a06665ce"
+                )
+
+    def test_disagreeing_reads_do_not_select_the_expected_code(self):
+        with patch(
+            "enpass_check.prompt_text",
+            side_effect=["Browser code: ecddbbeb", "Browser code: ecddbeeb"],
+        ):
+            with self.assertRaisesRegex(AssertionError, "consensus"):
+                read_pairing_code("fixture.png", "Browser code: ecddb6eb")
 
     def test_chooser_code_requires_all_eight_digits(self):
         self.assertEqual(pairing_code("browser code: 69cocadc"), "69c0cadc")

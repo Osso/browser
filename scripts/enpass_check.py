@@ -20,7 +20,7 @@ from urllib.request import urlopen
 from layout import PAGE_MIDDLE, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
-from sidebar_check import crop, words
+from sidebar_check import words
 from tab_menu_check import text_positions
 
 ENPASS = ROOT.parent / 'enpass'
@@ -205,9 +205,9 @@ def dismiss_chooser(seat, name, url):
 PROMPT_REGION = (412, 80, 460, 570)
 
 
-def prompt_text(image):
+def prompt_text(image, factor=4):
     return ' '.join(
-        word for word, _, _ in words(image, PROMPT_REGION, factor=4, psm=11)
+        word for word, _, _ in words(image, PROMPT_REGION, factor=factor, psm=11)
     )
 
 
@@ -218,31 +218,25 @@ def normalize_code(value):
     return code
 
 
+def code_words(text):
+    return re.findall(r'Browser code:\s*(\S+)', text, re.IGNORECASE)
+
+
 def pairing_code(text):
-    codes = re.findall(r'Browser code:\s*(\S+)', text, re.IGNORECASE)
+    codes = code_words(text)
     if len(codes) != 1:
         raise AssertionError(f'Expected one Browser code: {text!r}')
     return normalize_code(codes[0])
 
 
-def read_pairing_code(image, region):
-    # Locate the label before restricting the alphabet to the value alone.
-    tokens = words(image, region, factor=4, psm=11)
-    positions = [
-        (x, y)
-        for (first, _, _), (second, _, label_y), (_, x, y)
-        in zip(tokens, tokens[1:], tokens[2:])
-        if first.lower() == 'browser' and second.lower() == 'code:' and abs(label_y - y) < 6
-    ]
-    if len(positions) != 1:
-        raise AssertionError(f'Expected one Browser code in {image}')
-    x, y = positions[0]
-    box = (x - 2, y - 10, region[0] + region[2] - x + 2, 20)
-    value = read_image_text(
-        image, '--psm', '7', '-c', 'tessedit_char_whitelist=0123456789abcdefABCDEF',
-        crop=crop(image, box, factor=4),
-    )
-    return normalize_code(value.strip())
+def read_pairing_code(image, text):
+    # Require two identical whole words, independent of the expected value.
+    reads = [text, prompt_text(image, 2), prompt_text(image, 3)]
+    values = [code_words(line) for line in reads]
+    for value in values:
+        if len(value) == 1 and values.count(value) >= 2:
+            return normalize_code(value[0])
+    raise AssertionError(f'No Browser code consensus in {image}: {values}')
 
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
@@ -257,7 +251,7 @@ def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
             f'Expected {heading} and origin {origin!r} in {image}: {text}'
         )
     if code is not None:
-        prompt_code = read_pairing_code(image, PROMPT_REGION)
+        prompt_code = read_pairing_code(image, text)
         if prompt_code != code:
             raise AssertionError(
                 f'Browser code differs in {image}: Browser={code}, Enpass={prompt_code}'
