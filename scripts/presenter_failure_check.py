@@ -45,7 +45,7 @@ def disconnect(out: Path, binary: Path, url: str, profile: str) -> tuple[int, st
             with subprocess.Popen([binary], env=env, pass_fds=(fd,), stdout=stream,
                                   stderr=subprocess.STDOUT) as child:
                 try:
-                    seat.wait_for_window("browser")
+                    seat.wait_for_window(profile)
                     seat.navigate(url)
                     wait_for_page(log, child)
                     wait_for_tabs(data, 1)
