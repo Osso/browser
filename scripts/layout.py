@@ -183,8 +183,18 @@ def tooltip_caption_region(anchor_y):
     """OCR the first caption line without the page content below it."""
     left = SIDEBAR_WIDTH + STYLE["PREVIEW_EDGE"] + seat_px(2)
     return left, anchor_y + seat_px(2), seat_px(120), seat_px(17)
-MENU_BG = (40, 40, 40)
-MENU_RIM = (59, 59, 59)
+
+
+def is_menu_face(pixel):
+    """The bevelled plate runs from a light grey at the top to a dark one below."""
+    return max(pixel) - min(pixel) <= 2 and 33 <= pixel[0] <= 70
+
+
+def is_menu_top(pixel, below):
+    """The lit line under the plate's dark top edge."""
+    return max(pixel) - min(pixel) <= 2 and 76 <= pixel[0] <= 92 and is_menu_face(below)
+
+
 MENU_WIDTH = STYLE["WIDTH"]
 MENU_ROW_HEIGHT = STYLE["ROW"]
 MENU_TOOL_HEIGHT = STYLE["TOOLS"]

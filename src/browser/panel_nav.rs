@@ -19,6 +19,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::appearance::SidebarAppearance;
 use super::commands::PanelShortcutTarget;
@@ -29,6 +30,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, ToggleSearch};
+use crate::browser::controls::sidebar_palette;
 #[cfg(feature = "bookmarks")]
 use crate::panel_layout::AuxiliaryPanelKind;
 use crate::panel_layout::{CustomPanelIcon, NavControl, PanelIcon};
@@ -401,8 +403,11 @@ impl Browser {
             .p(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .rounded(scaled_px(style::RADIUS))
-            .bg(self.sidebar_appearance.toolbar_bg())
-            .shadow_lg()
+            .plate(&sidebar_palette(
+                &self.sidebar_appearance,
+                self.sidebar_appearance.toolbar_bg(),
+                cx,
+            ))
             .occlude()
             .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 if !position_in_nav(mode, event.position) {

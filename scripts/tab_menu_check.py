@@ -19,10 +19,10 @@ import tomllib
 
 import seat
 from layout import (CONFIG_FILTER, CONFIG_ROW_ACTION, DOCUMENT_CROP, DOCUMENT_SESSION_CROP,
-                    FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM, NOTICE_REGION, SETTINGS_BUTTON, STYLE,
+                    FIRST_PINNED_TILE, GROUP_CROP, NOTICE_REGION, SETTINGS_BUTTON, STYLE,
                     MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
                     SCREEN_WIDTH, SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
-                    TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, menu_tool, seat_px, sidebar_button)
+                    TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, is_menu_face, is_menu_top, menu_tool, seat_px, sidebar_button)
 from sidebar_check import pixels, require, words
 
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Amber"}
@@ -177,9 +177,10 @@ class Probe:
     def no_menu(self, label):
         x, y = self.anchor
         def hidden(image):
-            # Probe the exact top rim, not other gray sidebar controls.
-            rim = pixels(image, (x + MENU_WIDTH - 30, y, 16, 1))
-            return True if rim != [MENU_RIM] * len(rim) else None
+            # Probe the lit top line, not other gray sidebar controls.
+            strip = pixels(image, (x + MENU_WIDTH - 30, y + 1, 16, 2))
+            lit = all(is_menu_top(top, below) for top, below in zip(strip[:16], strip[16:]))
+            return None if lit else True
         self.wait(f"dismiss-{label}", hidden)
 
     def modified_click(self, title, modifier):
@@ -238,10 +239,15 @@ def ocr(image, box, factor=3):
 
 def menu_crop(image, x):
     strip = pixels(image, (x + MENU_WIDTH - 27, 0, 2, SCREEN_HEIGHT))
-    edges = [y for y in range(SCREEN_HEIGHT) if strip[2*y:2*y+2] == [MENU_RIM, MENU_RIM]]
-    if len(edges) < 2 or edges[-1] - edges[0] < 26:
+    rows = [strip[2*y:2*y+2] for y in range(SCREEN_HEIGHT)]
+    top = next((y for y in range(SCREEN_HEIGHT - 1)
+                if all(map(is_menu_top, rows[y], rows[y + 1]))), None)
+    if top is None:
         return None
-    return (x + 6, edges[0] + 1, MENU_WIDTH - 10, edges[-1] - edges[0] - 1)
+    # The dark edge below the plate is darker than any row, separator or hover.
+    bottom = next((y for y in range(top + 26, SCREEN_HEIGHT)
+                   if all(max(pixel) < 33 for pixel in rows[y])), SCREEN_HEIGHT)
+    return (x + 6, top, MENU_WIDTH - 10, bottom - top)
 
 
 def text_positions(image, label, box, *, psm=11):
@@ -273,7 +279,7 @@ def check_dismissal(probe):
     probe.page("Birch document")
     x, y = probe.anchor
     opened = probe.seat.screenshot("menu-at-pointer")
-    require(pixels(opened, (x + MENU_WIDTH - 9, y + 9, 1, 1)) == [MENU_BG], "menu right edge is not at the cursor offset")
+    require(is_menu_face(pixels(opened, (x + MENU_WIDTH - 9, y + 9, 1, 1))[0]), "menu right edge is not at the cursor offset")
     probe.seat.key("Escape")
     probe.no_menu("Duplicate")
     probe.context(at)
@@ -832,7 +838,7 @@ def scale_case(probe):
     require(abs(pitch - MENU_ROW_HEIGHT) <= 1, f"text scale {TEXT_SCALE}: menu pitch {pitch}, expected {MENU_ROW_HEIGHT}")
     image = probe.seat.screenshot("scaled-menu")
     inner, _, shadow = pixels(image, (x + MENU_WIDTH - 2, urls_y, 3, 1))
-    require(inner == MENU_BG and shadow != MENU_BG, f"menu right edge not at {x + MENU_WIDTH}")
+    require(is_menu_face(inner) and not is_menu_face(shadow), f"menu right edge not at {x + MENU_WIDTH}")
     probe.observations["scaled-menu"] = {"text_scale": TEXT_SCALE, "row_pitch": pitch, "width": MENU_WIDTH}
     probe.seat.key("Escape")
     probe.no_menu("scaled-menu")

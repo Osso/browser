@@ -39,13 +39,13 @@ from enpass_check import (
 )
 from layout import (
     ADDRESS_RIGHT,
-    MENU_BG,
     PAGE_MIDDLE,
     ROOT,
     STAR_SIZE,
     STAR_X,
     TOOLBAR_CENTER_Y,
     TOOLBAR_HEIGHT,
+    is_menu_face,
 )
 from links_check import navigate
 from PIL import Image
@@ -296,7 +296,7 @@ def inline_popup_text(seat, name, field, text, *, above=False):
             side = pixels.getpixel((right - offset, edge + direction * 46))
             end = pixels.getpixel((right - 64, edge + direction * offset))
             inside = offset > 0
-            assert (side == MENU_BG) == inside and (end == MENU_BG) == inside, (
+            assert is_menu_face(side) == inside and is_menu_face(end) == inside, (
                 f"{image}: expected picker at {bounds} for field {field}; "
                 f"offset {offset}: right edge {side}, horizontal edge {end}"
             )

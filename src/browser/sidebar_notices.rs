@@ -7,12 +7,14 @@ use std::time::Duration;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::Browser;
 use super::config_page::storage::clear_session_favicons;
 use super::style::{self, scaled_px};
 #[cfg(feature = "bookmarks")]
 use crate::bookmarks::DeletedBookmarks;
+use crate::browser::controls::sidebar_palette;
 use crate::engine::{Command, TabId};
 
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(5555);
@@ -307,11 +309,8 @@ impl Browser {
             .p(scaled_px(6.))
             .gap(scaled_px(3.))
             .rounded(scaled_px(appearance.radius))
-            .border_1()
-            .border_color(appearance.indent_line())
-            .bg(appearance.toolbar_bg())
+            .plate(&sidebar_palette(appearance, appearance.toolbar_bg(), cx))
             .text_color(appearance.toolbar_fg())
-            .shadow_md()
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
