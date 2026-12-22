@@ -308,19 +308,26 @@ async fn check_keys(view: &WebView, origin: &str) {
         assert_eq!(error, "unsupported key");
     }
     let read = "[document.querySelector('#second').value, document.activeElement.id, ...JSON.parse(document.body.dataset.keys)]";
-    let seen = issue(view, origin, Eval(read.into())).await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&seen).unwrap(),
-        json!([
-            "xA",
-            "first",
-            "a,true,false,false,false",
-            "x,false,false,false,false",
-            "A,false,true,false,false",
-            "k,false,false,true,true",
-            "Tab,false,true,false,false"
-        ])
-    );
+    let expected = json!([
+        "xA",
+        "first",
+        "a,true,false,false,false",
+        "x,false,false,false,false",
+        "A,false,true,false,false",
+        "k,false,false,true,true",
+        "Tab,false,true,false,false"
+    ]);
+    // WebKit sends each key event after the page has handled the one before it.
+    let mut seen = json!(null);
+    for _ in 0..100 {
+        let text = issue(view, origin, Eval(read.into())).await.unwrap();
+        seen = serde_json::from_str(&text).unwrap();
+        if seen == expected {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(30)).await;
+    }
+    assert_eq!(seen, expected);
 }
 
 async fn check_full_screenshot(view: &WebView, origin: &str) {
