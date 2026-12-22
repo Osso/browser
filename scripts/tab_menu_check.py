@@ -251,7 +251,8 @@ def menu_crop(image, x):
 
 
 def text_positions(image, label, box, *, psm=11):
-    expected = label.lower().split()
+    # OCR can close a narrow gap between two words.
+    expected = "".join(label.lower().split())
     entries = sorted(words(image, box, factor=3, psm=psm), key=lambda entry: (entry[2], entry[1]))
     rows = []
     for word, x, y in entries:
@@ -262,7 +263,8 @@ def text_positions(image, label, box, *, psm=11):
     for row in rows:
         row.sort(key=lambda entry: entry[1])
         for index, (_, x, y) in enumerate(row):
-            if [item[0] for item in row[index:index + len(expected)]] == expected:
+            ends = range(index + 1, len(row) + 1)
+            if any("".join(item[0] for item in row[index:end]) == expected for end in ends):
                 positions.append((x + 3, y))
     return positions
 
@@ -1161,7 +1163,8 @@ def run_case(out, binary, server, case):
     (config / "prefs.toml").write_text(prefs)
     if case in {"containers", "copy_in_container", "deferred_page_link"}:
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
-    env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
+    # An empty home has no Noctalia palette, so the accent is the built-in one.
+    env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache"), "HOME": str(case_out / "home")}
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:
         probe = Probe(private, server)
         try:

@@ -393,7 +393,8 @@ def chrome_case(probe):
     probe.seat.key("t", CTRL)
     def profile(image):
         rows = pixels(image, (x, TAB_LIST_TOP + seat_px(5), 1, 2 * TAB_HEIGHT - seat_px(8)))
-        first = rows.count((255, 255, 255))
+        # The active tab is the light plate tinted with the built-in blue accent.
+        first = sum(red > 180 and blue - red > 30 for red, _, blue in rows)
         if (250, 250, 250) in rows and first in range(TAB_HEIGHT - seat_px(9), TAB_HEIGHT - seat_px(4)):
             return first
         return None
@@ -536,7 +537,8 @@ def run_case(out, binary, server, case):
     (config / "prefs.toml").write_text("\n".join(entries) + "\n")
     if case == "bookmark-unread":
         seed_bookmark(out, server)
-    with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+    with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1,
+                   env={"RUST_LOG": "browser=debug", "HOME": str(out / "home")}) as private:
         probe = Probe(private, server)
         try:
             startup_region = SIDEBAR_ROWS if case.startswith("panel-urgent-pin-") else TAB_REGION
