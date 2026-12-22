@@ -18,7 +18,8 @@ use crate::tabs::{Drop, PanelId, Placement, TabTree};
 pub(super) struct WindowControls {
     pub(super) id: WindowId,
     pub(super) picker: WindowPicker,
-    title: String,
+    /// The last title set on the native window.
+    pub(super) title: String,
 }
 
 impl WindowControls {

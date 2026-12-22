@@ -643,22 +643,45 @@ impl Drop for CloseOnDrop {
     }
 }
 
+/// Lets Enpass place its dialog over the asking window. The page controls part of the title,
+/// so neither side may use it for origin, pairing or approval decisions.
+#[derive(Debug, Serialize)]
+pub struct BrowserWindow {
+    pub title: String,
+    /// Whether the user used this window last among Browser's own windows.
+    pub last_used: bool,
+}
+
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum EnpassPasskey<'a> {
     PickerGet {
         code: &'static str,
-        request: &'a Request,
+        request: PlacedRequest<'a>,
     },
     #[serde(untagged)]
     Create(&'a Request),
 }
 
-fn enpass_passkey(request: &Request) -> EnpassPasskey<'_> {
+#[derive(Serialize)]
+struct PlacedRequest<'a> {
+    #[serde(flatten)]
+    request: &'a Request,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_window: Option<&'a BrowserWindow>,
+}
+
+fn enpass_passkey<'a>(
+    request: &'a Request,
+    browser_window: Option<&'a BrowserWindow>,
+) -> EnpassPasskey<'a> {
     match request.ceremony {
         Ceremony::Get { .. } => EnpassPasskey::PickerGet {
             code: picker_code(),
-            request,
+            request: PlacedRequest {
+                request,
+                browser_window,
+            },
         },
         Ceremony::Create(_) => EnpassPasskey::Create(request),
     }
@@ -666,8 +689,11 @@ fn enpass_passkey(request: &Request) -> EnpassPasskey<'_> {
 
 /// Run on the engine's GLib main context. Dropping this future cancels the
 /// request (including an outstanding approval prompt).
-pub async fn request_passkey(passkey: &Request) -> Result<Reply> {
-    Ok(request(&enpass_passkey(passkey))
+pub async fn request_passkey(
+    passkey: &Request,
+    browser_window: Option<&BrowserWindow>,
+) -> Result<Reply> {
+    Ok(request(&enpass_passkey(passkey, browser_window))
         .await?
         .unwrap_or(Reply::NoCredential))
 }
@@ -901,7 +927,7 @@ mod tests {
             client,
             r#"{"type":"webauthn.create","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://example.com","crossOrigin":false}"#
         );
-        let wire = serde_json::to_value(enpass_passkey(&request)).unwrap();
+        let wire = serde_json::to_value(enpass_passkey(&request, None)).unwrap();
         assert_eq!(wire, serde_json::to_value(&request).unwrap());
         assert_eq!(wire["client_data_hash"], client_data_hash(&client));
         assert_eq!(wire["type"], "create");
@@ -1039,10 +1065,21 @@ mod tests {
             serde_json::from_slice::<Request>(&frame[4..]).unwrap(),
             request
         );
-        let enpass = encode_frame(&enpass_passkey(&request)).unwrap();
+        let enpass = encode_frame(&enpass_passkey(&request, None)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&enpass[4..]).unwrap(),
-            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":expected})
+            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":expected.clone()})
+        );
+        let window = BrowserWindow {
+            title: "Atlas — Browser".into(),
+            last_used: true,
+        };
+        let mut placed = expected;
+        placed["browser_window"] =
+            serde_json::json!({"title": "Atlas — Browser", "last_used": true});
+        assert_eq!(
+            serde_json::to_value(enpass_passkey(&request, Some(&window))).unwrap()["request"],
+            placed
         );
         assert_eq!(
             serde_json::from_str::<Reply>(r#"{"type":"denied"}"#).unwrap(),

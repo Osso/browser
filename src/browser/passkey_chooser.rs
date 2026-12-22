@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use super::{Browser, style};
 use crate::engine::TabId;
+use crate::enpass::BrowserWindow;
 use crate::security_key::{Chooser, Provider};
 
 pub(super) struct Dialog {
@@ -103,7 +104,12 @@ impl Browser {
         let Some(dialog) = self.passkey_chooser.take() else {
             return;
         };
-        let _ = dialog.request.reply.send(provider);
+        let browser_window = BrowserWindow {
+            title: self.window_controls.title.clone(),
+            // The user has just answered the chooser in this window.
+            last_used: true,
+        };
+        let _ = dialog.request.reply.send((provider, browser_window));
         self.focus_content(window, cx);
         cx.notify();
     }

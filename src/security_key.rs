@@ -1,6 +1,6 @@
 //! Trusted provider selection for document-bound WebAuthn ceremonies.
 use crate::engine::{Event, TabId};
-use crate::enpass::{self, Attachment, Ceremony, Reply, Request};
+use crate::enpass::{self, Attachment, BrowserWindow, Ceremony, Reply, Request};
 use anyhow::{Context, Result, ensure};
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 use gio::{SubprocessFlags, SubprocessLauncher};
@@ -51,7 +51,8 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 pub struct Chooser {
     pub origin: String,
     pub create: bool,
-    pub reply: oneshot::Sender<Provider>,
+    /// The provider and the window the user chose it in.
+    pub reply: oneshot::Sender<(Provider, BrowserWindow)>,
 }
 
 struct OpenChooser<'a> {
@@ -76,11 +77,11 @@ async fn choose_provider(
     tab: TabId,
     events: &UnboundedSender<Event>,
     request: &Request,
-) -> Provider {
+) -> (Provider, Option<BrowserWindow>) {
     if let Ceremony::Create(registration) = &request.ceremony {
         match registration.attachment {
-            Some(Attachment::Platform) => return Provider::Enpass,
-            Some(Attachment::CrossPlatform) => return Provider::Usb,
+            Some(Attachment::Platform) => return (Provider::Enpass, None),
+            Some(Attachment::CrossPlatform) => return (Provider::Usb, None),
             None => (),
         }
     }
@@ -98,7 +99,10 @@ async fn choose_provider(
             request: Some(chooser),
         },
     );
-    choice.await.unwrap_or(Provider::Denied)
+    match choice.await {
+        Ok((provider, window)) => (provider, Some(window)),
+        Err(_) => (Provider::Denied, None),
+    }
 }
 
 pub async fn request_passkey(
@@ -107,9 +111,10 @@ pub async fn request_passkey(
     request: &Request,
 ) -> Result<(Reply, Option<Attachment>)> {
     let create = matches!(request.ceremony, Ceremony::Create(_));
-    let (reply, attachment) = match choose_provider(tab, events, request).await {
+    let (provider, window) = choose_provider(tab, events, request).await;
+    let (reply, attachment) = match provider {
         Provider::Enpass => {
-            let reply = enpass::request_passkey(request).await?;
+            let reply = enpass::request_passkey(request, window.as_ref()).await?;
             if matches!(reply, Reply::Assertion { .. }) {
                 log::debug!(target: "browser::passkey_receipt", "tab {tab}: Enpass assertion for {}", request.origin);
             }
