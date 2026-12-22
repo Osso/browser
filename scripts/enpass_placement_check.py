@@ -154,7 +154,8 @@ def answer_one_request(listener, received):
 def check_request(seat, asking, other):
     """Compare the sent window with niri's. The request holds the Browser code: never print it."""
     path = seat.enpass_socket
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # Enpass refuses pairing state in a directory that others can read.
+    path.parent.mkdir(parents=True, mode=0o700)
     received = []
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(path))
