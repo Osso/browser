@@ -595,7 +595,7 @@ impl Browser {
                 } else {
                     Role::Link
                 };
-                row.role(role).aria_label(node.title.clone())
+                row.role(role).aria_label(shown_title(node).to_owned())
             })
             .relative()
             .flex_none()
@@ -673,11 +673,7 @@ impl Browser {
                 .bg(style::indent_line())
                 .into_any_element();
         }
-        let title = node
-            .url
-            .as_deref()
-            .filter(|_| node.title.is_empty())
-            .unwrap_or(&node.title);
+        let title = shown_title(node);
         h_flex()
             .w_full()
             .min_w_0()
@@ -746,6 +742,14 @@ impl Browser {
                 .text_color(style::frame_fg()),
         )
     }
+}
+
+/// The bookmark's title, or its address where the title is empty.
+fn shown_title(node: &Node) -> &str {
+    node.url
+        .as_deref()
+        .filter(|_| node.title.is_empty())
+        .unwrap_or(&node.title)
 }
 
 #[cfg(test)]

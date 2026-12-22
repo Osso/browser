@@ -123,7 +123,7 @@ impl Browser {
             div()
                 .id(("sticky-ancestor", id as usize))
                 .role(Role::Tab)
-                .aria_label(tab.display_title().clone())
+                .aria_label(tab.accessible_name())
                 .aria_selected(id == self.active)
                 .flex_1()
                 .min_w_0()

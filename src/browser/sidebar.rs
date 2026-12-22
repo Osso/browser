@@ -370,7 +370,7 @@ impl Browser {
                 |this, tab| {
                     let badge =
                         pinned_audio_badge(appearance, tab).id(("pinned-audio", id as usize));
-                    this.child(Self::bind_tab_audio_button(badge, id, cx))
+                    this.child(Self::bind_tab_audio_button(badge, id, tab, cx))
                 },
             )
             .when(self.selection.contains(id), |tile| {
@@ -442,7 +442,7 @@ impl Browser {
     fn tab_title(&self, id: TabId) -> SharedString {
         self.tabs
             .get(&id)
-            .map_or_else(SharedString::default, |tab| tab.display_title().clone())
+            .map_or_else(SharedString::default, TabState::accessible_name)
     }
 
     fn register_tab_interactions(
@@ -451,10 +451,6 @@ impl Browser {
         id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let tab = tab
-            .role(Role::Tab)
-            .aria_label(self.tab_title(id))
-            .aria_selected(id == self.active);
         tab.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -647,11 +643,29 @@ impl Browser {
         result_style(body, matched, selected, self.sidebar_appearance.accent())
     }
 
+    /// The tab as accessibility clients see it. They press the centre of an element, which on a
+    /// whole tab can be its audio or fold button; the lower half is clear of both. The press
+    /// is a mouse click, so the tab's own handlers receive it.
+    fn accessible_tab(&self, id: TabId, active: bool) -> Stateful<Div> {
+        div()
+            .id(("accessible-tab", id as usize))
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .w_full()
+            .h_1_2()
+            .role(Role::Tab)
+            .aria_label(self.tab_title(id))
+            .aria_selected(active)
+            .on_click(|_, _, _| {})
+    }
+
     fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool, cx: &App) -> Div {
         let appearance = &self.sidebar_appearance;
         div()
             .relative()
             .rounded(scaled_px(appearance.radius))
+            .child(self.accessible_tab(id, active))
             .when(appearance.plain && !active, |plate| {
                 plate.bg(appearance.toolbar_bg())
             })
@@ -784,8 +798,6 @@ impl Browser {
         let size = style::AUDIO_BUTTON;
         let button = div()
             .id(("audio", id as usize))
-            .role(Role::Button)
-            .aria_label(format!("{} {}", tab_audio_action(tab), tab.display_title()))
             .absolute()
             .top(scaled_px(
                 style::TAB_PADDING + (style::TITLE_LINE + style::TITLE_PADDING * 2.0 - size) / 2.0,
@@ -804,7 +816,7 @@ impl Browser {
                 style::AUDIO_ICON_SIZE,
                 self.sidebar_appearance.tab_fg(id == self.active),
             ));
-        Self::bind_tab_audio_button(button, id, cx)
+        Self::bind_tab_audio_button(button, id, tab, cx)
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
@@ -919,15 +931,6 @@ fn tab_audio_icon(tab: &TabState) -> &'static [u8] {
         return icon::AUDIO_PAUSED;
     }
     if tab.muted { icon::MUTE } else { icon::LOUD }
-}
-
-/// What a press on the tab's audio button does.
-fn tab_audio_action(tab: &TabState) -> &'static str {
-    match (tab.media_paused, tab.muted) {
-        (true, _) => "Resume",
-        (false, true) => "Unmute",
-        (false, false) => "Mute",
-    }
 }
 
 fn tab_stripe(color: Rgba, width: f32) -> Div {

@@ -361,7 +361,10 @@ impl Browser {
         h_flex()
             .id(("closed-tab", id as usize))
             .role(Role::Button)
-            .aria_label(format!("Reopen {}", tab.title))
+            .aria_label(format!(
+                "Reopen {}",
+                super::tab_media::title_or_address(&tab.title, &tab.url)
+            ))
             .h(scaled_px(style::TAB_HEIGHT))
             .flex_none()
             .pl(scaled_px(6. + style::INDENT * tab.position.depth as f32))

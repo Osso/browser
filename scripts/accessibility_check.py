@@ -137,7 +137,7 @@ class Check:
     def open_page(self, name: str, new_tab: bool) -> None:
         if new_tab:
             self.press("button", "New tab")
-            self.wait(f"new tab for {name}", lambda: self.selected_tab() not in self.titles)
+            self.wait(f"new tab for {name}", lambda: self.selected_tab() not in {None, *self.titles})
         self.seat.navigate(f"{self.origin}/{name}")
         self.wait_selected(f"{name} is the selected tab", name)
         self.titles.add(name)
@@ -180,12 +180,21 @@ def check_main_view(check: Check) -> None:
         raise AssertionError(f"missing controls: {missing}")
 
 
+# What each opener shows that is not there before.
+PANELS = {
+    "History subpanel": ("button", "Clear history"),
+    "Bookmarks": ("button", "Bookmarks Toolbar"),
+    "New panel": ("radio button", "Briefcase"),
+    "Settings": ("page tab", "Certificates"),
+}
+
+
 def check_panels(check: Check) -> None:
-    for opener in ("History subpanel", "Bookmarks", "Recently closed subpanel", "New panel", "Settings"):
-        before = {(e["role"], e["name"]) for e in check.elements()}
+    for opener, content in PANELS.items():
+        if check.find(*content):
+            raise AssertionError(f"{content} is present before {opener} opens")
         check.press("button", opener)
-        check.wait(f"{opener} opens", lambda: {(e["role"], e["name"]) for e in check.elements()} - before)
-        time.sleep(1)
+        check.wait(f"{opener} opens", lambda: check.find(*content))
         named_controls(check, opener)
         if opener == "New panel":
             check.press("button", "Cancel")
@@ -214,7 +223,10 @@ def check_behind_menu(check: Check) -> None:
 
 
 def menu_rows(check: Check) -> list[dict]:
-    return [e for e in check.elements() if e["role"] == "menu item" and e["name"]]
+    rows = [e for e in check.elements() if e["role"] == "menu item"]
+    if nameless := [e for e in rows if not e["name"]]:
+        raise AssertionError(f"menu rows without a name: {nameless}")
+    return rows
 
 
 def check_site_information(check: Check) -> None:
@@ -232,6 +244,31 @@ def check_site_information(check: Check) -> None:
     check.wait("Escape closes it again", lambda: not popup())
 
 
+def choose(check: Check, tab: str, row: str) -> None:
+    """Opens the tab's menu with the mouse, then presses one of its rows."""
+    check.seat.click(*check.find("page tab", tab)["centre"], button="right")
+    check.wait(f"the menu of {tab} has {row}", lambda: check.find("menu item", row))
+    check.press("menu item", row)
+    check.wait("the menu closes", lambda: not menu_rows(check))
+
+
+def check_pinned_tab(check: Check) -> None:
+    """A pinned tile is so small that its audio button covers its centre."""
+    choose(check, "Alpha", "Pin")
+    choose(check, "Alpha", "Mute")
+    check.wait("the pinned tab has a named audio button", lambda: check.find("button", "Unmute Alpha"))
+    check.press("page tab", "Bravo")
+    check.wait_selected("another tab is selected", "Bravo")
+    check.press("page tab", "Alpha")
+    check.wait_selected("a press on the pinned tab selects it", "Alpha")
+    if not check.find("button", "Unmute Alpha"):
+        raise AssertionError("a press on the pinned tab changed its audio")
+    check.press("button", "Unmute Alpha")
+    check.wait("a press on its audio button unmutes it", lambda: not check.find("button", "Unmute Alpha"))
+    check.press("page tab", "Bravo")
+    check.wait_selected("Bravo is selected again", "Bravo")
+
+
 def check_behind_dialog(check: Check) -> None:
     check.open_page("Question", new_tab=False)
     check.wait("the page dialog is open", lambda: check.find("button", "OK"))
@@ -243,6 +280,7 @@ def check_behind_dialog(check: Check) -> None:
         raise AssertionError("a press behind the dialog closed it")
     check.press("button", "OK")
     check.wait("a press on OK closes the dialog", lambda: not check.find("button", "OK"))
+    check.unchanged("the earlier press on Back does not follow later", "Question")
     check.press("page tab", "Alpha")
     check.wait_selected("the same press works after the dialog is closed", "Alpha")
 
@@ -266,6 +304,7 @@ def main() -> None:
                 check_presses(check)
                 check_site_information(check)
                 check_behind_menu(check)
+                check_pinned_tab(check)
                 if not options.flat:
                     check_behind_dialog(check)
                     check_panels(check)

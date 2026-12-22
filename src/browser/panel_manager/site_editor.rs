@@ -7,7 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::editor::{cancel_button, error_text, field_label, heading, popup_button, popup_row};
+use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
 use crate::browser::controls::well;
 use crate::browser::style::{self, scaled_px};
@@ -274,7 +274,8 @@ fn choice_row(id: impl Into<ElementId>, label: String, selected: bool) -> Statef
         .border_1()
         .border_color(style::accent())
         .when(selected, |mark| mark.bg(style::accent()));
-    popup_row(id, label.clone())
+    popup_button(id, "")
+        .aria_label(label.clone())
         .role(Role::RadioButton)
         .aria_toggled(selected.into())
         .flex()
@@ -285,7 +286,8 @@ fn choice_row(id: impl Into<ElementId>, label: String, selected: bool) -> Statef
 }
 
 fn check_row(id: &'static str, label: &'static str, checked: bool) -> Stateful<Div> {
-    popup_row(id, label)
+    popup_button(id, "")
+        .aria_label(label)
         .role(Role::CheckBox)
         .aria_toggled(checked.into())
         .flex()

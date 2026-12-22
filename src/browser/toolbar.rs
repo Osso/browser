@@ -57,6 +57,16 @@ struct Suggestion {
     target: SuggestionTarget,
 }
 
+impl Suggestion {
+    /// The title, or the address of a visit that has an empty title.
+    fn accessible_name(&self) -> String {
+        match &self.detail {
+            Some(detail) if self.title.is_empty() => detail.clone(),
+            _ => self.title.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SuggestionTarget {
     Url(String),
@@ -671,7 +681,7 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
     let frame = div()
         .id(("address-suggestion", index))
         .role(Role::ListBoxOption)
-        .aria_label(row.title.clone())
+        .aria_label(row.accessible_name())
         .aria_selected(selected)
         .flex()
         .items_center()

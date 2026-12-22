@@ -266,7 +266,7 @@ impl Browser {
             div()
                 .id(("group-child", id as usize))
                 .role(Role::Link)
-                .aria_label(tab.display_title().clone())
+                .aria_label(tab.accessible_name())
                 .px_3()
                 .py_2()
                 .rounded(px(style::RADIUS))

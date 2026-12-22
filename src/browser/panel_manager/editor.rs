@@ -662,20 +662,16 @@ pub(super) fn popup_button(
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let label = label.into();
-    popup_row(id, label.clone()).child(label)
-}
-
-/// The face of `popup_button` for a caller that draws its own content; `label` only names it.
-pub(super) fn popup_row(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .px_2()
         .py_1()
         .rounded(scaled_px(style::RADIUS))
         .cursor_pointer()
         .hover(|style| style.bg(style::hover_overlay()))
+        .child(label)
 }
 
 pub(super) fn heading(label: &'static str) -> Div {

@@ -457,6 +457,9 @@ impl Browser {
         .when(placement != ControlPlacement::Footer, |button| {
             self.bind_nav_drag(button, control_token(control).into(), label.into(), cx)
         });
+        let button = button.when_some(self.nav_control_action(control), |button, action| {
+            button.aria_label(action)
+        });
         #[cfg(feature = "bookmarks")]
         let button = button.when(control == NavControl::Bookmarks, |button| {
             self.bind_bookmarks_launcher(button, cx)
@@ -478,6 +481,16 @@ impl Browser {
                 this.apply_nav_control(control, window, cx);
                 cx.notify();
             }))
+    }
+
+    /// What a press does, for a control whose label describes only one of its actions.
+    fn nav_control_action(&self, control: NavControl) -> Option<&'static str> {
+        match control {
+            NavControl::Search => Some("Search the sidebar"),
+            NavControl::Remute if self.audible_tabs().is_empty() => Some("Unmute muted tabs"),
+            NavControl::Remute => Some("Mute audible tabs"),
+            _ => None,
+        }
     }
 
     fn nav_control_content(&self, control: NavControl) -> (&'static str, &'static [u8], bool) {
