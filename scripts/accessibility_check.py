@@ -220,7 +220,7 @@ def check_scrolled_tab(check: Check) -> None:
     check.seat.move(x, limit - 150)
     for _ in range(12):
         tabs = [e for e in check.elements() if e["role"] == "page tab" and e["name"].startswith(("Row", "Bravo"))]
-        cut = [e for e in tabs if 4 - e["height"] // 2 < limit - e["centre"][1] < e["height"] // 2 - 2]
+        cut = [e for e in tabs if 2 - e["height"] // 2 < limit - e["centre"][1] < e["height"] // 2 - 2]
         if cut:
             break
         check.seat.scroll(-1)
