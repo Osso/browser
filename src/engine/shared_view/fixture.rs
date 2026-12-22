@@ -4,6 +4,7 @@ use crate::engine::{
     failed_requests::FailedRequests,
     page_context_menu::tests::{fixture_view, wait_for_load},
 };
+use glib::object::ObjectExt as _;
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -36,6 +37,18 @@ fn serve() -> String {
 }
 
 async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<String, String> {
+    let command = match command {
+        SharedCommand::Click(target) => {
+            let point = page_input::find_click_point(view, origin, "click", &target).await?;
+            page_input::click(view, point, None).await?;
+            return Ok("clicked".into());
+        }
+        SharedCommand::Press(key) => {
+            page_input::press(view, &key, None).await?;
+            return Ok("pressed".into());
+        }
+        command => command,
+    };
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     execute(view, origin, command, tx);
     // Allow the full three-second actionability timeout plus the WebKit round trip.
@@ -317,17 +330,36 @@ async fn check_keys(view: &WebView, origin: &str) {
         "k,false,false,true,true",
         "Tab,false,true,false,false"
     ]);
-    // WebKit sends each key event after the page has handled the one before it.
-    let mut seen = json!(null);
-    for _ in 0..100 {
-        let text = issue(view, origin, Eval(read.into())).await.unwrap();
-        seen = serde_json::from_str(&text).unwrap();
-        if seen == expected {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(30)).await;
-    }
+    let text = issue(view, origin, Eval(read.into())).await.unwrap();
+    let seen: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(seen, expected);
+}
+
+/// A click returns after WebKit asked for the tabs it opens, and a busy page cannot hold it.
+async fn check_click_wait(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let setup = r#"
+        document.body.innerHTML = `<a id=link target=_blank href="/link">link</a>
+            <button id=script onclick="open('/one'); open('/two')">script</button>
+            <button id=busy onclick="for (const end = Date.now() + 2500; Date.now() < end;);">busy</button>`;
+        true
+    "#;
+    issue(view, origin, Eval(setup.into())).await.unwrap();
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    let create = view.connect_create(move |source, _| {
+        count.set(count.get() + 1);
+        WebView::builder().related_view(source).build()
+    });
+    for (target, opened) in [("#link", 1), ("#script", 2)] {
+        asked.set(0);
+        issue(view, origin, Click(target.into())).await.unwrap();
+        assert_eq!(asked.get(), opened, "{target}");
+    }
+    view.disconnect(create);
+    let started = std::time::Instant::now();
+    issue(view, origin, Click("#busy".into())).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 async fn check_full_screenshot(view: &WebView, origin: &str) {
@@ -505,6 +537,7 @@ fn shared_document_fixture() {
         check_screenshots(&view, &origin).await;
         check_fields(&view, &origin).await;
         check_keys(&view, &origin).await;
+        check_click_wait(&view, &origin).await;
         check_full_screenshot(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))

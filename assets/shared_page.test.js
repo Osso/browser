@@ -111,8 +111,15 @@ function makePage(options = {}) {
     return new Promise((resolve) => setTimeout(resolve, 0));
   };
 
+  const releaseListeners = [];
   const documentMock = {
     documentElement: { localName: "html" },
+    defaultView: {
+      addEventListener(type, listener) {
+        assert.equal(type, "pointerup");
+        releaseListeners.push(listener);
+      },
+    },
     body: { innerText: options.bodyText ?? "hello world" },
     readyState: options.readyState ?? "complete",
     querySelectorAll(selector) {
@@ -140,6 +147,9 @@ function makePage(options = {}) {
 
   const page = {
     document: documentMock,
+    releasePointer() {
+      for (const listener of releaseListeners.splice(0)) listener();
+    },
     bySelector,
     location: locationMock,
     stack,
@@ -175,6 +185,14 @@ function makePage(options = {}) {
     getComputedStyle,
     performance: { now: () => now },
     setTimeout: (fn, ms) => delay(ms).then(fn),
+    MessageChannel: class {
+      constructor() {
+        this.port1 = {};
+        this.port2 = {
+          postMessage: () => setImmediate(() => this.port1.onmessage()),
+        };
+      }
+    },
     Event: class {
       constructor(type, init = {}) {
         this.type = type;
@@ -394,6 +412,22 @@ test("click returns the stable centre rect for a unique visible enabled hit-test
   assert.deepEqual(await page.run("click", "#go"), rect());
   assert.equal(element.scrollCalls.length, 1);
   assert.deepEqual(page.timers, [50]);
+});
+
+test("click lets the browser wait until the page has handled the pointer release", async () => {
+  const element = new FakeElement({ rect: rect() });
+  const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });
+  await page.run("click", "#go");
+  const order = [];
+  const released = page.context.__browserPointerReleased.then(() =>
+    order.push("released"),
+  );
+  await new Promise(setImmediate);
+  assert.deepEqual(order, []);
+  page.releasePointer();
+  order.push("handlers");
+  await released;
+  assert.deepEqual(order, ["handlers", "released"]);
 });
 
 test("click accepts only a descendant at the top of the hit stack", async () => {

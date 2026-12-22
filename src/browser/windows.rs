@@ -214,6 +214,7 @@ impl Browser {
             Event::CloseRequested(tab)
             | Event::ControlledViewClosing(tab)
             | Event::Unloaded(tab)
+            | Event::CliClicked { tab, .. }
             | Event::Title { tab, .. }
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }

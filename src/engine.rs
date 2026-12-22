@@ -285,6 +285,13 @@ pub enum Event {
         opener: TabId,
         background_url: Option<String>,
     },
+    /// The page has handled a browser-cli click. Tabs that it opened have
+    /// `first_opened` or a later ID, and their `Opened` events come before this one.
+    CliClicked {
+        tab: TabId,
+        first_opened: TabId,
+        reply: mpsc::SyncSender<Result<String, String>>,
+    },
     #[cfg(feature = "containers")]
     ContainerChanged {
         tab: TabId,

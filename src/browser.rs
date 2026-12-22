@@ -190,6 +190,8 @@ struct TabState {
     can_forward: bool,
     login_eligible: bool,
     cli_owner: Option<String>,
+    /// The tab whose page opened this one.
+    opener: Option<TabId>,
     site_connection: crate::engine::site_connection::SiteConnection,
 }
 
@@ -545,6 +547,11 @@ impl Browser {
                 opener,
                 background_url,
             } => self.adopt_tab(tab, opener, background_url, window, cx),
+            Event::CliClicked {
+                tab,
+                first_opened,
+                reply,
+            } => drop(reply.send(self.cli_opened_tabs(tab, first_opened))),
             #[cfg(feature = "containers")]
             Event::ContainerChanged { tab, container } => {
                 self.update_session_container(tab, container, cx);
@@ -1074,6 +1081,7 @@ impl Browser {
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
+        self.update_tab(id, |tab| tab.opener = Some(opener));
         self.engine.send(Command::Attach {
             window: self.window_controls.id,
             tab: id,

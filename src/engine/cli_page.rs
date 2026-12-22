@@ -1,6 +1,8 @@
 //! Wake a background target without mapping its surface or changing the active tab.
 use super::{
-    ENPASS_WORLD, EngineState, LoginBinding, TabId, ViewPasskeyState, ViewPasskeys, shared_view,
+    ENPASS_WORLD, EngineState, EngineTab, Event, LoginBinding, TabId, ViewPasskeyState,
+    ViewPasskeys, send_event,
+    shared_view::{self, page_input},
 };
 use crate::{
     enpass,
@@ -11,7 +13,7 @@ use glib::object::ObjectExt as _;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
-    sync::mpsc::SyncSender,
+    sync::{atomic::Ordering, mpsc::SyncSender},
     time::{Duration, Instant},
 };
 use wpe_webkit::{WebView, WebViewExt as _};
@@ -134,8 +136,52 @@ impl EngineState {
             }
             return;
         }
-        dispatch_when_ready(&entry.web_view, &entry.passkeys, command, reply);
+        match command {
+            SharedCommand::Click(target) => self.click_when_ready(tab, entry, target, reply),
+            SharedCommand::Press(key) => press_when_ready(entry, key, reply),
+            command => dispatch_when_ready(&entry.web_view, &entry.passkeys, command, reply),
+        }
     }
+
+    /// Replies through the events, so that the window knows every tab the click opened.
+    fn click_when_ready(&self, tab: TabId, entry: &EngineTab, target: String, reply: CliReply) {
+        let ready = ready_document(&entry.web_view, &entry.passkeys);
+        let dialogs = entry.dialogs.clone();
+        let events = self.events.clone();
+        let tab_ids = self.tab_ids.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let clicked = async {
+                let (view, origin) = ready.await?;
+                let point = page_input::find_click_point(&view, &origin, "click", &target).await?;
+                let first_opened = tab_ids.load(Ordering::Relaxed);
+                page_input::click(&view, point, dialogs.as_deref()).await?;
+                Ok::<_, String>(first_opened)
+            };
+            match clicked.await {
+                Ok(first_opened) => send_event(
+                    &events,
+                    Event::CliClicked {
+                        tab,
+                        first_opened,
+                        reply,
+                    },
+                ),
+                Err(error) => drop(reply.send(Err(error))),
+            }
+        });
+    }
+}
+
+fn press_when_ready(entry: &EngineTab, key: String, reply: CliReply) {
+    let ready = ready_document(&entry.web_view, &entry.passkeys);
+    let dialogs = entry.dialogs.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let pressed = async {
+            let (view, _) = ready.await?;
+            page_input::press(&view, &key, dialogs.as_deref()).await
+        };
+        let _ = reply.send(pressed.await.map(|()| "✓ Pressed".into()));
+    });
 }
 
 pub(super) fn dispatch_when_ready(
@@ -144,26 +190,38 @@ pub(super) fn dispatch_when_ready(
     command: SharedCommand,
     reply: CliReply,
 ) {
+    let ready = ready_document(view, state);
+    glib::MainContext::default().spawn_local(async move {
+        match ready.await {
+            Ok((view, origin)) => shared_view::execute(&view, &origin, command, reply),
+            Err(error) => drop(reply.send(Err(error))),
+        }
+    });
+}
+
+/// Waits up to three seconds for a loaded web document, and returns its view and origin.
+fn ready_document(
+    view: &WebView,
+    state: &super::ViewPasskeyState,
+) -> impl Future<Output = Result<(WebView, String), String>> + 'static {
     let web_view = view.downgrade();
     let document = Rc::downgrade(state);
-    glib::MainContext::default().spawn_local(async move {
+    async move {
         let deadline = Instant::now() + Duration::from_secs(3);
         while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
             if !view.is_loading()
                 && state.borrow().document_id.is_some()
-                && let Some(url) = view.uri().and_then(|uri| url::Url::parse(&uri).ok())
-                && matches!(url.scheme(), "http" | "https")
+                && let Some(origin) = view.uri().as_deref().and_then(shared_view::origin)
             {
-                shared_view::execute(&view, &url.origin().ascii_serialization(), command, reply);
-                return;
+                return Ok((view, origin));
             }
             if Instant::now() >= deadline {
                 break;
             }
             glib::timeout_future(Duration::from_millis(40)).await;
         }
-        let _ = reply.send(Err("target document is not ready".into()));
-    });
+        Err("target document is not ready".into())
+    }
 }
 
 fn start_agent_fill(

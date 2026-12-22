@@ -3,7 +3,10 @@ use super::{App, BrowserWindow, windows};
 use crate::engine::TabId;
 use crate::shared_tab::{self, SharedCommand, SharedListener};
 use futures::{StreamExt as _, channel::mpsc};
-use std::sync::mpsc::SyncSender;
+use std::sync::{LazyLock, mpsc::SyncSender};
+
+/// Tab IDs repeat after a restart; this identifies the process that gave them.
+pub(crate) static INSTANCE: LazyLock<String> = LazyLock::new(|| glib::uuid_string_random().into());
 
 pub(crate) fn listen(cx: &mut App) -> anyhow::Result<SharedListener> {
     let (sender, mut receiver) = mpsc::unbounded();
@@ -12,14 +15,13 @@ pub(crate) fn listen(cx: &mut App) -> anyhow::Result<SharedListener> {
             .unbounded_send((tab, instance, command, reply))
             .map_err(|_| "browser closed".to_string())
     })?;
-    let instance = glib::uuid_string_random().to_string();
     cx.spawn(async move |cx| {
         while let Some((id, expected, command, reply)) = receiver.next().await {
-            if expected.as_ref().is_some_and(|s| s != &instance) {
+            if expected.as_ref().is_some_and(|s| *s != *INSTANCE) {
                 let _ = reply.send(Err("session tab no longer exists".into()));
                 continue;
             }
-            cx.update(|cx| dispatch(id, command, reply, &instance, cx));
+            cx.update(|cx| dispatch(id, command, reply, cx));
         }
     })
     .detach();
@@ -30,7 +32,6 @@ fn dispatch(
     id: TabId,
     command: SharedCommand,
     reply: SyncSender<Result<String, String>>,
-    instance: &str,
     cx: &mut App,
 ) {
     let regular = windows(cx).into_iter().filter(|w| !w.is_private());
@@ -41,7 +42,7 @@ fn dispatch(
         };
         let opened = owner
             .update(cx, |browser, window, cx| {
-                browser.open_cli_tab(new, instance, window, cx)
+                browser.open_cli_tab(new, window, cx)
             })
             .unwrap_or_else(|_| Err("browser window closed".into()));
         let _ = reply.send(opened);
@@ -50,7 +51,7 @@ fn dispatch(
     if matches!(command, SharedCommand::List) {
         let rows = regular
             .filter_map(|w| w.entity())
-            .flat_map(|entity| entity.read(cx).cli_rows(instance))
+            .flat_map(|entity| entity.read(cx).cli_rows())
             .collect::<Vec<_>>();
         let _ = reply
             .send(serde_json::to_string(&rows).map_err(|_| "cannot encode tab list".to_owned()));

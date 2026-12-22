@@ -518,6 +518,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "html",
         "eval",
         "click",
+        "click_opened",
         "select",
         "check",
         "uncheck",

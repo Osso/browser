@@ -1,6 +1,7 @@
 //! The shared browser-cli socket reaches only tabs in the fixed Agent panel.
 
 use super::{Browser, Command, Context, TabId, Window};
+use crate::browser_app::cli_targets::INSTANCE;
 use crate::shared_tab::{CliNewTab, SharedCommand};
 use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
@@ -25,33 +26,55 @@ impl Browser {
         !self.private && self.tabs.contains_key(&id) && self.is_agent_tab(id)
     }
 
-    pub(crate) fn cli_rows(&self, instance: &str) -> Vec<serde_json::Value> {
+    pub(crate) fn cli_rows(&self) -> Vec<serde_json::Value> {
         let Some(agent) = self.agent_panel().filter(|_| !self.private) else {
             return Vec::new();
         };
         self.tree
             .session_nodes()
             .filter(|node| node.panel == agent)
-            .filter_map(|node| self.cli_row(node.id, instance))
+            .filter_map(|node| self.cli_row(node.id))
             .collect()
     }
 
-    fn cli_row(&self, id: TabId, instance: &str) -> Option<serde_json::Value> {
+    fn cli_row(&self, id: TabId) -> Option<serde_json::Value> {
         let tab = self.tabs.get(&id)?;
         Some(serde_json::json!({
             "id": id,
             "title": tab.title.as_ref(),
             "url": tab.url,
             "loaded": !self.is_unloaded(id),
-            "instance": instance,
+            "instance": *INSTANCE,
+            "opener": tab.opener.filter(|&opener| self.has_cli_tab(opener)),
         }))
+    }
+
+    /// The reply to a click in `opener`: rows of the tabs it opened, `first_opened` and later.
+    pub(super) fn cli_opened_tabs(
+        &self,
+        opener: TabId,
+        first_opened: TabId,
+    ) -> Result<String, String> {
+        let mut opened = self
+            .tabs
+            .iter()
+            .filter(|&(&id, tab)| {
+                id >= first_opened && tab.opener == Some(opener) && self.has_cli_tab(id)
+            })
+            .map(|(&id, _)| id)
+            .collect::<Vec<_>>();
+        opened.sort_unstable();
+        let rows = opened
+            .into_iter()
+            .filter_map(|id| self.cli_row(id))
+            .collect::<Vec<_>>();
+        Ok(serde_json::json!({ "opened": rows }).to_string())
     }
 
     /// Opens a background tab at the end of the Agent panel, optionally loading `url`.
     pub(crate) fn open_cli_tab(
         &mut self,
         CliNewTab { url, session }: CliNewTab,
-        instance: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
@@ -70,7 +93,7 @@ impl Browser {
         }
         self.session_changed(cx);
         cx.notify();
-        let row = self.cli_row(id, instance).ok_or("the new tab closed")?;
+        let row = self.cli_row(id).ok_or("the new tab closed")?;
         serde_json::to_string(&row).map_err(|_| "cannot encode the new tab".into())
     }
 

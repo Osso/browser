@@ -4,11 +4,12 @@ use std::sync::mpsc::SyncSender;
 
 use base64::Engine as _;
 use url::Url;
-use wpe_platform::{DisplayExt as _, Event, EventType, InputSource, Modifiers, ViewExt as _};
+use wpe_platform::{Modifiers, ViewExt as _};
 use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
+pub(super) mod page_input;
 mod pixels;
 
 pub(super) mod upload;
@@ -118,7 +119,7 @@ pub(super) fn execute(
         SharedCommand::RuntimeExceptions => {
             read_runtime(web_view, "globalThis.__browserRuntime('exceptions')", reply)
         }
-        SharedCommand::Press(key) => send_key(web_view, &key, &reply),
+        SharedCommand::Hover(target) => hover(web_view, &committed, target, reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
         SharedCommand::ScreenshotFull => capture_document(web_view, &committed, reply),
         SharedCommand::ScreenshotElement(target) => {
@@ -147,8 +148,6 @@ fn execute_script(
         SharedCommand::Attr(selector, name) => ("attr", selector, name),
         SharedCommand::Html(selector) => ("html", selector, String::new()),
         SharedCommand::WaitState(target, kind) => ("wait_state", target, kind),
-        SharedCommand::Click(selector) => ("click", selector, String::new()),
-        SharedCommand::Hover(selector) => ("hover", selector, String::new()),
         SharedCommand::Check(selector, checked) => ("check", selector, checked.to_string()),
         SharedCommand::Select(selector, value) => ("select", selector, value),
         SharedCommand::Scroll(selector, x, y) => {
@@ -159,39 +158,62 @@ fn execute_script(
         _ => return answer(&reply, Err("unsupported page operation".into())),
     };
 
+    let view = web_view.clone();
+    let committed = committed.to_owned();
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let result = run_page_operation(&view, &committed, operation, &target, &value)
+            .await
+            .and_then(|value| page_result(operation, &value));
+        answer(&reply, result);
+    });
+}
+
+/// Runs one operation of `shared_page.js` and returns its value, or its error.
+async fn run_page_operation(
+    view: &WebView,
+    allowed: &str,
+    operation: &str,
+    target: &str,
+    value: &str,
+) -> Result<serde_json::Value, String> {
     let args = glib::VariantDict::new(None);
-    args.insert("allowed", committed);
+    args.insert("allowed", allowed);
     args.insert("operation", operation);
-    args.insert("target", target.as_str());
-    args.insert("value", value.as_str());
+    args.insert("target", target);
+    args.insert("value", value);
     // Keep user scripts separate from the globals used by fixed page operations.
     let world = if operation == "eval" {
         EVAL_WORLD
     } else {
         WORLD
     };
-    let pending = web_view.call_async_javascript_function_future(
-        PAGE_OPERATION,
-        Some(&args.end()),
-        Some(world),
-        None,
-    );
-    let view = web_view.wpe_view();
-    let zoom = web_view.zoom_level();
+    let json = view
+        .call_async_javascript_function_future(PAGE_OPERATION, Some(&args.end()), Some(world), None)
+        .await
+        .map_err(|error| page_operation_error(operation, &error))?
+        .to_json(0)
+        .ok_or("shared page returned no result")?;
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|_| "shared page returned an invalid result")?;
+    match value.get("error").and_then(serde_json::Value::as_str) {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(value),
+    }
+}
+
+fn hover(
+    view: &WebView,
+    committed: &str,
+    target: String,
+    reply: SyncSender<Result<String, String>>,
+) {
+    let view = view.clone();
+    let committed = committed.to_owned();
     glib::MainContext::ref_thread_default().spawn_local(async move {
-        let result = pending
+        let result = page_input::find_click_point(&view, &committed, "hover", &target)
             .await
-            .map_err(|error| page_operation_error(operation, &error))
-            .and_then(|value| {
-                value
-                    .to_json(0)
-                    .ok_or_else(|| "shared page returned no result".to_owned())
-            })
-            .and_then(|json| {
-                serde_json::from_str::<serde_json::Value>(json.as_str())
-                    .map_err(|_| "shared page returned an invalid result".to_owned())
-            })
-            .and_then(|value| page_result(operation, value, view.as_ref(), zoom));
+            .and_then(|point| page_input::hover(&view, &point))
+            .map(|_| "ok".to_owned());
         answer(&reply, result);
     });
 }
@@ -202,32 +224,8 @@ fn page_operation_error(operation: &str, error: &glib::Error) -> String {
     format!("shared page operation failed: {operation}: {error}")
 }
 
-fn page_result(
-    operation: &str,
-    value: serde_json::Value,
-    view: Option<&wpe_platform::View>,
-    zoom: f64,
-) -> Result<String, String> {
-    if let Some(error) = value.get("error").and_then(serde_json::Value::as_str) {
-        return Err(error.to_owned());
-    }
+fn page_result(operation: &str, value: &serde_json::Value) -> Result<String, String> {
     match operation {
-        "click" | "hover" => {
-            let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;
-            let rect: ClickRect = serde_json::from_value(value)
-                .map_err(|_| "click target rectangle is invalid".to_owned())?;
-            let (x, y) = click_point(rect, zoom)?;
-            super::dispatch_input(
-                view,
-                crate::input::PageInput::PointerMove { x, y, modifiers: 0 },
-            );
-            if operation == "hover" {
-                Ok("ok".into())
-            } else {
-                dispatch_click(view, x, y);
-                Ok("✓ Clicked".into())
-            }
-        }
         "fill" => Ok("✓ Filled".into()),
         "type" => Ok("✓ Typed".into()),
         _ => value
@@ -235,81 +233,6 @@ fn page_result(
             .map(str::to_owned)
             .ok_or_else(|| "shared page returned a non-string result".to_owned()),
     }
-}
-
-#[derive(serde::Deserialize)]
-struct ClickRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-fn click_point(rect: ClickRect, zoom: f64) -> Result<(f64, f64), String> {
-    if ![rect.x, rect.y, rect.width, rect.height, zoom]
-        .into_iter()
-        .all(f64::is_finite)
-    {
-        return Err("click target rectangle is invalid".into());
-    }
-    if rect.width <= 0.0 || rect.height <= 0.0 || zoom <= 0.0 {
-        return Err("Click target is not visible".into());
-    }
-    Ok((
-        (rect.x + rect.width / 2.0) * zoom,
-        (rect.y + rect.height / 2.0) * zoom,
-    ))
-}
-
-fn dispatch_click(view: &wpe_platform::View, x: f64, y: f64) {
-    use wpe_platform::ViewExt as _;
-    for (event_type, modifiers, count) in [
-        (EventType::PointerDown, Modifiers::POINTER_BUTTON1, 1),
-        (EventType::PointerUp, Modifiers::empty(), 0),
-    ] {
-        let event = Event::pointer_button_new(
-            event_type,
-            view,
-            InputSource::Mouse,
-            0,
-            modifiers,
-            1,
-            x,
-            y,
-            count,
-        );
-        view.event(&event);
-    }
-}
-
-fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, String>>) {
-    let Some(view) = web_view.wpe_view() else {
-        return answer(reply, Err("WPE page view is unavailable".into()));
-    };
-    let Some(KeyPress { modifiers, keyval }) = parse_key_press(key) else {
-        return answer(reply, Err("unsupported key".into()));
-    };
-    let display = match view.display() {
-        Some(display) => display,
-        None => return answer(reply, Err("WPE display is unavailable".into())),
-    };
-    let keycode = display
-        .keymap()
-        .map(|keymap| super::keycode_for_keyval(&keymap, keyval))
-        .unwrap_or_default();
-    for event_type in [EventType::KeyboardKeyDown, EventType::KeyboardKeyUp] {
-        let event = Event::keyboard_new(
-            event_type,
-            &view,
-            InputSource::Keyboard,
-            0,
-            modifiers,
-            keycode,
-            keyval,
-        );
-        view.event(&event);
-    }
-    answer(reply, Ok("✓ Pressed".into()));
 }
 
 #[derive(Debug, PartialEq)]
@@ -570,13 +493,13 @@ mod fixture;
 #[cfg(test)]
 mod tests {
     use super::{
-        ClickRect, KeyPress, Modifiers, click_point, covers, keyval, origin, page_operation_error,
-        page_result, parse_key_press,
+        KeyPress, Modifiers, covers, keyval, origin, page_operation_error, page_result,
+        parse_key_press,
     };
 
     #[test]
     fn page_results_confirm_edits_and_return_only_string_reads() {
-        let result = |operation, value| page_result(operation, value, None, 1.0);
+        let result = |operation, value| page_result(operation, &value);
         // The page script returns `true` after it fills or types.
         assert_eq!(result("fill", serde_json::json!(true)).unwrap(), "✓ Filled");
         assert_eq!(result("type", serde_json::json!(true)).unwrap(), "✓ Typed");
@@ -587,10 +510,6 @@ mod tests {
         assert_eq!(
             result("text", serde_json::json!(true)).unwrap_err(),
             "shared page returned a non-string result"
-        );
-        assert_eq!(
-            result("click", serde_json::json!({})).unwrap_err(),
-            "WPE page view is unavailable"
         );
     }
 
@@ -626,50 +545,6 @@ mod tests {
         );
         assert_eq!(origin("file:///tmp/page"), None);
         assert_eq!(origin("ws://example.test/socket"), None);
-    }
-
-    #[test]
-    fn click_uses_css_center_in_wpe_logical_pixels_at_page_zoom() {
-        assert_eq!(
-            click_point(
-                ClickRect {
-                    x: 10.0,
-                    y: 20.0,
-                    width: 40.0,
-                    height: 20.0
-                },
-                1.25
-            )
-            .unwrap(),
-            (37.5, 37.5)
-        );
-        assert!(
-            click_point(
-                ClickRect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 0.0,
-                    height: 2.0
-                },
-                1.0
-            )
-            .is_err()
-        );
-        let error = |x: f64, height: f64, zoom: f64| {
-            let rect = ClickRect {
-                x,
-                y: 0.0,
-                width: 2.0,
-                height,
-            };
-            click_point(rect, zoom).unwrap_err()
-        };
-        assert_eq!(
-            error(f64::NAN, 2.0, 1.0),
-            "click target rectangle is invalid"
-        );
-        assert_eq!(error(0.0, 0.0, 1.0), "Click target is not visible");
-        assert_eq!(error(0.0, 2.0, 0.0), "Click target is not visible");
     }
 
     #[test]

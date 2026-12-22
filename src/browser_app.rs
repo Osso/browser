@@ -15,7 +15,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::session::WindowSession;
 use crate::{Profile, browser_window_options, exit, page};
 
-mod cli_targets;
+pub(crate) mod cli_targets;
 mod session_store;
 pub(crate) use session_store::schedule_session_write;
 
@@ -363,6 +363,8 @@ fn route_event(open: &[BrowserWindow], event: Event, cx: &mut App) {
     }
     match event {
         Event::Opened { tab, .. } => close_orphan(tab, cx),
+        // The click closed its own tab.
+        Event::CliClicked { reply, .. } => drop(reply.send(Ok(r#"{"opened":[]}"#.into()))),
         #[cfg(any(feature = "bookmarks", feature = "history"))]
         Event::BookmarkIcon { url, png } => {
             for window in open {

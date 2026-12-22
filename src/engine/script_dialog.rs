@@ -45,9 +45,19 @@ pub(super) struct Dialogs {
     events: UnboundedSender<Event>,
     origin: RefCell<Option<String>>,
     pending: RefCell<Option<Pending>>,
+    waiting: RefCell<Vec<oneshot::Sender<()>>>,
 }
 
 impl Dialogs {
+    /// Resolves when the page asks for its next dialog, which suspends its scripts.
+    pub(super) fn next_shown(&self) -> oneshot::Receiver<()> {
+        let (shown, next) = oneshot::channel();
+        let mut waiting = self.waiting.borrow_mut();
+        waiting.retain(|earlier| !earlier.is_canceled());
+        waiting.push(shown);
+        next
+    }
+
     pub(super) fn connect(
         tab: TabId,
         web: &WebView,
@@ -64,6 +74,7 @@ impl Dialogs {
             events: events.clone(),
             origin: RefCell::default(),
             pending: RefCell::default(),
+            waiting: RefCell::default(),
         });
         let navigation = dialogs.clone();
         web.connect_load_changed(move |web, event| match event {
@@ -99,6 +110,7 @@ impl Dialogs {
     }
 
     fn show(self: &Rc<Self>, dialog: &ScriptDialog) {
+        self.waiting.take();
         let Some(origin) = self.origin.borrow().clone() else {
             return;
         };

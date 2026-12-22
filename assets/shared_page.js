@@ -126,11 +126,28 @@ const retryTransient = async () => {
   return fail(`${operation} timed out: ${result.error}`);
 };
 
+// The message arrives after the pointerup, mouseup and click handlers and the
+// default action. Unlike a timer, it is not throttled in a background tab.
+const pointerRelease = (element) =>
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => resolve();
+    element.ownerDocument.defaultView.addEventListener(
+      "pointerup",
+      () => port2.postMessage(null),
+      { capture: true, once: true },
+    );
+  });
+
 const performAction = async (operation, target, value) => {
   const result = await actionableTarget(target);
   if (result.error) return result;
   const el = result.element;
-  if (operation === "click" || operation === "hover") return result.rect;
+  if (operation === "click") {
+    globalThis.__browserPointerReleased = pointerRelease(el);
+    return result.rect;
+  }
+  if (operation === "hover") return result.rect;
   if (operation === "select") {
     if (el.localName !== "select") return fail("invalid argument");
     const option = [...el.options].find((item) => item.value === value);
