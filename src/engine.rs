@@ -953,14 +953,15 @@ fn connect_enpass(
     let documents = router.clone();
     connect_passkey_messages(web_view, router, events.clone());
     let events = events.clone();
-    let displayed = RefCell::new(None);
+    // Set once a document is displayed. Its login origin is `None` on plain HTTP pages.
+    let displayed: RefCell<Option<Option<String>>> = RefCell::default();
     web_view.connect_load_changed(move |view, event| {
         use wpe_webkit::LoadEvent;
         match event {
             LoadEvent::Started => navigation.borrow_mut().invalidate_document(&documents),
             LoadEvent::Committed => {
                 let origin = view.uri().as_deref().and_then(enpass::origin_of);
-                displayed.replace(origin.clone());
+                displayed.replace(Some(origin.clone()));
                 bind_passkey_document(tab, view, &navigation, &documents, origin);
             }
             // A download, a 204 or a stopped load ends without a commit and keeps the old document.
@@ -968,7 +969,7 @@ fn connect_enpass(
                 let Some(origin) = displayed.borrow().clone() else {
                     return;
                 };
-                bind_passkey_document(tab, view, &navigation, &documents, Some(origin));
+                bind_passkey_document(tab, view, &navigation, &documents, origin);
             }
             _ => return,
         }

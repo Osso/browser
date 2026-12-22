@@ -496,26 +496,28 @@ async fn attach_during_same_url_reload() {
 async fn keep_document_after_uncommitted_load() {
     use crate::engine::{cli_page, connect_enpass, downloads, script_dialog::Dialogs, unbounded};
     use crate::shared_tab::DialogAction;
-    let origin = downloads::tests::serve();
-    let elsewhere = origin.replace("127.0.0.1", "localhost");
+    let plain = downloads::tests::serve();
+    // Enpass accepts HTTP only on localhost.
+    let login = plain.replace("127.0.0.1", "localhost");
     let view = fixture_view();
     let (events, _rx) = unbounded();
     let router = crate::engine::PasskeyRouter::default();
     let state = connect_enpass(1, &view, &router, &events, false);
     let dialogs = Dialogs::connect(1, &view, &events, true, false).unwrap();
     // Without a displayed document there is nothing to bind.
-    wait_for_load(&view, || view.load_uri(&format!("{origin}/no-content"))).await;
+    wait_for_load(&view, || view.load_uri(&format!("{plain}/no-content"))).await;
     assert!(state.borrow().document_id.is_none());
-    wait_for_load(&view, || view.load_uri(&format!("{origin}/file"))).await;
-    for (target, stop) in [
-        ("/attachment", false),
-        ("/no-content", false),
-        ("/slow", true),
+    for (origin, elsewhere, login_origin, target) in [
+        (&plain, &login, None, "/attachment"),
+        (&login, &plain, Some(&login), "/attachment"),
+        (&login, &plain, Some(&login), "/no-content"),
+        (&login, &plain, Some(&login), "/slow"),
     ] {
+        wait_for_load(&view, || view.load_uri(&format!("{origin}/file"))).await;
         let old = state.borrow().document_id.clone().unwrap();
         wait_for_load(&view, || {
             view.load_uri(&format!("{elsewhere}{target}"));
-            if stop {
+            if target == "/slow" {
                 let view = view.clone();
                 glib::timeout_add_local_once(Duration::from_millis(200), move || {
                     view.stop_loading();
@@ -527,7 +529,7 @@ async fn keep_document_after_uncommitted_load() {
             let state = state.borrow();
             let bound = state.document_id.as_ref().unwrap();
             assert_ne!(bound, &old, "{target}");
-            assert_eq!(state.committed_origin.as_ref(), Some(&origin), "{target}");
+            assert_eq!(state.committed_origin.as_ref(), login_origin, "{target}");
             assert!(router.borrow().keys().eq([bound]), "{target}");
         }
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -545,7 +547,7 @@ async fn keep_document_after_uncommitted_load() {
         dialogs.cancel();
     }
     // While a load can still commit, no command may reach the old document.
-    view.load_uri(&format!("{origin}/slow"));
+    view.load_uri(&format!("{login}/slow"));
     glib::timeout_future(Duration::from_millis(200)).await;
     assert!(state.borrow().document_id.is_none());
 }
