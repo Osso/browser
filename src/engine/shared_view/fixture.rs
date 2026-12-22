@@ -241,10 +241,10 @@ async fn check_fields(view: &WebView, origin: &str) {
                 <template><input type=password value=synthetic></template></div>
             <input id=range type=range min=0 max=1 step=0.1 value=0.4>`;
         document.querySelector('#name').value = 'live';
-        const seen = [], range = document.querySelector('#range');
+        const seen = document.body.dataset, range = document.querySelector('#range');
+        seen.events = '';
         for (const type of ['input', 'change'])
-            range.addEventListener(type, () => seen.push(type + range.value));
-        globalThis.seen = seen;
+            range.addEventListener(type, () => seen.events += type + range.value + ' ');
         true
     "#;
     issue(view, origin, Eval(setup.into())).await.unwrap();
@@ -266,10 +266,13 @@ async fn check_fields(view: &WebView, origin: &str) {
         (range("high"), Err("invalid argument")),
         (range(""), Err("invalid argument")),
         (range("0x1"), Err("invalid argument")),
-        (Eval("seen.length".into()), Ok("0")),
+        (Eval("document.body.dataset.events".into()), Ok("\"\"")),
         (range("0.3"), Ok("✓ Filled")),
         (FieldValue(target("#range")), Ok("0.3")),
-        (Eval("seen.join()".into()), Ok("\"input0.3,change0.3\"")),
+        (
+            Eval("document.body.dataset.events".into()),
+            Ok("\"input0.3 change0.3 \""),
+        ),
     ] {
         let label = format!("{command:?}, expected {expected:?}");
         let result = issue(view, origin, command).await;
@@ -288,9 +291,11 @@ async fn check_keys(view: &WebView, origin: &str) {
     use SharedCommand::*;
     let setup = r#"
         document.body.innerHTML = '<input id=first><input id=second value=old>';
-        globalThis.keys = [];
-        document.addEventListener('keydown', e => keys.push(
-            [e.key, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey].map(String).join()));
+        const keys = [];
+        document.addEventListener('keydown', e => {
+            keys.push([e.key, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey].join());
+            document.body.dataset.keys = JSON.stringify(keys);
+        });
         document.querySelector('#second').focus();
         true
     "#;
@@ -302,7 +307,7 @@ async fn check_keys(view: &WebView, origin: &str) {
         let error = issue(view, origin, Press(key.into())).await.unwrap_err();
         assert_eq!(error, "unsupported key");
     }
-    let read = "[document.querySelector('#second').value, document.activeElement.id, ...keys]";
+    let read = "[document.querySelector('#second').value, document.activeElement.id, ...JSON.parse(document.body.dataset.keys)]";
     let seen = issue(view, origin, Eval(read.into())).await.unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&seen).unwrap(),
