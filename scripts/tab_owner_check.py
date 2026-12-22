@@ -79,6 +79,13 @@ class Sessions:
             assert reply == {"ok": False, "error": "unknown tab"}, (command, reply)
 
 
+def check_tab_without_owner(sessions: Sessions, origin: str):
+    [blank] = sessions.rows("a")
+    sessions.call("a", "open", blank["id"], f"{origin}/user.html")
+    sessions.wait_title("b", blank["id"], "User")
+    print("PASS a tab without an owner is open to both sessions")
+
+
 def check_owned_tabs(sessions: Sessions, origin: str, shared: list[str]):
     one, two = (
         json.loads(sessions.call(session, "new", 0, f"{origin}/{page}.html"))
@@ -126,14 +133,14 @@ def check(out: Path, app: str, binary: Path):
         config = out / "config" / app
         config.mkdir(parents=True)
         shutil.copy2(out / "config/browser/signed-picker-pin.txt", config)
-    # The flat Agent build lists every tab. The tab from the command line has no owner.
+    # The flat Agent build also lists its first tab, which no session opened.
     shared = ["user"] if app == "browser-agent" else []
     with serve_fixtures(web) as server:
         origin = f"http://localhost:{server.server_port}"
-        with Seat(
-            [str(binary), f"{origin}/user.html"], out, renderer="pixman", scale=1
-        ) as seat:
+        with Seat([str(binary)], out, renderer="pixman", scale=1) as seat:
             sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
+            if shared:
+                check_tab_without_owner(sessions, origin)
             check_owned_tabs(sessions, origin, shared)
         with Seat([str(binary)], out, renderer="pixman", scale=1) as seat:
             sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
