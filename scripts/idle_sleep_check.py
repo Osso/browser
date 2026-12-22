@@ -22,7 +22,7 @@ IDLE_SECONDS = 60
 IDENTITY = "WORKVALUE"
 COOKIE = f"identity={IDENTITY}"
 ATLAS_RECEIPT = 4242
-CANONICAL_TARGET = Path("/syncthing/Sync/Projects/apps/browser/target")
+CANONICAL_TARGET = Path("/syncthing/Sync/Projects/desktop-apps/browser/target")
 WORKTREE_TARGET = Path("/home/osso/.worktrees/target-idle-sleep")
 
 
