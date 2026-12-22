@@ -1,6 +1,6 @@
 //! Browser's use of the shared gpui-widgets surfaces, and presses by accessibility clients.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, Textarea};
@@ -58,6 +58,12 @@ pub(super) fn sidebar_palette(appearance: &SidebarAppearance, surface: Rgba, cx:
     }
 }
 
+/// The control that an accessibility client presses now. It is not part of the control, because
+/// GPUI can draw the control again before it delivers the click.
+struct AccessiblePress(Option<ElementId>);
+
+impl Global for AccessiblePress {}
+
 /// What accessibility clients see and press of a control whose own area has other buttons, or
 /// takes no clicks while it is not shown. Put it after those buttons, so that it gets a click first.
 /// A press is a mouse click that only `listener` receives, so open popups see it as well. The
@@ -68,6 +74,7 @@ pub(super) fn accessible_control(
     name: impl Into<SharedString>,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let id = id.into();
     let hitbox = Rc::new(RefCell::new(None::<Hitbox>));
     let drawn = hitbox.clone();
     let track = canvas(
@@ -77,10 +84,9 @@ pub(super) fn accessible_control(
         |_, _, _, _| {},
     )
     .size_full();
-    let pressed = Rc::new(Cell::new(false));
-    let press = pressed.clone();
+    let pressed = id.clone();
     div()
-        .id(id)
+        .id(id.clone())
         .absolute()
         .role(role)
         .aria_label(name)
@@ -90,12 +96,15 @@ pub(super) fn accessible_control(
             let Some(position) = hitbox.and_then(|hitbox| reachable_point(&hitbox, window)) else {
                 return;
             };
-            press.set(true);
+            cx.set_global(AccessiblePress(Some(pressed.clone())));
             click_at(position, window, cx);
-            press.set(false);
+            cx.set_global(AccessiblePress(None));
         })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if pressed.take() {
+            let pressed = cx
+                .try_global::<AccessiblePress>()
+                .is_some_and(|press| press.0.as_ref() == Some(&id));
+            if pressed {
                 cx.stop_propagation();
                 listener(event, window, cx);
             }
@@ -103,11 +112,12 @@ pub(super) fn accessible_control(
 }
 
 /// A point where the pointer reaches `hitbox`, if nothing covers all of it. It looks at each row
-/// of the window, because GPUI can scroll a drawn list without telling the hitbox's owner.
+/// of device pixels in the window, because GPUI can scroll a drawn list without telling the hitbox's owner.
 fn reachable_point(hitbox: &Hitbox, window: &Window) -> Option<Point<Pixels>> {
-    let rows = f32::from(window.viewport_size().height) as usize;
+    let scale = window.scale_factor();
+    let rows = (f32::from(window.viewport_size().height) * scale) as usize;
     (0..rows)
-        .flat_map(|row| [0.5, 1. / 6., 5. / 6.].map(|x| (x, row as f32 + 0.5)))
+        .flat_map(|row| [0.5, 1. / 6., 5. / 6.].map(|x| (x, (row as f32 + 0.5) / scale)))
         .map(|(x, y)| point(hitbox.bounds.origin.x + hitbox.bounds.size.width * x, px(y)))
         .find(|position| hitbox.is_hovered_at(*position, window))
 }

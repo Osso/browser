@@ -267,6 +267,8 @@ def check_panels(check: Check) -> None:
 
 def check_press_closes_history(check: Check) -> None:
     content = PANELS["History subpanel"]
+    check.press("page tab", "Bravo")
+    check.wait_selected("Bravo is selected before History opens", "Bravo")
     check.press("button", "History subpanel")
     check.wait("the History subpanel is open", lambda: check.find(*content))
     check.press("page tab", "Alpha")
