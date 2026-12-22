@@ -9,12 +9,15 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::Button;
+use gpui_widgets::{Button, SettingsPage, SettingsPanel, ShortcutsPage};
 
 use super::style::{self, scaled_px};
 use crate::browser::controls::{Well, well};
+use crate::browser::shortcut_table::SavedShortcutsProblem;
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
+#[path = "config_appearance.rs"]
+mod appearance;
 #[path = "config_certificates.rs"]
 mod certificates;
 #[path = "config_storage.rs"]
@@ -71,6 +74,10 @@ pub struct ConfigPage {
     #[cfg(feature = "panels")]
     pin_text: Entity<TextareaState>,
     menu_editor: Option<MenuEditor>,
+    shortcuts: Entity<ShortcutsPage>,
+    shortcuts_scroll: ScrollHandle,
+    /// The room for the page beside the sidebar, or nothing while another page is shown.
+    width: Option<Pixels>,
     focus: FocusHandle,
     modified_only: bool,
     edit: Option<Edit>,
@@ -102,9 +109,7 @@ fn parse_value(kind: PrefKind, text: &str) -> Result<PrefValue, String> {
         PrefKind::Choice(choices) if !choices.contains(&text) => {
             Err(format!("Choose one of: {}.", choices.join(", ")))
         }
-        PrefKind::Choice(_) | PrefKind::String | PrefKind::Shortcut => {
-            Ok(PrefValue::Str(text.to_owned()))
-        }
+        PrefKind::Choice(_) | PrefKind::String => Ok(PrefValue::Str(text.to_owned())),
     }
 }
 
@@ -116,6 +121,9 @@ impl ConfigPage {
         let multiline_editor =
             cx.new(|cx| TextareaState::new(window, cx).rows(4).submit_on_enter(true));
         let utilities = ConfigUtilities::new(window, cx);
+        let shortcuts_scroll = ScrollHandle::new();
+        let shortcuts = cx.new(ShortcutsPage::new);
+        shortcuts.update(cx, |page, _| page.track_scroll(&shortcuts_scroll));
         let subscriptions = vec![
             utilities.observe_text(window, cx),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -136,12 +144,28 @@ impl ConfigPage {
             #[cfg(feature = "panels")]
             pin_text: cx.new(|cx| TextareaState::new(window, cx).rows(2)),
             menu_editor: None,
+            shortcuts,
+            shortcuts_scroll,
+            width: None,
             focus: cx.focus_handle(),
             modified_only: false,
             edit: None,
             errors: HashMap::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Tells the page how wide it is drawn, or that it is not drawn: a key being recorded
+    /// would otherwise take the keys meant for another page.
+    pub fn place(&mut self, width: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.width.is_some() && width.is_none() {
+            self.clear_shortcut_question(cx);
+        }
+        self.width = width;
+    }
+
+    fn clear_shortcut_question(&self, cx: &mut Context<Self>) {
+        self.shortcuts.update(cx, |page, cx| page.clear(cx));
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -163,6 +187,12 @@ impl ConfigPage {
         if self.menu_editor.take().is_some() {
             self.focus(window, cx);
             cx.notify();
+            return;
+        }
+        if self
+            .shortcuts
+            .update(cx, |page, cx| page.cancel_question(window, cx))
+        {
             return;
         }
         let Some(edit) = self.edit.take() else {
@@ -217,6 +247,17 @@ impl ConfigPage {
         self.finish_change(name, result, window, cx);
     }
 
+    fn set(
+        &mut self,
+        name: &'static str,
+        value: PrefValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.prefs.borrow_mut().set(name, value);
+        self.finish_change(name, result, window, cx);
+    }
+
     fn reset(&mut self, name: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let result = self.prefs.borrow_mut().reset(name);
         self.finish_change(name, result, window, cx);
@@ -261,19 +302,9 @@ impl ConfigPage {
                     }),
             )
             .when_some(self.errors.get(LOGIN_LABEL), |controls, error| {
-                controls.child(
-                    div()
-                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
-                        .child(error.clone()),
-                )
+                controls.child(error_text().child(error.clone()))
             })
-            .child(
-                h_flex()
-                    .justify_between()
-                    .gap_1()
-                    .child(self.render_modified_checkbox(cx))
-                    .child(self.render_utility_buttons(cx)),
-            )
+            .child(self.render_modified_checkbox(cx))
     }
 
     fn render_login_start(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -350,12 +381,7 @@ impl ConfigPage {
             })
             .child(self.render_row_cells(row, cx))
             .when_some(error, |row, error| {
-                row.child(
-                    div()
-                        .text_sm()
-                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
-                        .child(error),
-                )
+                row.child(error_text().text_sm().child(error))
             })
     }
 
@@ -378,12 +404,7 @@ impl ConfigPage {
     ) -> impl IntoElement {
         let cell = value_cell().font_weight(FontWeight::MEDIUM);
         let Some(edit) = active_edit else {
-            let value = if row.kind == PrefKind::Shortcut && row.value_text.is_empty() {
-                "Unbound".to_owned()
-            } else {
-                row.value_text.clone()
-            };
-            return cell.child(div().truncate().child(value));
+            return cell.child(div().truncate().child(row.value_text.clone()));
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
@@ -476,18 +497,11 @@ impl ConfigPage {
             })
     }
 
-    fn render_rows(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_rows(&self, cx: &mut Context<Self>) -> Div {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
-        let (shortcuts, preferences): (Vec<_>, Vec<_>) = rows
-            .into_iter()
-            .partition(|row| row.kind == PrefKind::Shortcut);
         v_flex()
-            .id("config-rows")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .when(preferences.is_empty() && shortcuts.is_empty(), |list| {
+            .when(rows.is_empty(), |list| {
                 list.child(
                     div()
                         .p_4()
@@ -495,21 +509,57 @@ impl ConfigPage {
                         .child("No matching preferences."),
                 )
             })
-            .children(preferences.into_iter().map(|row| self.render_row(row, cx)))
-            .when(!shortcuts.is_empty(), |list| list.child(shortcut_heading()))
-            .children(shortcuts.into_iter().map(|row| self.render_row(row, cx)))
+            .children(rows.into_iter().map(|row| self.render_row(row, cx)))
     }
 
-    fn render_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_table(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
-            .id("config-table")
-            .flex_1()
-            .min_h_0()
             .border_1()
             .border_color(style::indent_line())
             .child(render_header())
             .child(self.render_rows(cx))
     }
+
+    fn render_preferences(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_4()
+            .child(self.render_controls(cx))
+            .child(self.render_table(cx))
+    }
+
+    fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> SettingsPanel<Utility> {
+        let page = cx.entity();
+        let pages = Utility::PAGES.map(|(view, label)| SettingsPage::new(view, label));
+        let panel = SettingsPanel::new(
+            pages.into(),
+            self.utilities.view,
+            move |view, window, cx| {
+                page.update(cx, |page, cx| page.select_utility(view, window, cx));
+            },
+        );
+        let panel = match self.width {
+            Some(width) => panel.width(width),
+            None => panel,
+        };
+        match self.utilities.view {
+            Utility::Preferences => panel.child(self.render_preferences(cx)),
+            Utility::Appearance => panel.child(self.render_appearance(cx)),
+            Utility::Shortcuts => panel
+                .track_scroll(&self.shortcuts_scroll)
+                .children(
+                    cx.global::<SavedShortcutsProblem>()
+                        .0
+                        .clone()
+                        .map(|problem| error_text().child(problem)),
+                )
+                .child(self.shortcuts.clone()),
+            _ => panel.child(self.render_utility(window, cx)),
+        }
+    }
+}
+
+fn error_text() -> Div {
+    div().text_color(style::container_color(crate::colors::ContainerColor::Red))
 }
 
 fn observe_editor_submit<T: EventEmitter<InputEvent>>(
@@ -524,18 +574,6 @@ fn observe_editor_submit<T: EventEmitter<InputEvent>>(
             page.save_text(window, cx);
         }
     })
-}
-
-fn shortcut_heading() -> Div {
-    v_flex()
-        .px_3()
-        .py_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("Shortcuts"))
-        .child(
-            div()
-                .text_color(style::dim_fg())
-                .child("Enter a chord such as Alt+Shift+K. Clear the value to unbind it."),
-        )
 }
 
 fn config_input(state: &Entity<InputState>, label: &'static str, cx: &App) -> Well<Input> {
@@ -646,8 +684,6 @@ impl Render for ConfigPage {
             .id("config-page")
             .size_full()
             .min_w_0()
-            .p_4()
-            .gap_4()
             .bg(style::frame_bg())
             .text_color(style::toolbar_fg())
             .text_size(scaled_px(14.))
@@ -656,13 +692,9 @@ impl Render for ConfigPage {
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
             .map(|page| {
                 if let Some(editor) = &self.menu_editor {
-                    return page.child(editor.render(cx));
+                    return page.p_4().child(editor.render(cx));
                 }
-                page.child(self.render_controls(cx))
-                    .map(|page| match self.utilities.view {
-                        Utility::Preferences => page.child(self.render_table(cx)),
-                        _ => page.child(self.render_utility(window, cx)),
-                    })
+                page.child(self.render_panel(window, cx))
             })
     }
 }

@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) mod menu;
 mod mouse;
 mod shortcuts;
-pub(crate) use shortcuts::shortcut_for_event;
 
 #[cfg(feature = "panels")]
 use crate::panel_layout::Panel;
@@ -20,6 +19,7 @@ use crate::panel_layout::PanelLayout;
 use crate::panel_layout::{DEFAULT_NAV_LAYOUT, nav_items};
 #[cfg(feature = "panels")]
 use crate::tabs::PanelId;
+use gpui_widgets::shortcuts::Changes;
 
 #[cfg(feature = "panels")]
 const NAV_LAYOUT: &str = "sidebar.nav_layout";
@@ -33,13 +33,31 @@ pub enum PrefValue {
     Str(String),
 }
 
+impl PrefValue {
+    fn from_toml(value: &toml::Value) -> Option<Self> {
+        match value {
+            toml::Value::Boolean(value) => Some(Self::Bool(*value)),
+            toml::Value::Integer(value) => Some(Self::Int(*value)),
+            toml::Value::String(value) => Some(Self::Str(value.clone())),
+            _ => None,
+        }
+    }
+
+    fn to_toml(&self) -> toml::Value {
+        match self {
+            Self::Bool(value) => toml::Value::Boolean(*value),
+            Self::Int(value) => toml::Value::Integer(*value),
+            Self::Str(value) => toml::Value::String(value.clone()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefKind {
     Bool,
     Int { min: i64, max: i64 },
     Choice(&'static [&'static str]),
     String,
-    Shortcut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,6 +489,7 @@ pub struct Prefs {
     modified: BTreeMap<String, PrefValue>,
     defaults: BTreeMap<String, PrefValue>,
     panel_layout: PanelLayout,
+    shortcuts: Changes,
 }
 
 impl Prefs {
@@ -481,12 +500,13 @@ impl Prefs {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
-        let (modified, panel_layout) = parse_preferences(&contents, &path)?;
+        let (modified, panel_layout, shortcuts) = parse_preferences(&contents, &path)?;
         Ok(Self {
             path,
             modified,
             defaults: default_values(),
             panel_layout,
+            shortcuts,
         })
     }
 
@@ -541,15 +561,14 @@ impl Prefs {
 
     pub fn set(&mut self, name: &str, value: PrefValue) -> Result<(), String> {
         let pref = find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
-        let value = normalize_value(pref, value)?;
+        validate_value(pref, &value)?;
         let mut modified = self.modified.clone();
         if value == pref.default.to_value() {
             modified.remove(name);
         } else {
             modified.insert(name.to_owned(), value);
         }
-        shortcuts::validate_bindings(&modified)?;
-        write_preferences(&self.path, &modified, &self.panel_layout)?;
+        write_preferences(&self.path, &modified, &self.panel_layout, &self.shortcuts)?;
         self.modified = modified;
         Ok(())
     }
@@ -558,8 +577,7 @@ impl Prefs {
         find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
         let mut modified = self.modified.clone();
         modified.remove(name);
-        shortcuts::validate_bindings(&modified)?;
-        write_preferences(&self.path, &modified, &self.panel_layout)?;
+        write_preferences(&self.path, &modified, &self.panel_layout, &self.shortcuts)?;
         self.modified = modified;
         Ok(())
     }
@@ -571,7 +589,7 @@ impl Prefs {
     #[cfg(feature = "panels")]
     pub fn save_panel_layout(&mut self, layout: PanelLayout) -> Result<(), String> {
         layout.validate()?;
-        write_preferences(&self.path, &self.modified, &layout)?;
+        write_preferences(&self.path, &self.modified, &layout, &self.shortcuts)?;
         self.panel_layout = layout;
         Ok(())
     }
@@ -587,7 +605,7 @@ impl Prefs {
         } else {
             values.insert(NAV_LAYOUT.into(), PrefValue::Str(tokens));
         }
-        write_preferences(&self.path, &values, &layout)?;
+        write_preferences(&self.path, &values, &layout, &self.shortcuts)?;
         self.panel_layout = layout;
         self.modified = values;
         Ok(())
@@ -618,7 +636,7 @@ impl Prefs {
                 values.remove(key);
             }
         }
-        write_preferences(&self.path, &values, &layout)?;
+        write_preferences(&self.path, &values, &layout, &self.shortcuts)?;
         self.modified = values;
         self.panel_layout = layout;
         Ok(())
@@ -649,7 +667,7 @@ impl Prefs {
         let mut layout = self.panel_layout.clone();
         layout.update(panel);
         layout.validate()?;
-        write_preferences(&self.path, &values, &layout)?;
+        write_preferences(&self.path, &values, &layout, &self.shortcuts)?;
         self.panel_layout = layout;
         self.modified = values;
         Ok(())
@@ -681,8 +699,15 @@ impl Prefs {
         rows
     }
 
-    pub fn command_for_chord(&self, chord: &str) -> Option<&'static str> {
-        shortcuts::command_for_chord(&self.modified, chord)
+    /// The keys the user changed, by action.
+    pub fn shortcuts(&self) -> &Changes {
+        &self.shortcuts
+    }
+
+    pub fn save_shortcuts(&mut self, shortcuts: Changes) -> Result<(), String> {
+        write_preferences(&self.path, &self.modified, &self.panel_layout, &shortcuts)?;
+        self.shortcuts = shortcuts;
+        Ok(())
     }
 
     fn default_value(&self, name: &str) -> &PrefValue {
@@ -710,7 +735,6 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
     let entries = PREFS
         .iter()
         .chain(mouse::ENTRIES)
-        .chain(shortcuts::ENTRIES)
         .chain(appearance::ENTRIES)
         .chain(tab_prefs::TAB_PREFS);
     #[cfg(feature = "bookmarks")]
@@ -728,7 +752,7 @@ fn default_values() -> BTreeMap<String, PrefValue> {
         .collect()
 }
 
-type ParsedPreferences = (BTreeMap<String, PrefValue>, PanelLayout);
+type ParsedPreferences = (BTreeMap<String, PrefValue>, PanelLayout, Changes);
 
 fn parse_preferences(contents: &str, path: &Path) -> Result<ParsedPreferences, String> {
     let mut table: toml::Table = contents
@@ -745,12 +769,19 @@ fn parse_preferences(contents: &str, path: &Path) -> Result<ParsedPreferences, S
         .map_err(|error| format!("parse {} {PANEL_LAYOUT}: {error}", path.display()))?;
     let mut flattened = BTreeMap::new();
     flatten_table(&table, "", &mut flattened);
-    let mut values = flattened
-        .into_iter()
-        .filter_map(|(name, raw)| load_value(&name, &raw))
-        .collect();
-    shortcuts::remove_binding_conflicts(&mut values);
-    Ok((values, layout))
+    let mut values = BTreeMap::new();
+    let mut changes = Changes::new();
+    for (name, raw) in flattened {
+        if let Some(id) = name.strip_prefix(shortcuts::PREFIX) {
+            match shortcuts::read_keys(&raw) {
+                Ok(keys) => drop(changes.insert(id.to_owned(), keys)),
+                Err(error) => log::warn!("invalid preference {name:?}: {error} Using default."),
+            }
+        } else if let Some((name, value)) = load_value(&name, &raw) {
+            values.insert(name, value);
+        }
+    }
+    Ok((values, layout, changes))
 }
 
 #[cfg(feature = "panels")]
@@ -786,34 +817,18 @@ fn load_value(name: &str, raw: &toml::Value) -> Option<(String, PrefValue)> {
         log::warn!("ignoring unknown preference key {name:?}");
         return None;
     };
-    let value = match raw {
-        toml::Value::Boolean(value) => PrefValue::Bool(*value),
-        toml::Value::Integer(value) => PrefValue::Int(*value),
-        toml::Value::String(value) => PrefValue::Str(value.clone()),
-        _ => {
-            log::warn!("invalid value type for preference {name:?}; using default");
-            return None;
-        }
+    let Some(value) = PrefValue::from_toml(raw) else {
+        log::warn!("invalid value type for preference {name:?}; using default");
+        return None;
     };
-    let value = match normalize_value(pref, value) {
-        Ok(value) => value,
-        Err(error) => {
-            log::warn!("invalid preference {name:?}: {error}; using default");
-            return None;
-        }
-    };
+    if let Err(error) = validate_value(pref, &value) {
+        log::warn!("invalid preference {name:?}: {error}; using default");
+        return None;
+    }
     if value == pref.default.to_value() {
         return None;
     }
     Some((name.to_owned(), value))
-}
-
-fn normalize_value(pref: &PrefEntry, value: PrefValue) -> Result<PrefValue, String> {
-    if let (PrefKind::Shortcut, PrefValue::Str(text)) = (pref.kind, &value) {
-        return shortcuts::normalize_chord(text).map(PrefValue::Str);
-    }
-    validate_value(pref, &value)?;
-    Ok(value)
 }
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
@@ -856,7 +871,6 @@ fn kind_label(kind: PrefKind) -> &'static str {
         PrefKind::Bool => "boolean",
         PrefKind::Int { .. } => "integer",
         PrefKind::Choice(_) | PrefKind::String => "string",
-        PrefKind::Shortcut => "shortcut",
     }
 }
 
@@ -874,13 +888,14 @@ fn write_preferences(
     path: &Path,
     values: &BTreeMap<String, PrefValue>,
     layout: &PanelLayout,
+    shortcuts: &Changes,
 ) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let contents = serialize_preferences(values, layout)?;
+    let contents = serialize_preferences(values, layout, shortcuts)?;
     let temp_path = temporary_path(path);
     write_and_replace(path, &temp_path, contents.as_bytes())
 }
@@ -888,15 +903,11 @@ fn write_preferences(
 fn serialize_preferences(
     values: &BTreeMap<String, PrefValue>,
     layout: &PanelLayout,
+    shortcuts: &Changes,
 ) -> Result<String, String> {
-    let mut table = toml::Table::new();
+    let mut table: toml::Table = shortcuts::write_keys(shortcuts).into_iter().collect();
     for (name, value) in values {
-        let raw = match value {
-            PrefValue::Bool(value) => toml::Value::Boolean(*value),
-            PrefValue::Int(value) => toml::Value::Integer(*value),
-            PrefValue::Str(value) => toml::Value::String(value.clone()),
-        };
-        table.insert(name.clone(), raw);
+        table.insert(name.clone(), value.to_toml());
     }
     if cfg!(feature = "panels") && layout != &PanelLayout::default() {
         let layout = toml::Value::try_from(layout)
@@ -1281,88 +1292,32 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "panels")]
-    fn shortcut_edits_validate_persist_and_reset() {
-        let temp = TempDir::new();
-        let path = temp.prefs_path();
-        let mut prefs = Prefs::load(&path).unwrap();
-        let next = "shortcuts.next_panel";
-        let fold = "shortcuts.fold_branch";
-        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
-        assert!(
-            prefs
-                .set(fold, PrefValue::Str("Alt+Period".into()))
-                .is_err()
-        );
-        assert!(prefs.set(fold, PrefValue::Str("alt-frog".into())).is_err());
-        assert!(prefs.set(fold, PrefValue::Str("Shift+Z".into())).is_err());
-        assert!(prefs.set(fold, PrefValue::Str("Ctrl+3".into())).is_err());
-        assert!(!path.exists());
-        prefs.set(next, PrefValue::Str("".into())).unwrap();
-        prefs
-            .set(fold, PrefValue::Str("Alt+Period".into()))
-            .unwrap();
-        let mut prefs = Prefs::load(&path).unwrap();
-        assert_eq!(prefs.command_for_chord("alt-."), Some("fold_branch"));
-        assert!(prefs.reset(next).is_err());
-        prefs.reset(fold).unwrap();
-        prefs.reset(next).unwrap();
-        let prefs = Prefs::load(&path).unwrap();
-        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
-        assert!(!prefs.is_modified(next));
-    }
-
-    #[test]
-    #[cfg(feature = "panels")]
-    fn loading_conflicting_shortcuts_preserves_valid_bindings_and_defaults() {
+    fn shortcuts_written_by_hand_load_and_survive_other_edits() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
-        let original = r#""shortcuts.fold_branch" = "Alt+K"
-"shortcuts.expand_branch" = "Alt+K"
-"shortcuts.toggle_branch" = "Alt+Period"
-"shortcuts.copy_url" = "Alt+J"
+        let original = r#""shortcuts.fold_branch" = "Alt+Period"
+"shortcuts.next_panel" = ""
+"shortcuts.copy_url" = 3
+"shortcuts.reload" = ["f6", "ctrl-r"]
 "#;
         fs::write(&path, original).unwrap();
         let mut prefs = Prefs::load(&path).unwrap();
-        assert_eq!(prefs.command_for_chord("alt-k"), Some("fold_branch"));
-        assert_eq!(prefs.str("shortcuts.expand_branch"), "");
-        assert_eq!(prefs.str("shortcuts.toggle_branch"), "");
-        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
-        assert_eq!(prefs.command_for_chord("alt-j"), Some("copy_url"));
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        prefs
-            .set("shortcuts.expand_branch", PrefValue::Str("Alt+M".into()))
-            .unwrap();
+        let expected: Changes = [
+            ("fold_branch", vec!["alt-."]),
+            ("next_panel", vec![]),
+            ("reload", vec!["f6", "ctrl-r"]),
+        ]
+        .map(|(id, keys)| (id.to_owned(), keys.into_iter().map(str::to_owned).collect()))
+        .into();
+        assert_eq!(prefs.shortcuts(), &expected);
+        prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
+        let mut reopened = Prefs::load(&path).unwrap();
+        assert_eq!(reopened.shortcuts(), &expected);
+        reopened.save_shortcuts(Changes::new()).unwrap();
         let reopened = Prefs::load(&path).unwrap();
-        assert_eq!(reopened.command_for_chord("alt-k"), Some("fold_branch"));
-        assert_eq!(reopened.command_for_chord("alt-m"), Some("expand_branch"));
-        assert_eq!(reopened.command_for_chord("alt-."), Some("next_panel"));
-        assert_eq!(reopened.command_for_chord("alt-j"), Some("copy_url"));
-    }
-
-    #[test]
-    fn custom_sidebar_bindings_can_override_window_and_quit_shortcuts() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("prefs.toml");
-        let mut prefs = Prefs::load(&path).unwrap();
-        let bindings = [
-            ("fold_branch", "Ctrl+N", "ctrl-n"),
-            ("expand_branch", "Ctrl+Shift+P", "ctrl-shift-p"),
-            ("toggle_branch", "Ctrl+Shift+Q", "ctrl-shift-q"),
-        ];
-        for (command, entered, _) in bindings {
-            prefs
-                .set(
-                    &format!("shortcuts.{command}"),
-                    PrefValue::Str(entered.into()),
-                )
-                .unwrap();
-        }
-        let reopened = Prefs::load(path).unwrap();
-        for (command, _, chord) in bindings {
-            assert_eq!(prefs.command_for_chord(chord), Some(command));
-            assert_eq!(reopened.command_for_chord(chord), Some(command));
-        }
+        assert!(reopened.shortcuts().is_empty());
+        assert!(reopened.is_modified("tabs.preview"));
     }
 
     #[cfg(all(feature = "panels", feature = "containers"))]
@@ -1721,11 +1676,7 @@ default_engine = "g"
             assert!(prefs.rows(name).is_empty(), "{name}");
         }
         assert_eq!(prefs.rows("session.restore").len(), 1);
-        for key in [
-            "sidebar.nav_layout",
-            "omnibox.move_to_panel",
-            "shortcuts.new_tab_on_panel",
-        ] {
+        for key in ["sidebar.nav_layout", "omnibox.move_to_panel"] {
             assert!(
                 prefs
                     .set(key, PrefValue::Bool(true))
@@ -1733,7 +1684,6 @@ default_engine = "g"
                     .starts_with("unregistered preference:")
             );
         }
-        assert_eq!(prefs.command_for_chord("ctrl-space"), None);
     }
 
     #[test]

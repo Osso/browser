@@ -44,6 +44,11 @@ pub(super) fn primary() -> Option<Rgba> {
     CURRENT.get().map(|accent| accent.primary)
 }
 
+/// The accent that the System highlight gives, also while Blue is in use.
+pub(super) fn system_primary() -> Option<Rgba> {
+    NOCTALIA.get().map(|accent| accent.primary)
+}
+
 pub(super) fn foreground() -> Option<Rgba> {
     CURRENT.get().map(|accent| accent.foreground)
 }
@@ -137,7 +142,7 @@ fn restore(colors: &mut ThemeColor) {
 impl Accent {
     fn blue() -> Self {
         Self {
-            primary: rgb(0x366ffb),
+            primary: super::blue_accent(),
             foreground: rgb(0xffffff),
         }
     }

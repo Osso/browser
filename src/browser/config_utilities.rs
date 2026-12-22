@@ -10,6 +10,7 @@ use super::storage::{self, StorageEntry};
 use super::*;
 use crate::browser::appearance::{SidebarAppearance, variables::StyleVariables};
 use crate::browser::controls::{Well, well};
+use crate::browser::shortcut_table;
 
 const STYLE_EXAMPLE: &str = "--frame-bg: #282828; --frame-fg: #ccc; --toolbar-bg: #323232; --toolbar-fg: #eee; --active-el-bg: #ffffff24; --active-el-fg: #fff;";
 
@@ -17,10 +18,25 @@ const STYLE_EXAMPLE: &str = "--frame-bg: #282828; --frame-fg: #ccc; --toolbar-bg
 pub(super) enum Utility {
     #[default]
     Preferences,
+    Appearance,
+    Shortcuts,
+    Styles,
     Backup,
     Storage,
-    Styles,
     Certificates,
+}
+
+impl Utility {
+    /// In the order of the page list.
+    pub(super) const PAGES: [(Self, &'static str); 7] = [
+        (Self::Preferences, "Preferences"),
+        (Self::Appearance, "Appearance"),
+        (Self::Shortcuts, "Shortcuts"),
+        (Self::Styles, "Sidebar styles"),
+        (Self::Backup, "Config backup"),
+        (Self::Storage, "Local storage"),
+        (Self::Certificates, "Certificates"),
+    ];
 }
 
 pub(super) struct ConfigUtilities {
@@ -88,6 +104,7 @@ impl ConfigPage {
         cx: &mut Context<Self>,
     ) {
         self.edit = None;
+        self.clear_shortcut_question(cx);
         self.utilities.view = view;
         self.utilities.status.clear();
         self.utilities.confirm_clear = false;
@@ -100,44 +117,23 @@ impl ConfigPage {
             Utility::Storage => self.refresh_storage(),
             Utility::Certificates => self.refresh_certificates(cx),
             Utility::Preferences => self.focus(window, cx),
+            // Escape goes back to Preferences from here too.
+            Utility::Appearance | Utility::Shortcuts => self.focus.focus(window, cx),
         }
         cx.notify();
     }
 
-    pub(super) fn render_utility_buttons(&self, cx: &mut Context<Self>) -> Div {
-        h_flex().gap_1().flex_wrap().children(
-            [
-                (Utility::Preferences, "Preferences"),
-                (Utility::Backup, "Config backup"),
-                (Utility::Storage, "Local storage"),
-                (Utility::Styles, "Sidebar styles"),
-                (Utility::Certificates, "Certificates"),
-            ]
-            .map(|(view, label)| {
-                utility_button(label)
-                    .selected(self.utilities.view == view)
-                    .on_click(
-                        cx.listener(move |page, _, window, cx| {
-                            page.select_utility(view, window, cx)
-                        }),
-                    )
-            }),
-        )
-    }
-
-    pub(super) fn render_utility(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_utility(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         v_flex()
-            .id("config-utility")
             .gap_3()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .child(match self.utilities.view {
                 Utility::Backup => self.render_backup(cx),
                 Utility::Styles => self.render_styles(window, cx),
                 Utility::Storage => self.render_storage(cx),
                 Utility::Certificates => self.render_certificates(cx),
-                Utility::Preferences => unreachable!("preferences use the table"),
+                Utility::Preferences | Utility::Appearance | Utility::Shortcuts => {
+                    unreachable!("these pages draw themselves")
+                }
             })
             .child(
                 div()
@@ -162,7 +158,6 @@ impl ConfigPage {
 
     fn render_backup(&self, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
-            .child(utility_heading("Local config backup"))
             .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply the changes to open windows.")
             .when(cfg!(feature = "containers"), |view| view.child("Container exports can include proxy credentials."))
             .child(self.render_categories(cx))
@@ -236,6 +231,7 @@ impl ConfigPage {
             for name in changed {
                 cx.emit(ConfigEvent::Changed(name));
             }
+            shortcut_table::reload(&self.prefs, cx);
             "Restored selected categories."
         });
         self.utility_report(result, cx);
@@ -263,7 +259,6 @@ impl ConfigPage {
 
     fn render_styles(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
-            .child(utility_heading("Style variables"))
             .child(self.render_style_targets(cx))
             .child(self.render_style_actions(cx))
             .child("Use a named color, hex, RGB, or HSL value. These variables style native controls; CSS selectors are not supported.")
@@ -374,7 +369,6 @@ impl ConfigPage {
         let text = "Clearing favicons does not remove cookies or session data.";
         v_flex()
             .gap_3()
-            .child(utility_heading("Local profile storage"))
             .child(text)
             .child(self.render_storage_actions(cx))
             .children(self.utilities.profile.iter().map(render_storage_entry))
@@ -473,13 +467,6 @@ fn render_storage_entry(entry: &StorageEntry) -> Div {
 
 fn utility_button(label: &'static str) -> Button {
     Button::new(label).label(label).small()
-}
-
-fn utility_heading(label: &'static str) -> Div {
-    div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_lg()
-        .child(label)
 }
 
 fn utility_editor(state: &Entity<TextareaState>, label: &'static str, cx: &App) -> Well<Textarea> {

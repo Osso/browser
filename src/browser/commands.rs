@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use gpui_kit::*;
 
 use super::copy_tabs::{TITLES, URLS, named_templates};
+use super::shortcut_table::SidebarCommand;
 use super::sidebar_search::Destination;
 use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
-use crate::prefs::shortcut_for_event;
 use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
 
 #[cfg(feature = "bookmarks")]
@@ -139,18 +139,13 @@ impl Default for CommandState {
 }
 
 impl Browser {
-    pub(super) fn dispatch_shortcut(
+    pub(super) fn run_shortcut(
         &mut self,
-        event: &KeyDownEvent,
+        command: &SidebarCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let chord = shortcut_for_event(&event.keystroke);
-        let command = self.prefs.borrow().command_for_chord(&chord);
-        let Some(command) = command else { return };
-        cx.stop_propagation();
-        window.prevent_default();
-        self.run_sidebar_command(command, window, cx);
+        self.run_sidebar_command(command.0, window, cx);
     }
 
     fn run_sidebar_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {

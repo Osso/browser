@@ -50,6 +50,7 @@ mod passkey_chooser;
 mod previous_session;
 mod private_windows;
 mod script_dialog;
+mod shortcut_table;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
@@ -137,28 +138,10 @@ actions!(
     ]
 );
 
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-t", NewTab, None),
-        KeyBinding::new("ctrl-n", NewWindow, None),
-        KeyBinding::new("ctrl-shift-p", NewPrivateWindow, None),
-        KeyBinding::new("ctrl-shift-q", QuitBrowser, None),
-        KeyBinding::new("ctrl-f", ToggleSearch, None),
-        KeyBinding::new("escape", HideOverlays, None),
-        KeyBinding::new("ctrl-l", FocusAddress, None),
-        #[cfg(feature = "bookmarks")]
-        KeyBinding::new("ctrl-d", BookmarkCurrent, None),
-        KeyBinding::new("alt-left", GoBack, None),
-        KeyBinding::new("alt-right", GoForward, None),
-        KeyBinding::new("f5", Reload, None),
-        KeyBinding::new("ctrl-r", Reload, None),
-        KeyBinding::new("ctrl-shift-r", ReloadBypassCache, None),
-        KeyBinding::new("ctrl-f5", ReloadBypassCache, None),
-        KeyBinding::new("ctrl-+", ZoomIn, None),
-        KeyBinding::new("ctrl-=", ZoomIn, None),
-        KeyBinding::new("ctrl--", ZoomOut, None),
-    ]);
-    tab_shortcuts::bind_keys(cx);
+pub fn bind_keys(prefs: Rc<RefCell<Prefs>>, cx: &mut App) {
+    gpui_widgets::input::bind_keys(cx);
+    cx.bind_keys([KeyBinding::new("escape", HideOverlays, None)]);
+    shortcut_table::install(prefs, cx);
 }
 
 /// The browser's own page, drawn by the browser instead of WebKit.
@@ -1571,10 +1554,11 @@ impl Render for Browser {
         self.resize_tab_rows(&appearance);
         self.sidebar_appearance = appearance;
         self.sync_window(window);
+        self.place_config_page(window, cx);
         let root = h_flex()
             .id("browser")
             .key_context("Browser")
-            .capture_key_down(cx.listener(Self::dispatch_shortcut))
+            .on_action(cx.listener(Self::run_shortcut))
             .map(|root| mouse::register_window(root, cx))
             .on_drag_move(cx.listener(|this, event, _, cx| this.track_tab_drag(event, cx)))
             .child(tab_drag::capture_tear_off(cx))
@@ -1625,6 +1609,18 @@ impl Render for Browser {
 }
 
 impl Browser {
+    fn place_config_page(&self, window: &Window, cx: &mut Context<Self>) {
+        let sidebar = if self.commands.sidebar_open {
+            style::scaled_px(style::SIDEBAR_WIDTH)
+        } else {
+            px(0.)
+        };
+        let width =
+            (self.active_url() == CONFIG_URL).then(|| window.viewport_size().width - sidebar);
+        self.config_page
+            .update(cx, |page, cx| page.place(width, cx));
+    }
+
     /// A drag that ended outside every drop target leaves no marker.
     fn clear_finished_drag(&mut self, cx: &Context<Self>) {
         if !cx.has_active_drag() {

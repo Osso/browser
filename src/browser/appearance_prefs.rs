@@ -6,6 +6,7 @@ use super::{PrefEntry, boolean, choice, integer, text};
 mod backup;
 
 pub(crate) const HIGHLIGHT: &str = "appearance.highlight";
+pub(crate) const HIGHLIGHT_SYSTEM: &str = "system";
 pub(crate) const HIGHLIGHT_BLUE: &str = "blue";
 pub(crate) const INTERFACE_SIZE: &str = "appearance.interface_size";
 
@@ -13,7 +14,7 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
     choice(
         HIGHLIGHT,
         "system",
-        &["system", HIGHLIGHT_BLUE],
+        &[HIGHLIGHT_SYSTEM, HIGHLIGHT_BLUE],
         "Highlight color of buttons, focus and selection: follow the system palette, or always use blue.",
     ),
     integer(

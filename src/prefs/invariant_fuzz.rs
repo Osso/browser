@@ -1,25 +1,12 @@
 //! Deterministic preference edits checked against persistence invariants.
 
 use super::*;
-use std::collections::HashSet;
 
 const SEEDS: u64 = 320;
 const STEPS: usize = 30;
 #[cfg(all(feature = "panels", feature = "containers"))]
 const CONTAINERS: &[&str] = &["work", "personal"];
-const SHORTCUTS: &[&str] = &[
-    "",
-    "Alt+K",
-    " alt+k ",
-    "Alt+Period",
-    "Ctrl+Space",
-    "Ctrl+N",
-    "Ctrl+Shift+P",
-    "Ctrl+Shift+Q",
-    "Ctrl+T",
-    "Alt+Frog",
-    "Shift+Z",
-];
+const SHORTCUTS: &[&str] = &["alt-k", "alt-.", "ctrl-+", "f6", "g i"];
 
 struct Rng(u64);
 
@@ -48,6 +35,7 @@ impl Rng {
 enum Operation {
     Set(&'static str, PrefValue),
     Reset(String),
+    SaveShortcuts(Changes),
     #[cfg(all(feature = "panels", feature = "containers"))]
     SavePanelLayout(PanelId, &'static str),
     #[cfg(feature = "panels")]
@@ -61,6 +49,7 @@ impl Operation {
         match self {
             Self::Set(key, value) => prefs.set(key, value.clone()),
             Self::Reset(key) => prefs.reset(key),
+            Self::SaveShortcuts(changes) => prefs.save_shortcuts(changes.clone()),
             #[cfg(all(feature = "panels", feature = "containers"))]
             Self::SavePanelLayout(id, container) => {
                 let mut layout = prefs.panel_layout().clone();
@@ -86,16 +75,14 @@ impl Fuzz {
     fn new(seed: u64) -> Self {
         Self {
             rng: Rng::new(seed),
-            scalar: entries()
-                .filter(|pref| pref.kind != PrefKind::Shortcut)
-                .collect(),
+            scalar: entries().collect(),
         }
     }
 
     fn operation(&mut self, prefs: &Prefs) -> Operation {
         match self.rng.below(12) {
             0..=3 => self.scalar_edit(),
-            4..=6 => self.shortcut_edit(),
+            4..=6 => self.shortcut_edit(prefs),
             7 | 8 => self.reset(prefs),
             #[cfg(all(feature = "panels", feature = "containers"))]
             9 => Operation::SavePanelLayout(self.rng.below(4), self.rng.pick(CONTAINERS)),
@@ -137,22 +124,18 @@ impl Fuzz {
         Operation::Set(pref.name, value)
     }
 
-    fn shortcut_edit(&mut self) -> Operation {
-        // Revisit a few bindings often enough to exercise conflicts and resets.
-        let key = if self.rng.below(2) == 0 {
-            self.rng.pick(&[
-                #[cfg(feature = "panels")]
-                "shortcuts.next_panel",
-                #[cfg(feature = "panels")]
-                "shortcuts.new_tab_on_panel",
-                "shortcuts.fold_branch",
-                "shortcuts.expand_branch",
-            ])
+    fn shortcut_edit(&mut self, prefs: &Prefs) -> Operation {
+        let mut changes = prefs.shortcuts().clone();
+        let id = self.rng.pick(&["fold_branch", "new_tab", "reload"]);
+        let keys = (0..self.rng.below(3))
+            .map(|_| (*self.rng.pick(SHORTCUTS)).to_owned())
+            .collect();
+        if self.rng.below(4) == 0 {
+            changes.remove(*id);
         } else {
-            self.rng.pick(shortcuts::ENTRIES).name
-        };
-        let chord = self.rng.pick(SHORTCUTS);
-        Operation::Set(key, PrefValue::Str((*chord).into()))
+            changes.insert((*id).to_owned(), keys);
+        }
+        Operation::SaveShortcuts(changes)
     }
 
     fn reset(&mut self, prefs: &Prefs) -> Operation {
@@ -161,7 +144,7 @@ impl Fuzz {
             0 => "unknown.preference",
             1 => self.rng.pick(&self.scalar).name,
             _ if !keys.is_empty() => self.rng.pick(&keys),
-            _ => self.rng.pick(shortcuts::ENTRIES).name,
+            _ => self.rng.pick(&self.scalar).name,
         };
         Operation::Reset(key.into())
     }
@@ -184,7 +167,6 @@ fn random_value(rng: &mut Rng, pref: &PrefEntry) -> PrefValue {
             PrefValue::Str(choices.get(choice).unwrap_or(&"invalid-choice").to_string())
         }
         PrefKind::String => random_string_value(rng, pref.name),
-        PrefKind::Shortcut => unreachable!(),
     }
 }
 
@@ -237,6 +219,9 @@ fn compare_prefs(live: &Prefs, loaded: &Prefs) -> Result<(), String> {
             return Err(format!("{key}: different modified flags"));
         }
     }
+    if live.shortcuts() != loaded.shortcuts() {
+        return Err("different shortcuts".into());
+    }
     if live.panel_layout() != loaded.panel_layout() {
         return Err("different panel layouts".into());
     }
@@ -252,33 +237,19 @@ fn saved_overrides(prefs: &Prefs, bytes: Option<&[u8]>) -> Result<(), String> {
     if saved_layout.is_some() != (prefs.panel_layout() != &PanelLayout::default()) {
         return Err("incorrect presence of saved panel layout".into());
     }
-    let mut expected = toml::Table::new();
+    let mut expected: toml::Table = shortcuts::write_keys(prefs.shortcuts())
+        .into_iter()
+        .collect();
     for (key, value) in &prefs.modified {
         if value == prefs.default_value(key) {
             return Err(format!("default value marked modified: {key}"));
         }
-        let raw = match value {
-            PrefValue::Bool(value) => toml::Value::Boolean(*value),
-            PrefValue::Int(value) => toml::Value::Integer(*value),
-            PrefValue::Str(value) => toml::Value::String(value.clone()),
-        };
-        expected.insert(key.clone(), raw);
+        expected.insert(key.clone(), value.to_toml());
     }
     if actual != expected {
         return Err(format!(
             "expected flat overrides {expected:?}, got {actual:?}"
         ));
-    }
-    Ok(())
-}
-
-fn unique_shortcuts(prefs: &Prefs) -> Result<(), String> {
-    let mut chords = HashSet::new();
-    for entry in shortcuts::ENTRIES {
-        let chord = prefs.str(entry.name);
-        if !chord.is_empty() && !chords.insert(chord) {
-            return Err(format!("duplicate loaded shortcut: {chord}"));
-        }
     }
     Ok(())
 }
@@ -326,7 +297,6 @@ fn run_seed(path: &Path, seed: u64, log: &mut Vec<String>) -> Result<(), String>
         let loaded = Prefs::load(path)?;
         compare_prefs(&live, &loaded)?;
         saved_overrides(&live, bytes.as_deref())?;
-        unique_shortcuts(&loaded)?;
         previous_bytes = bytes;
     }
     Ok(())

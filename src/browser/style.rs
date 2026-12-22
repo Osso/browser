@@ -206,12 +206,23 @@ pub fn active_fg() -> Rgba {
     rgb(0xffffff)
 }
 
+const DEFAULT_ACCENT: u32 = 0x47cfff;
+
 pub fn accent() -> Rgba {
     sidebar_accent(true)
 }
 
+/// What the System highlight shows, whichever highlight is in use.
+pub fn system_accent() -> Rgba {
+    noctalia::system_primary().unwrap_or_else(|| rgb(DEFAULT_ACCENT))
+}
+
+pub fn blue_accent() -> Rgba {
+    rgb(0x366ffb)
+}
+
 pub fn sidebar_accent(dark: bool) -> Rgba {
-    noctalia::primary().unwrap_or_else(|| rgb(if dark { 0x47cfff } else { 0x146fd9 }))
+    noctalia::primary().unwrap_or_else(|| rgb(if dark { DEFAULT_ACCENT } else { 0x146fd9 }))
 }
 
 pub fn on_accent() -> Rgba {

@@ -142,8 +142,8 @@ fn initialize_app(prefs: Rc<RefCell<prefs::Prefs>>, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     browser::style::apply_interface_size(&prefs.borrow(), cx);
     browser::style::use_surface_colors(cx);
-    browser::style::follow_accent(prefs, cx);
-    browser::bind_keys(cx);
+    browser::style::follow_accent(prefs.clone(), cx);
+    browser::bind_keys(prefs, cx);
 }
 
 fn browser_window_options(cx: &App) -> WindowOptions {

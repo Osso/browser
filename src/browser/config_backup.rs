@@ -12,8 +12,8 @@ use assets::load_containers;
 use assets::{DecodedFavicons, Favicons, decode_favicons, read_favicons, restore_favicons};
 
 use super::super::{
-    BTreeMap, PanelLayout, Path, PrefEntry, PrefKind, PrefValue, Prefs, entries, find_pref,
-    normalize_value, shortcuts, write_preferences,
+    BTreeMap, Changes, PanelLayout, Path, PrefEntry, PrefValue, Prefs, entries, find_pref,
+    shortcuts, validate_value, write_preferences,
 };
 
 const VERSION: u32 = 1;
@@ -37,7 +37,7 @@ struct Backup {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SavedSection {
-    preferences: BTreeMap<String, Scalar>,
+    preferences: BTreeMap<String, toml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg(feature = "panels")]
     layout: Option<PanelLayout>,
@@ -53,34 +53,6 @@ struct RestoredAssets {
     #[cfg(feature = "containers")]
     containers: Option<Containers>,
     favicons: Option<DecodedFavicons>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-enum Scalar {
-    Bool(bool),
-    Int(i64),
-    Text(String),
-}
-
-impl From<PrefValue> for Scalar {
-    fn from(value: PrefValue) -> Self {
-        match value {
-            PrefValue::Bool(value) => Self::Bool(value),
-            PrefValue::Int(value) => Self::Int(value),
-            PrefValue::Str(value) => Self::Text(value),
-        }
-    }
-}
-
-impl From<Scalar> for PrefValue {
-    fn from(value: Scalar) -> Self {
-        match value {
-            Scalar::Bool(value) => Self::Bool(value),
-            Scalar::Int(value) => Self::Int(value),
-            Scalar::Text(value) => Self::Str(value),
-        }
-    }
 }
 
 impl Prefs {
@@ -114,13 +86,17 @@ impl Prefs {
     }
 
     fn export_section(&self, category: &str, session: &Path) -> Result<SavedSection, String> {
-        let preferences = entries()
-            .filter(|entry| category_of(entry) == category)
-            .filter_map(|entry| {
-                let value = self.modified.get(entry.name)?;
-                Some((entry.name.to_owned(), value.clone().into()))
-            })
-            .collect();
+        let preferences = if category == SHORTCUTS {
+            shortcuts::write_keys(&self.shortcuts)
+        } else {
+            entries()
+                .filter(|entry| category_of(entry) == category)
+                .filter_map(|entry| {
+                    let value = self.modified.get(entry.name)?;
+                    Some((entry.name.to_owned(), value.to_toml()))
+                })
+                .collect()
+        };
         #[cfg(feature = "panels")]
         let layout = (category == LAYOUT).then(|| self.panel_layout.clone());
         #[cfg(feature = "containers")]
@@ -150,22 +126,27 @@ impl Prefs {
         let mut backup = Backup::parse(text)?;
         let mut new_values = self.modified.clone();
         let mut layout = self.panel_layout.clone();
+        let mut shortcuts = self.shortcuts.clone();
         let mut data = RestoredAssets::default();
         for &category in categories {
             let section = backup
                 .sections
                 .remove(category)
                 .ok_or_else(|| format!("The backup has no {category} section."))?;
-            section.apply(category, &mut new_values, &mut layout, &mut data)?;
+            if category == SHORTCUTS {
+                shortcuts = section.into_shortcuts()?;
+            } else {
+                section.apply(category, &mut new_values, &mut layout, &mut data)?;
+            }
         }
-        shortcuts::validate_bindings(&new_values)?;
         data.save(&self.path, session)?;
         let changed = self.changed_preference_names(&new_values);
-        if !changed.is_empty() || layout != self.panel_layout {
-            write_preferences(&self.path, &new_values, &layout)?;
+        if !changed.is_empty() || layout != self.panel_layout || shortcuts != self.shortcuts {
+            write_preferences(&self.path, &new_values, &layout, &shortcuts)?;
         }
         self.modified = new_values;
         self.panel_layout = layout;
+        self.shortcuts = shortcuts;
         Ok(changed)
     }
 
@@ -189,6 +170,20 @@ impl Backup {
 }
 
 impl SavedSection {
+    fn into_shortcuts(self) -> Result<Changes, String> {
+        self.preferences
+            .into_iter()
+            .map(|(name, value)| {
+                let id = name
+                    .strip_prefix(shortcuts::PREFIX)
+                    .ok_or_else(|| format!("Unknown preference {name:?} in {SHORTCUTS}."))?;
+                let keys =
+                    shortcuts::read_keys(&value).map_err(|error| format!("{name}: {error}"))?;
+                Ok((id.to_owned(), keys))
+            })
+            .collect()
+    }
+
     fn apply(
         self,
         category: &str,
@@ -217,7 +212,8 @@ impl SavedSection {
                 .filter(|entry| category_of(entry) == category)
                 .ok_or_else(|| format!("Unknown preference {name:?} in {category}."))?;
             let value =
-                normalize_value(entry, value.into()).map_err(|error| format!("{name}: {error}"))?;
+                PrefValue::from_toml(&value).ok_or_else(|| format!("{name}: wrong value type"))?;
+            validate_value(entry, &value).map_err(|error| format!("{name}: {error}"))?;
             if value != entry.default.to_value() {
                 values.insert(name, value);
             }
@@ -278,7 +274,6 @@ fn category_of(entry: &PrefEntry) -> &'static str {
         name if name.starts_with("menu.") => MENUS,
         #[cfg(feature = "containers")]
         name if name.starts_with("containers.") => CONTAINERS,
-        _ if entry.kind == PrefKind::Shortcut => SHORTCUTS,
         _ => SETTINGS,
     }
 }
@@ -371,7 +366,13 @@ mod tests {
         prefs
             .restore_backup(&text, &[LAYOUT, STYLE, SHORTCUTS, SETTINGS], unused)
             .unwrap();
-        assert_eq!(prefs.str("shortcuts.fold_branch"), "alt-f");
+        assert_eq!(prefs.shortcuts()["fold_branch"], ["alt-f"]);
+        let shortcuts = prefs.export_backup(&[SHORTCUTS], unused).unwrap();
+        prefs.save_shortcuts(Default::default()).unwrap();
+        prefs
+            .restore_backup(&shortcuts, &[SHORTCUTS], unused)
+            .unwrap();
+        assert_eq!(prefs.shortcuts()["fold_branch"], ["alt-f"]);
         assert_eq!(
             prefs.str("sidebar.group_style_variables"),
             "--frame-bg: #111;"
@@ -384,7 +385,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "panels")]
-    fn misplaced_missing_invalid_layouts_and_shortcut_conflicts_are_rejected() {
+    fn misplaced_missing_and_invalid_layouts_and_shortcuts_are_rejected() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
         let unused = Path::new("unused");
@@ -414,16 +415,13 @@ mod tests {
             json!({"preferences": {}, "layout": invalid}),
         );
         assert!(error.is_err());
-        let conflict = json!({"preferences": {
-            "shortcuts.fold_branch": "alt-f",
-            "shortcuts.expand_branch": "alt-f",
-        }});
-        assert!(
-            restore(&mut prefs, SHORTCUTS, conflict)
-                .unwrap_err()
-                .starts_with("Duplicate shortcut")
-        );
-        assert!(!prefs.is_modified("shortcuts.fold_branch"));
+        for wrong in [
+            json!({"preferences": {"tabs.badge": true}}),
+            json!({"preferences": {"shortcuts.fold_branch": 3}}),
+        ] {
+            assert!(restore(&mut prefs, SHORTCUTS, wrong).is_err());
+        }
+        assert!(prefs.shortcuts().is_empty());
     }
 
     #[test]
