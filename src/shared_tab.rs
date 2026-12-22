@@ -75,11 +75,19 @@ pub enum SharedCommand {
     Screenshot,
     ScreenshotElement(String),
     ScreenshotAnnotated,
+    /// Base64 PNG of the whole document.
+    ScreenshotFull,
     Back,
     Forward,
     Reload,
     /// Number of elements matching a CSS selector, for `wait <selector>`.
     Count(String),
+    /// Live value of one form field.
+    FieldValue(String),
+    /// One attribute of one element, as JSON text.
+    Attr(String, String),
+    /// Inner HTML of one element, without password values.
+    Html(String),
     WaitState(String, String),
     Click(String),
     Hover(String),
@@ -120,6 +128,10 @@ impl fmt::Debug for SharedCommand {
             Self::Screenshot => formatter.write_str("Screenshot"),
             Self::ScreenshotElement(_) => formatter.write_str("ScreenshotElement(<redacted>)"),
             Self::ScreenshotAnnotated => formatter.write_str("ScreenshotAnnotated"),
+            Self::ScreenshotFull => formatter.write_str("ScreenshotFull"),
+            Self::FieldValue(_) => formatter.write_str("FieldValue(<redacted>)"),
+            Self::Attr(..) => formatter.write_str("Attr(<redacted>)"),
+            Self::Html(_) => formatter.write_str("Html(<redacted>)"),
             Self::Back => formatter.write_str("Back"),
             Self::Forward => formatter.write_str("Forward"),
             Self::Reload => formatter.write_str("Reload"),
@@ -402,7 +414,9 @@ fn handle_connection(
         Err(error) => Err(error),
     };
     let limit = match name {
-        Some("screenshot" | "screenshot_element" | "screenshot_annotated") => MAX_SCREENSHOT_BYTES,
+        Some("screenshot" | "screenshot_element" | "screenshot_annotated" | "screenshot_full") => {
+            MAX_SCREENSHOT_BYTES
+        }
         _ => MAX_REPLY_BYTES,
     };
     if let Err(error) = write_limited_response(&mut stream, result, limit) {
@@ -492,12 +506,16 @@ fn capabilities(stream: &UnixStream) -> Value {
         "screenshot",
         "screenshot_element",
         "screenshot_annotated",
+        "screenshot_full",
         "back",
         "forward",
         "reload",
         "count",
         "wait_state",
         "text",
+        "value",
+        "attr",
+        "html",
         "eval",
         "click",
         "select",
@@ -506,6 +524,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "hover",
         "scroll",
         "press",
+        "press_modifiers",
         "fill",
         "type",
         "failed_requests",
@@ -564,12 +583,19 @@ fn parse_request(
         "screenshot" => SharedCommand::Screenshot,
         "screenshot_element" => SharedCommand::ScreenshotElement(argument()?),
         "screenshot_annotated" if argument()?.is_empty() => SharedCommand::ScreenshotAnnotated,
+        "screenshot_full" if argument()?.is_empty() => SharedCommand::ScreenshotFull,
         "back" => SharedCommand::Back,
         "forward" => SharedCommand::Forward,
         "reload" => SharedCommand::Reload,
         "count" => SharedCommand::Count(argument()?),
         "wait_state" => parse_wait(&argument()?)?,
         "text" => SharedCommand::Text(argument()?),
+        "value" => SharedCommand::FieldValue(argument()?),
+        "attr" => {
+            let [target, name] = parse_selector_text(&argument()?)?;
+            SharedCommand::Attr(target, name)
+        }
+        "html" => SharedCommand::Html(argument()?),
         "eval" => SharedCommand::Eval(argument()?),
         "click" => SharedCommand::Click(argument()?),
         "hover" => SharedCommand::Hover(argument()?),
@@ -1057,6 +1083,31 @@ mod tests {
                 format!("{expected}(\"<redacted>\")")
             );
         }
+    }
+
+    #[test]
+    fn parses_field_reads_and_full_screenshot() {
+        let parse = |command: &str, argument: &str| {
+            parse_request(&json!({"tab": 3, "command": command, "argument": argument}))
+                .map(|(_, _, command)| command)
+        };
+        assert!(
+            matches!(parse("value", "#a").unwrap(), SharedCommand::FieldValue(target) if target == "#a")
+        );
+        assert!(
+            matches!(parse("html", "#a").unwrap(), SharedCommand::Html(target) if target == "#a")
+        );
+        let attribute = parse("attr", r##"["#a","href"]"##).unwrap();
+        assert_eq!(format!("{attribute:?}"), "Attr(<redacted>)");
+        assert!(
+            matches!(attribute, SharedCommand::Attr(target, name) if target == "#a" && name == "href")
+        );
+        assert!(parse("attr", "#a").is_err());
+        assert!(matches!(
+            parse("screenshot_full", "").unwrap(),
+            SharedCommand::ScreenshotFull
+        ));
+        assert!(parse("screenshot_full", "#a").is_err());
     }
 
     fn dialog_request(command: &str, argument: &str) -> Value {

@@ -232,6 +232,122 @@ async fn check_clicks(view: &WebView, origin: &str) {
     );
 }
 
+async fn check_fields(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let setup = r#"
+        document.body.innerHTML = `<input id=name value=initial data-empty>
+            <input id=secret type=password value=synthetic>
+            <div id=form><noscript><b>x</b></noscript><input type=password value=synthetic>
+                <template><input type=password value=synthetic></template></div>
+            <input id=range type=range min=0 max=1 step=0.1 value=0.4>`;
+        document.querySelector('#name').value = 'live';
+        const seen = [], range = document.querySelector('#range');
+        for (const type of ['input', 'change'])
+            range.addEventListener(type, () => seen.push(type + range.value));
+        globalThis.seen = seen;
+        true
+    "#;
+    issue(view, origin, Eval(setup.into())).await.unwrap();
+    let target = |selector: &str| selector.to_owned();
+    let attr = |selector: &str, name: &str| Attr(selector.into(), name.into());
+    let range = |value: &str| Fill("#range".into(), value.into());
+    for (command, expected) in [
+        (FieldValue(target("#name")), Ok("live")),
+        (attr("#name", "value"), Ok("\"initial\"")),
+        (attr("#name", "data-empty"), Ok("\"\"")),
+        (attr("#name", "missing"), Ok("null")),
+        (FieldValue(target("#form")), Err("invalid argument")),
+        (FieldValue(target("#none")), Err("target not found")),
+        (Html(target("input")), Err("ambiguous target")),
+        (FieldValue(target("#secret")), Err("denied")),
+        (attr("#secret", "VALUE"), Err("denied")),
+        (range("0.35"), Err("invalid argument")),
+        (range("2"), Err("invalid argument")),
+        (range("high"), Err("invalid argument")),
+        (range(""), Err("invalid argument")),
+        (range("0x1"), Err("invalid argument")),
+        (Eval("seen.length".into()), Ok("0")),
+        (range("0.3"), Ok("✓ Filled")),
+        (FieldValue(target("#range")), Ok("0.3")),
+        (Eval("seen.join()".into()), Ok("\"input0.3,change0.3\"")),
+    ] {
+        let label = format!("{command:?}, expected {expected:?}");
+        let result = issue(view, origin, command).await;
+        assert_eq!(
+            result.as_deref().map_err(String::as_str),
+            expected,
+            "{label}"
+        );
+    }
+    let html = issue(view, origin, Html("#form".into())).await.unwrap();
+    assert!(html.contains("type=\"password\""), "{html}");
+    assert!(!html.contains("synthetic"), "{html}");
+}
+
+async fn check_keys(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let setup = r#"
+        document.body.innerHTML = '<input id=first><input id=second value=old>';
+        globalThis.keys = [];
+        document.addEventListener('keydown', e => keys.push(
+            [e.key, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey].map(String).join()));
+        document.querySelector('#second').focus();
+        true
+    "#;
+    issue(view, origin, Eval(setup.into())).await.unwrap();
+    for key in ["Control+a", "x", "Shift+a", "Alt+Meta+k", "shift+tab"] {
+        issue(view, origin, Press(key.into())).await.unwrap();
+    }
+    for key in ["Control+v", "Shift+Insert", "Hyper+a"] {
+        let error = issue(view, origin, Press(key.into())).await.unwrap_err();
+        assert_eq!(error, "unsupported key");
+    }
+    let read = "[document.querySelector('#second').value, document.activeElement.id, ...keys]";
+    let seen = issue(view, origin, Eval(read.into())).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen).unwrap(),
+        json!([
+            "xA",
+            "first",
+            "a,true,false,false,false",
+            "x,false,false,false,false",
+            "A,false,true,false,false",
+            "k,false,false,true,true",
+            "Tab,false,true,false,false"
+        ])
+    );
+}
+
+async fn check_full_screenshot(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let page = |height: u32| {
+        Eval(format!(
+            "document.body.innerHTML='<div style=\"width:1500px;height:{height}px\"></div>';
+             document.body.style.margin='0'; scrollTo(0,80); true"
+        ))
+    };
+    let state = || Eval("[scrollX,scrollY,innerWidth,innerHeight]".into());
+    issue(view, origin, page(2500)).await.unwrap();
+    let before = issue(view, origin, state()).await.unwrap();
+    for zoom in [1.0, 1.5] {
+        view.set_zoom_level(zoom);
+        let encoded = issue(view, origin, ScreenshotFull).await.unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        let expected = [1500., 2500.].map(|side: f64| (side * zoom) as u32);
+        assert_eq!([side(16), side(20)], expected);
+    }
+    view.set_zoom_level(1.0);
+    assert_eq!(issue(view, origin, state()).await.unwrap(), before);
+    issue(view, origin, page(50_000)).await.unwrap();
+    assert_eq!(
+        issue(view, origin, ScreenshotFull).await.unwrap_err(),
+        "page is too large for a full screenshot"
+    );
+}
+
 async fn check_screenshots(view: &WebView, origin: &str) {
     use SharedCommand::*;
     issue(view,origin,Eval("document.body.innerHTML='<button style=\"position:fixed;left:24px;top:40px;width:144px;height:48px;border:0;background:green\" id=clip>Capture</button>'".into())).await.unwrap();
@@ -375,6 +491,9 @@ fn shared_document_fixture() {
         check_controls(&view, &origin).await;
         check_clicks(&view, &origin).await;
         check_screenshots(&view, &origin).await;
+        check_fields(&view, &origin).await;
+        check_keys(&view, &origin).await;
+        check_full_screenshot(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))
         })

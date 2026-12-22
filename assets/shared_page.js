@@ -182,7 +182,69 @@ const editableTarget = (selector) => {
   return { element };
 };
 
+const isPassword = (element) =>
+  element.localName === "input" && element.type === "password";
+
+// Copies go to a document without a window: images do not load there and the
+// page's custom elements do not run.
+const inertCopy = (element) =>
+  document.implementation.createHTMLDocument("").importNode(element, true);
+
+const passwordInputs = (root) =>
+  [...root.querySelectorAll("input, template")].flatMap((element) => {
+    if (element.localName === "template")
+      return passwordInputs(element.content);
+    return isPassword(element) ? [element] : [];
+  });
+
+const htmlWithoutPasswords = (element) => {
+  const copy = inertCopy(element);
+  const passwords = passwordInputs(copy.content ?? copy);
+  // The copy's document has no scripting, which changes how <noscript> reads.
+  if (passwords.length === 0) return element.innerHTML;
+  for (const input of passwords) input.removeAttribute("value");
+  return copy.innerHTML;
+};
+
+const readValue = (element) => {
+  if (!element.matches("input, textarea, select"))
+    return fail("invalid argument");
+  return isPassword(element) ? fail("denied") : element.value;
+};
+
+const readAttribute = (element, name) => {
+  if (isPassword(element) && name.toLowerCase() === "value")
+    return fail("denied");
+  return JSON.stringify(element.getAttribute(name));
+};
+
+const HTML_NUMBER = /^-?(\d+(\.\d+)?|\.\d+)(e[-+]?\d+)?$/i;
+
+const fillRange = (element, value) => {
+  if (isDisabled(element)) return fail("disabled");
+  if (!visible(element)) return fail("not visible");
+  // A slider moves any value to its nearest step, so try the value on a copy.
+  const copy = inertCopy(element);
+  copy.value = value;
+  if (!HTML_NUMBER.test(value) || Number(copy.value) !== Number(value))
+    return fail("invalid argument");
+  element.focus();
+  element.value = value;
+  for (const event of ["input", "change"])
+    element.dispatchEvent(new Event(event, { bubbles: true }));
+  return true;
+};
+
 switch (operation) {
+  case "value":
+  case "attr":
+  case "html": {
+    const resolved = uniqueTarget(target);
+    if (resolved.error) return resolved;
+    if (operation === "value") return readValue(resolved.element);
+    if (operation === "attr") return readAttribute(resolved.element, value);
+    return htmlWithoutPasswords(resolved.element);
+  }
   case "url":
     return location.href;
   case "title":
@@ -266,6 +328,11 @@ switch (operation) {
   case "fill":
   case "type": {
     if (typeof value !== "string") return fail("invalid argument");
+    if (operation === "fill") {
+      const { element } = uniqueTarget(target);
+      if (element?.matches("input[type=range]"))
+        return fillRange(element, value);
+    }
     const resolved = editableTarget(target);
     if (resolved.error) return resolved;
     const element = resolved.element;

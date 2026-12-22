@@ -120,6 +120,7 @@ pub(super) fn execute(
         }
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
+        SharedCommand::ScreenshotFull => capture_document(web_view, &committed, reply),
         SharedCommand::ScreenshotElement(target) => {
             capture_controls(web_view, &committed, Some(target), reply)
         }
@@ -142,6 +143,9 @@ fn execute_script(
         SharedCommand::Eval(script) => ("eval", script, String::new()),
         SharedCommand::Snapshot(scope, diff) => ("snapshot", scope, diff.to_string()),
         SharedCommand::Count(selector) => ("count", selector, String::new()),
+        SharedCommand::FieldValue(selector) => ("value", selector, String::new()),
+        SharedCommand::Attr(selector, name) => ("attr", selector, name),
+        SharedCommand::Html(selector) => ("html", selector, String::new()),
         SharedCommand::WaitState(target, kind) => ("wait_state", target, kind),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
         SharedCommand::Hover(selector) => ("hover", selector, String::new()),
@@ -282,7 +286,7 @@ fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, Str
     let Some(view) = web_view.wpe_view() else {
         return answer(reply, Err("WPE page view is unavailable".into()));
     };
-    let Some(keyval) = keyval(key) else {
+    let Some(KeyPress { modifiers, keyval }) = parse_key_press(key) else {
         return answer(reply, Err("unsupported key".into()));
     };
     let display = match view.display() {
@@ -299,13 +303,78 @@ fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, Str
             &view,
             InputSource::Keyboard,
             0,
-            Modifiers::empty(),
+            modifiers,
             keycode,
             keyval,
         );
         view.event(&event);
     }
     answer(reply, Ok("✓ Pressed".into()));
+}
+
+#[derive(Debug, PartialEq)]
+struct KeyPress {
+    modifiers: Modifiers,
+    keyval: u32,
+}
+
+/// Parses one key, or `Modifier+...+Key`. Clipboard keys have no result.
+fn parse_key_press(text: &str) -> Option<KeyPress> {
+    if let Some(keyval) = keyval(text) {
+        return Some(KeyPress {
+            modifiers: Modifiers::empty(),
+            keyval,
+        });
+    }
+    let (names, key) = match text.strip_suffix("++") {
+        Some(names) => (names, "+"),
+        None => text.rsplit_once('+')?,
+    };
+    let modifiers = names
+        .split('+')
+        .map(key_modifier)
+        .try_fold(Modifiers::empty(), |all, one| Some(all | one?))?;
+    let key = if modifiers.contains(Modifiers::KEYBOARD_SHIFT) {
+        shifted_letter(key)
+    } else {
+        key.to_owned()
+    };
+    let press = KeyPress {
+        modifiers,
+        keyval: keyval(&key)?,
+    };
+    (!uses_clipboard(&press)).then_some(press)
+}
+
+fn key_modifier(name: &str) -> Option<Modifiers> {
+    match name.to_ascii_lowercase().as_str() {
+        "control" | "ctrl" => Some(Modifiers::KEYBOARD_CONTROL),
+        "shift" => Some(Modifiers::KEYBOARD_SHIFT),
+        "alt" => Some(Modifiers::KEYBOARD_ALT),
+        "meta" | "super" => Some(Modifiers::KEYBOARD_META),
+        _ => None,
+    }
+}
+
+fn shifted_letter(key: &str) -> String {
+    if key.chars().count() == 1 {
+        key.to_uppercase()
+    } else {
+        key.to_owned()
+    }
+}
+
+/// All tabs share the engine's clipboard, so a paste here could read text that
+/// the user copied in another tab.
+fn uses_clipboard(press: &KeyPress) -> bool {
+    const INSERT: u32 = 0xff63;
+    const DELETE: u32 = 0xffff;
+    let control = press.modifiers.contains(Modifiers::KEYBOARD_CONTROL);
+    let shift = press.modifiers.contains(Modifiers::KEYBOARD_SHIFT);
+    let letter = char::from_u32(press.keyval).map(|key| key.to_ascii_lowercase());
+    (control && matches!(letter, Some('c' | 'x' | 'v')))
+        || ((control || shift) && press.keyval == INSERT)
+        || (shift && press.keyval == DELETE)
 }
 
 fn keyval(key: &str) -> Option<u32> {
@@ -448,12 +517,62 @@ fn capture_viewport(web_view: &WebView, reply: SyncSender<Result<String, String>
     );
 }
 
+/// About 256 MB of uncompressed pixels.
+const MAX_DOCUMENT_PIXELS: f64 = 64_000_000.;
+
+/// Replies with a base64 PNG of the whole document. WebKit paints it apart from
+/// the view, so the page keeps its scroll position and size.
+fn capture_document(view: &WebView, origin: &str, reply: SyncSender<Result<String, String>>) {
+    let args = glib::VariantDict::new(None);
+    args.insert("allowed", origin);
+    let size = view.call_async_javascript_function_future(
+        "if (self.origin !== allowed) return null;
+         const root = document.scrollingElement ?? document.documentElement;
+         return [root.scrollWidth, root.scrollHeight];",
+        Some(&args.end()),
+        Some(WORLD),
+        None,
+    );
+    let view = view.clone();
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let result = async {
+            let size = size.await.map_err(|_| "unavailable")?;
+            let size = size.to_json(0).ok_or("unavailable")?;
+            let size: Option<[f64; 2]> = serde_json::from_str(&size).map_err(|_| "unavailable")?;
+            let scale = view.zoom_level() * view.wpe_view().map_or(1., |view| view.scale());
+            let [width, height] = size.ok_or("document changed")?.map(|side| side * scale);
+            if width * height > MAX_DOCUMENT_PIXELS {
+                return Err("page is too large for a full screenshot".to_owned());
+            }
+            let image = view
+                .snapshot_future(SnapshotRegion::FullDocument, SnapshotOptions::NONE)
+                .await
+                .map_err(|error| error.to_string())?;
+            if !covers(image.width(), width, scale) || !covers(image.height(), height, scale) {
+                return Err("full screenshot is incomplete".to_owned());
+            }
+            let png = super::encode_full_snapshot(&image)?;
+            Ok(base64::engine::general_purpose::STANDARD.encode(png))
+        }
+        .await;
+        answer(&reply, result);
+    });
+}
+
+/// Whether an image side holds a document side, which the page rounds to a CSS pixel.
+fn covers(image: i32, document: f64, scale: f64) -> bool {
+    f64::from(image) + scale.max(1.) >= document
+}
+
 #[cfg(test)]
 mod fixture;
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickRect, click_point, keyval, origin, page_operation_error, page_result};
+    use super::{
+        ClickRect, KeyPress, Modifiers, click_point, covers, keyval, origin, page_operation_error,
+        page_result, parse_key_press,
+    };
 
     #[test]
     fn page_results_confirm_edits_and_return_only_string_reads() {
@@ -551,6 +670,62 @@ mod tests {
         );
         assert_eq!(error(0.0, 0.0, 1.0), "Click target is not visible");
         assert_eq!(error(0.0, 2.0, 0.0), "Click target is not visible");
+    }
+
+    #[test]
+    fn key_combinations_keep_every_plain_key() {
+        let control = Modifiers::KEYBOARD_CONTROL;
+        let shift = Modifiers::KEYBOARD_SHIFT;
+        for (text, modifiers, key) in [
+            ("+", Modifiers::empty(), "+"),
+            ("a", Modifiers::empty(), "a"),
+            ("Control+a", control, "a"),
+            ("ctrl++", control, "+"),
+            ("Shift+a", shift, "A"),
+            ("shift+TAB", shift, "tab"),
+            ("Control+Shift+F9", control | shift, "f9"),
+            (
+                "Alt+Super+k",
+                Modifiers::KEYBOARD_ALT | Modifiers::KEYBOARD_META,
+                "k",
+            ),
+            ("Control+Delete", control, "delete"),
+        ] {
+            let keyval = keyval(key).unwrap();
+            let expected = KeyPress { modifiers, keyval };
+            assert_eq!(parse_key_press(text), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn unknown_and_clipboard_combinations_are_unsupported() {
+        for text in [
+            "",
+            "++",
+            "+a",
+            "Hyper+a",
+            "Control+",
+            "Control+nokey",
+            "Control++a",
+            "Control+c",
+            "ctrl+X",
+            "Control+v",
+            "Control+Shift+v",
+            "Control+Alt+c",
+            "Control+Insert",
+            "Shift+Insert",
+            "Shift+Delete",
+        ] {
+            assert_eq!(parse_key_press(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_full_screenshot_may_differ_by_one_css_pixel() {
+        assert!(covers(3000, 3000., 1.));
+        assert!(covers(2400, 2999. * 0.8, 0.8));
+        assert!(covers(4500, 3001. * 1.5, 1.5));
+        assert!(!covers(2900, 3000., 1.));
     }
 
     #[test]
