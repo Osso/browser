@@ -2,7 +2,8 @@
 
 Run: python scripts/enpass_placement_check.py OUT --binary BROWSER --enpass ENPASS_GUI
 Uses a private seat, a synthetic vault and two side-by-side Browser windows. The
-asking window loses the focus before the user selects Enpass in its chooser.
+asking window loses the focus before the user selects Enpass in its chooser. The
+first part shows the pairing prompt. The second part uses a paired Browser.
 """
 
 import argparse
@@ -18,8 +19,13 @@ from enpass_check import (
     PASSKEY_APP,
     RP,
     VAULT_APP,
+    check_roundtrip,
+    focus,
     prepare_browser_desktop,
     prepare_vault,
+    register_platform_passkey,
+    relying_party,
+    rp_ids,
     start_vault,
     unlock_fixture,
     wait_dialog_closed,
@@ -173,8 +179,7 @@ def check_request(seat, asking, other):
     print(f"PASS request names the asking window: {sent}", flush=True)
 
 
-def check_dialog(seat, name, asking, other):
-    select_enpass(seat, name, asking, other)
+def require_over_asking(seat, name, asking, other):
     wait_for(lambda: windows_of(seat, PASSKEY_APP), f"{name} dialog")
     time.sleep(1)
     seat.screenshot(f"{name}-dialog")
@@ -190,10 +195,80 @@ def check_dialog(seat, name, asking, other):
     if not over_asking or offset(places[2]) < 100 or not dialog["is_floating"]:
         raise AssertionError(report)
     print(f"PASS {report}", flush=True)
+    return dialog
+
+
+def check_dialog(seat, name, asking, other):
+    select_enpass(seat, name, asking, other)
+    require_over_asking(seat, name, asking, other)
     # Reloading cancels the request, so the next case is still unpaired.
     focus_window(seat, asking)
     seat.key("F5")
     wait_dialog_closed(seat, f"{name}-closed")
+
+
+def dialog_text(seat, name, dialog):
+    x, y = map(int, window_center(dialog))
+    width, height = dialog["layout"]["window_size"]
+    box = (x - width // 2, y - height // 2, width, height)
+    found = words(seat.out / f"{name}-dialog.png", box, factor=4, psm=11)
+    return " ".join(word for word, _, _ in found)
+
+
+def check_paired_dialog(seat, name, asking, other, heading):
+    """Refuse a sign-in from a paired Browser. The page must get no assertion."""
+    select_enpass(seat, name, asking, other)
+    dialog = require_over_asking(seat, name, asking, other)
+    text = dialog_text(seat, name, dialog)
+    if heading not in text or "PAIR BROWSER" in text:
+        raise AssertionError(f"{name}: expected {heading!r}: {text}")
+    seat.key("Escape")
+    wait_dialog_closed(seat, f"{name}-closed")
+    focus_window(seat, asking)
+    window = browser_window(seat, asking)
+    left = int(window["layout"]["tile_pos_in_workspace_view"][0]) + 204
+
+    def result():
+        found = words(seat.screenshot(f"{name}-result"), (left, 50, 420, 200), psm=6)
+        return " ".join(word for word, _, _ in found)
+
+    wait_for(lambda: "NotAllowedError" in result(), f"{name} refusal")
+    print(f"PASS {name}: {heading!r} dialog, page got NotAllowedError", flush=True)
+    time.sleep(11)  # A refusal starts Enpass's 10 s cooldown for the origin.
+
+
+def pair_and_add_passkey(seat, enpass, site, platform, credential):
+    """Pair the test Browser, then save a second passkey for localhost."""
+    seat.wait_for_window("browser")
+    unlock_fixture(seat, start_vault(seat, enpass))
+    wait_text(seat, "pairing-unlocked", "No item selected")
+    focus(seat, "browser")
+    check_roundtrip(seat, *site, credential)
+    url, log = platform
+    register_platform_passkey(seat, url)
+    (added,) = wait_for(lambda: rp_ids(log, "REGISTERED"), "second passkey")
+    return added
+
+
+def check_paired(seat, enpass, url):
+    seat.wait_for_window("browser")
+    left, right = open_side_by_side(seat)
+    login = start_vault(seat, enpass)
+    (vault,) = windows_of(seat, VAULT_APP)
+    move_to_workspace(seat, vault["id"], 2)
+    for window in (left, right):
+        load(seat, window, url, FIXTURE_TITLE)
+    locked = "Enter your Enpass master password"
+    check_paired_dialog(seat, "locked-right", right, left, locked)
+    check_paired_dialog(seat, "locked-left", left, right, locked)
+
+    action(seat, "focus-window", "--id", str(vault["id"]))
+    time.sleep(0.5)
+    unlock_fixture(seat, login)
+    wait_text(seat, "paired-unlocked", "No item selected")
+    focus_window(seat, left)
+    check_paired_dialog(seat, "two-passkeys-right", right, left, "CHOOSE ACCOUNT")
+    check_paired_dialog(seat, "two-passkeys-left", left, right, "CHOOSE ACCOUNT")
 
 
 def move_to_workspace(seat, window_id, index):
@@ -251,20 +326,28 @@ def main():
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     binary = args.binary.resolve()
     credential = json.loads((RP / "fixture.json").read_text())["credential_id"]
-    prepare_browser_desktop(out, binary)
+    enpass = args.enpass.resolve()
+    seats = {name: out / name for name in ("unpaired", "pairing", "paired")}
+    for seat_out in seats.values():
+        prepare_browser_desktop(seat_out, binary)
     with (
         serve_fixtures() as server,
         tempfile.TemporaryDirectory(prefix="browser-enpass-home-") as home,
+        relying_party(out / "rp.log") as site,
+        relying_party(out / "platform-rp.log", platform=True) as platform,
     ):
         prepare_vault(Path(home))
         origin = f"http://localhost:{server.server_port}"
-        with Seat([str(binary)], out, scale=1, env={"HOME": home}) as seat:
-            check(
-                seat,
-                args.enpass.resolve(),
-                f"{origin}/enpass-abort.html?credential={credential}",
-                f"{origin}/web-edit.html",
-            )
+        url = f"{origin}/enpass-abort.html?credential={credential}"
+        app, env = [str(binary)], {"HOME": home}
+        with Seat(app, seats["unpaired"], scale=1, env=env) as seat:
+            check(seat, enpass, url, f"{origin}/web-edit.html")
+        with Seat(app, seats["pairing"], scale=1, env=env) as seat:
+            added = pair_and_add_passkey(seat, enpass, site, platform, credential)
+        # The pairing persists in the state directory. The restarted vault is locked.
+        env["XDG_STATE_HOME"] = str(seats["pairing"] / "state")
+        with Seat(app, seats["paired"], scale=1, env=env) as seat:
+            check_paired(seat, enpass, f"{url}&credential={added}")
 
 
 if __name__ == "__main__":
