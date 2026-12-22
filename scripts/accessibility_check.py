@@ -16,13 +16,21 @@ from threading import Thread
 
 from seat import Seat, executable_path, seat_processes
 
-LAUNCHER = "/usr/lib/at-spi-bus-launcher"
+# The app looks for the accessibility bus once, when it starts, and the seat's bus starts
+# no services. dbus-broker would start them through systemd, which the seat does not have.
+START = """
+ATSPI_DBUS_IMPLEMENTATION=dbus-daemon /usr/lib/at-spi-bus-launcher --launch-immediately &
+gdbus wait --session --timeout 10 org.a11y.Bus
+gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \\
+    --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>'
+exec "$0"
+"""
 WAIT = 15
 DIALOG_SCRIPT = "<script>setTimeout(() => confirm('Synthetic question'), 500)</script>"
 
 
 def client(arguments: list[str]) -> None:
-    """`list` prints every element; `press role name` presses the topmost match."""
+    """`list` prints every element; `press` or `focus` role name acts on the topmost match."""
     import gi
 
     gi.require_version("Atspi", "2.0")
@@ -35,16 +43,23 @@ def client(arguments: list[str]) -> None:
                 yield from walk(child)
 
     Atspi.init()
-    nodes = list(walk(Atspi.get_desktop(0)))
+    desktop = Atspi.get_desktop(0)
+    apps = [desktop.get_child_at_index(index) for index in range(desktop.get_child_count())]
+    # WPE puts web pages on the bus as applications of their own.
+    own = [app for app in apps if app and "AccessKit" in app.get_toolkit_name()]
+    if not own:
+        print("applications:", [(a.get_name(), a.get_toolkit_name()) for a in apps if a], file=sys.stderr)
+    nodes = [node for app in own for node in walk(app)]
     if arguments == ["list"]:
         print(json.dumps([describe(Atspi, node) for node in nodes]))
         return
-    _, role, name = arguments
+    verb, role, name = arguments
     found = [node for node in nodes if (node.get_role_name(), node.get_name()) == (role, name)]
     if not found:
         sys.exit(f"no {role} {name!r}")
-    if not found[-1].do_action(0):
-        sys.exit(f"{role} {name!r} refused the press")
+    target = found[-1]
+    if not (target.grab_focus() if verb == "focus" else target.do_action(0)):
+        sys.exit(f"{role} {name!r} refused: {verb}")
 
 
 def describe(atspi, node) -> dict:
@@ -83,24 +98,6 @@ class Check:
         self.origin = origin
         self.titles: set[str] = set()
         self.seat.env["DBUS_SESSION_BUS_ADDRESS"] = session_bus(seat)
-        log = (seat.out / "a11y-bus.log").open("w")
-        subprocess.Popen(
-            [LAUNCHER, "--launch-immediately"], env=seat.env, stdout=log, stderr=log
-        )
-        self.wait("accessibility bus", self.enable)
-
-    def enable(self) -> bool:
-        try:
-            for name in ("IsEnabled", "ScreenReaderEnabled"):
-                self.seat.run(
-                    "gdbus", "call", "--session", "--dest", "org.a11y.Bus",
-                    "--object-path", "/org/a11y/bus",
-                    "--method", "org.freedesktop.DBus.Properties.Set",
-                    "org.a11y.Status", name, "<true>",
-                )
-        except RuntimeError:
-            return False
-        return True
 
     def wait(self, label: str, condition):
         deadline = time.monotonic() + WAIT
@@ -156,26 +153,42 @@ def session_bus(seat: Seat) -> str:
     raise RuntimeError("no seat process has a session bus")
 
 
-def check_names(check: Check) -> None:
+def named_controls(check: Check, view: str) -> list[dict]:
+    """The view's elements that offer an action; each must have a name."""
     elements = check.elements()
-    (check.seat.out / "elements.json").write_text(json.dumps(elements, indent=1))
+    (check.seat.out / f"{view}.json").write_text(json.dumps(elements, indent=1))
     controls = [e for e in elements if e["actions"]]
     for control in controls:
         print(f"   {control['role']} | {control['name']}")
-    nameless = [e for e in controls if not e["name"]]
-    if nameless:
-        raise AssertionError(f"controls without a name: {nameless}")
-    for role, name in (
+    if nameless := [e for e in controls if not e["name"]]:
+        raise AssertionError(f"{view}: controls without a name: {nameless}")
+    print(f"ok: {view}: {len(controls)} controls, each with a name")
+    return controls
+
+
+def check_main_view(check: Check) -> None:
+    present = {(e["role"], e["name"]) for e in named_controls(check, "main view")}
+    required = {
         ("page tab", "Alpha"),
         ("page tab", "Bravo"),
         ("button", "Close Alpha"),
-        ("button", "Back"),
         ("button", "Reload"),
+        ("button", "Site information"),
         ("button", "New tab"),
-    ):
-        if not any((e["role"], e["name"]) == (role, name) for e in controls):
-            raise AssertionError(f"missing control: {role} {name!r}")
-    print(f"ok: {len(controls)} controls, each with a name")
+    }
+    if missing := required - present:
+        raise AssertionError(f"missing controls: {missing}")
+
+
+def check_panels(check: Check) -> None:
+    for opener in ("History subpanel", "Bookmarks", "Recently closed subpanel", "New panel", "Settings"):
+        before = {(e["role"], e["name"]) for e in check.elements()}
+        check.press("button", opener)
+        check.wait(f"{opener} opens", lambda: {(e["role"], e["name"]) for e in check.elements()} - before)
+        time.sleep(1)
+        named_controls(check, opener)
+        if opener == "New panel":
+            check.press("button", "Cancel")
 
 
 def check_presses(check: Check) -> None:
@@ -191,14 +204,32 @@ def check_presses(check: Check) -> None:
 def check_behind_menu(check: Check) -> None:
     tab = check.find("page tab", "Bravo")
     check.seat.click(*tab["centre"], button="right")
-    check.wait("the tab menu has named rows", lambda: any(
-        e["role"] == "menu item" and e["name"] for e in check.elements()
-    ))
+    check.wait("the tab menu has named rows", lambda: menu_rows(check))
     check.press("page tab", "Alpha")
     check.unchanged("a press on a tab behind the menu does not select it", "Bravo")
-    check.wait("that press closes the menu", lambda: not any(
-        e["role"] == "menu item" for e in check.elements()
-    ))
+    if not menu_rows(check):
+        raise AssertionError("a press behind the menu closed it")
+    check.seat.key("Escape")
+    check.wait("Escape closes the menu", lambda: not menu_rows(check))
+
+
+def menu_rows(check: Check) -> list[dict]:
+    return [e for e in check.elements() if e["role"] == "menu item" and e["name"]]
+
+
+def check_site_information(check: Check) -> None:
+    def popup() -> bool:
+        return any(e["role"] == "dialog" for e in check.elements())
+
+    check.press("button", "Site information")
+    check.wait("a press on Site information opens it", popup)
+    check.seat.key("Escape")
+    check.wait("Escape closes it", lambda: not popup())
+    check.seat.run(sys.executable, __file__, "client", "focus", "button", "Site information")
+    check.seat.key("Return")
+    check.wait("Enter on the focused button opens it", popup)
+    check.seat.key("Escape")
+    check.wait("Escape closes it again", lambda: not popup())
 
 
 def check_behind_dialog(check: Check) -> None:
@@ -225,17 +256,19 @@ def main() -> None:
     with ThreadingHTTPServer(("127.0.0.1", 0), Pages) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with Seat([str(options.binary)], options.out, scale=1) as seat:
+            with Seat(["sh", "-ec", START, str(options.binary)], options.out, scale=1) as seat:
                 seat.wait_for_window("browser-agent" if options.flat else "browser")
                 check = Check(seat, f"http://127.0.0.1:{server.server_port}")
                 check.wait("the window is on the accessibility bus", lambda: check.selected_tab())
                 check.open_page("Alpha", new_tab=False)
                 check.open_page("Bravo", new_tab=True)
-                check_names(check)
+                check_main_view(check)
                 check_presses(check)
+                check_site_information(check)
                 check_behind_menu(check)
                 if not options.flat:
                     check_behind_dialog(check)
+                    check_panels(check)
         finally:
             server.shutdown()
     print("PASS")

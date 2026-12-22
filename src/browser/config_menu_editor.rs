@@ -67,6 +67,7 @@ impl ConfigPage {
             svg().path("icons/list.svg"),
             "Open visual menu editor",
         )
+        .accessibility_label(format!("Open visual menu editor for {pref}"))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.edit_menu_preference(pref, window, cx);
         }))

@@ -82,6 +82,9 @@ fn site_info_button(icon: &'static [u8], open: bool) -> Button {
         .accessibility_label(LABEL)
         .aria_expanded(open)
         .tooltip(LABEL)
+        // The popover opens on mouse-down. A click handler makes the button offer a press to
+        // accessibility clients; that press arrives as a mouse click.
+        .on_click(|_, _, _| {})
         .child(toolbar_icon(
             icon,
             style::ADDRESS_ICON,
