@@ -112,7 +112,8 @@ pub(super) fn accessible_control(
 }
 
 /// A point where the pointer reaches `hitbox`, if nothing covers all of it. It looks at each row
-/// of device pixels in the window, because GPUI can scroll a drawn list without telling the hitbox's owner.
+/// of device pixels in the window, because GPUI can scroll a drawn list without telling the
+/// hitbox's owner.
 fn reachable_point(hitbox: &Hitbox, window: &Window) -> Option<Point<Pixels>> {
     let scale = window.scale_factor();
     let rows = (f32::from(window.viewport_size().height) * scale) as usize;
