@@ -1,0 +1,248 @@
+"""Read and press Browser's own controls over AT-SPI, as an accessibility client does.
+
+Run from scripts/: python accessibility_check.py OUT --binary PATH [--flat]
+`--flat` is for the Agent build, which has no panels and no page dialog.
+The seat has its own D-Bus and accessibility bus; nothing reaches the desktop.
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from seat import Seat, executable_path, seat_processes
+
+LAUNCHER = "/usr/lib/at-spi-bus-launcher"
+WAIT = 15
+DIALOG_SCRIPT = "<script>setTimeout(() => confirm('Synthetic question'), 500)</script>"
+
+
+def client(arguments: list[str]) -> None:
+    """`list` prints every element; `press role name` presses the topmost match."""
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def walk(node):
+        yield node
+        for index in range(node.get_child_count()):
+            if child := node.get_child_at_index(index):
+                yield from walk(child)
+
+    Atspi.init()
+    nodes = list(walk(Atspi.get_desktop(0)))
+    if arguments == ["list"]:
+        print(json.dumps([describe(Atspi, node) for node in nodes]))
+        return
+    _, role, name = arguments
+    found = [node for node in nodes if (node.get_role_name(), node.get_name()) == (role, name)]
+    if not found:
+        sys.exit(f"no {role} {name!r}")
+    if not found[-1].do_action(0):
+        sys.exit(f"{role} {name!r} refused the press")
+
+
+def describe(atspi, node) -> dict:
+    action = node.get_action_iface()
+    component = node.get_component_iface()
+    box = component.get_extents(atspi.CoordType.WINDOW) if component else None
+    return {
+        "role": node.get_role_name(),
+        "name": node.get_name() or "",
+        "selected": node.get_state_set().contains(atspi.StateType.SELECTED),
+        "actions": action.get_n_actions() if action else 0,
+        "centre": [box.x + box.width // 2, box.y + box.height // 2] if box else None,
+    }
+
+
+class Pages(BaseHTTPRequestHandler):
+    """/Name is a page titled Name; /Question also opens a confirm dialog."""
+
+    def do_GET(self):
+        name = self.path.strip("/")
+        script = DIALOG_SCRIPT if name == "Question" else ""
+        body = f"<!doctype html><title>{name}</title><h1>{name}</h1>{script}".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+class Check:
+    def __init__(self, seat: Seat, origin: str):
+        self.seat = seat
+        self.origin = origin
+        self.titles: set[str] = set()
+        self.seat.env["DBUS_SESSION_BUS_ADDRESS"] = session_bus(seat)
+        log = (seat.out / "a11y-bus.log").open("w")
+        subprocess.Popen(
+            [LAUNCHER, "--launch-immediately"], env=seat.env, stdout=log, stderr=log
+        )
+        self.wait("accessibility bus", self.enable)
+
+    def enable(self) -> bool:
+        try:
+            for name in ("IsEnabled", "ScreenReaderEnabled"):
+                self.seat.run(
+                    "gdbus", "call", "--session", "--dest", "org.a11y.Bus",
+                    "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set",
+                    "org.a11y.Status", name, "<true>",
+                )
+        except RuntimeError:
+            return False
+        return True
+
+    def wait(self, label: str, condition):
+        deadline = time.monotonic() + WAIT
+        while not (value := condition()):
+            if time.monotonic() > deadline:
+                self.seat.screenshot("failure")
+                (self.seat.out / "failure.json").write_text(json.dumps(self.elements(), indent=1))
+                raise AssertionError(f"timed out: {label}")
+            time.sleep(0.3)
+        print(f"ok: {label}")
+        return value
+
+    def elements(self) -> list[dict]:
+        return json.loads(self.seat.run(sys.executable, __file__, "client", "list"))
+
+    def find(self, role: str, name: str) -> dict | None:
+        return next((e for e in self.elements() if (e["role"], e["name"]) == (role, name)), None)
+
+    def press(self, role: str, name: str) -> None:
+        self.seat.run(sys.executable, __file__, "client", "press", role, name)
+
+    def selected_tab(self) -> str | None:
+        return next(
+            (e["name"] for e in self.elements() if e["role"] == "page tab" and e["selected"]), None
+        )
+
+    def wait_selected(self, label: str, name: str) -> None:
+        self.wait(label, lambda: self.selected_tab() == name)
+
+    def unchanged(self, label: str, name: str) -> None:
+        time.sleep(1.5)
+        actual = self.selected_tab()
+        if actual != name:
+            raise AssertionError(f"{label}: selected tab is {actual!r}, expected {name!r}")
+        print(f"ok: {label}")
+
+    def open_page(self, name: str, new_tab: bool) -> None:
+        if new_tab:
+            self.press("button", "New tab")
+            self.wait(f"new tab for {name}", lambda: self.selected_tab() not in self.titles)
+        self.seat.navigate(f"{self.origin}/{name}")
+        self.wait_selected(f"{name} is the selected tab", name)
+        self.titles.add(name)
+
+
+def session_bus(seat: Seat) -> str:
+    """The address of the seat's own bus, from a process that runs on it."""
+    prefix = b"DBUS_SESSION_BUS_ADDRESS="
+    for pid in seat_processes(seat.runtime):
+        for item in (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0"):
+            if item.startswith(prefix):
+                return item.removeprefix(prefix).decode()
+    raise RuntimeError("no seat process has a session bus")
+
+
+def check_names(check: Check) -> None:
+    elements = check.elements()
+    (check.seat.out / "elements.json").write_text(json.dumps(elements, indent=1))
+    controls = [e for e in elements if e["actions"]]
+    for control in controls:
+        print(f"   {control['role']} | {control['name']}")
+    nameless = [e for e in controls if not e["name"]]
+    if nameless:
+        raise AssertionError(f"controls without a name: {nameless}")
+    for role, name in (
+        ("page tab", "Alpha"),
+        ("page tab", "Bravo"),
+        ("button", "Close Alpha"),
+        ("button", "Back"),
+        ("button", "Reload"),
+        ("button", "New tab"),
+    ):
+        if not any((e["role"], e["name"]) == (role, name) for e in controls):
+            raise AssertionError(f"missing control: {role} {name!r}")
+    print(f"ok: {len(controls)} controls, each with a name")
+
+
+def check_presses(check: Check) -> None:
+    check.press("page tab", "Alpha")
+    check.wait_selected("a press on a tab selects it", "Alpha")
+    check.press("page tab", "Bravo")
+    check.wait_selected("a press on another tab selects that one", "Bravo")
+    check.open_page("Charlie", new_tab=False)
+    check.press("button", "Back")
+    check.wait_selected("a press on Back goes back", "Bravo")
+
+
+def check_behind_menu(check: Check) -> None:
+    tab = check.find("page tab", "Bravo")
+    check.seat.click(*tab["centre"], button="right")
+    check.wait("the tab menu has named rows", lambda: any(
+        e["role"] == "menu item" and e["name"] for e in check.elements()
+    ))
+    check.press("page tab", "Alpha")
+    check.unchanged("a press on a tab behind the menu does not select it", "Bravo")
+    check.wait("that press closes the menu", lambda: not any(
+        e["role"] == "menu item" for e in check.elements()
+    ))
+
+
+def check_behind_dialog(check: Check) -> None:
+    check.open_page("Question", new_tab=False)
+    check.wait("the page dialog is open", lambda: check.find("button", "OK"))
+    check.press("page tab", "Alpha")
+    check.unchanged("a press on a tab behind the dialog has no effect", "Question")
+    check.press("button", "Back")
+    check.unchanged("a press on Back behind the dialog has no effect", "Question")
+    if not check.find("button", "OK"):
+        raise AssertionError("a press behind the dialog closed it")
+    check.press("button", "OK")
+    check.wait("a press on OK closes the dialog", lambda: not check.find("button", "OK"))
+    check.press("page tab", "Alpha")
+    check.wait_selected("the same press works after the dialog is closed", "Alpha")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=executable_path, required=True)
+    parser.add_argument("--flat", action="store_true", help="the Agent build")
+    options = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", 0), Pages) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with Seat([str(options.binary)], options.out, scale=1) as seat:
+                seat.wait_for_window("browser-agent" if options.flat else "browser")
+                check = Check(seat, f"http://127.0.0.1:{server.server_port}")
+                check.wait("the window is on the accessibility bus", lambda: check.selected_tab())
+                check.open_page("Alpha", new_tab=False)
+                check.open_page("Bravo", new_tab=True)
+                check_names(check)
+                check_presses(check)
+                check_behind_menu(check)
+                if not options.flat:
+                    check_behind_dialog(check)
+        finally:
+            server.shutdown()
+    print("PASS")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["client"]:
+        client(sys.argv[2:])
+    else:
+        main()
