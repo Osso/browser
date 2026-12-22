@@ -229,7 +229,7 @@ impl Browser {
         };
         let tab = self.tabs.get_mut(&id).expect("unloaded tab exists");
         tab.view = ViewLifecycle::Live;
-        if id != self.active && tab.background_since.is_none() {
+        if id != self.active {
             tab.background_since = Some(Instant::now());
         }
         let has_document = !tab.url.is_empty() && !is_internal_url(&tab.url);

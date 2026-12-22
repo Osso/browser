@@ -211,6 +211,7 @@ pub(super) fn dispatch_when_ready(
 }
 
 /// Waits up to three seconds for a loaded web document, and returns its view and origin.
+/// After that, a displayed document is enough: one stalled resource can keep a page loading.
 fn ready_document(
     view: &WebView,
     state: &super::ViewPasskeyState,
@@ -220,13 +221,14 @@ fn ready_document(
     async move {
         let deadline = Instant::now() + Duration::from_secs(3);
         while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
-            if !view.is_loading()
+            let timed_out = Instant::now() >= deadline;
+            if (timed_out || !view.is_loading())
                 && state.borrow().document_id.is_some()
                 && let Some(origin) = view.uri().as_deref().and_then(shared_view::origin)
             {
                 return Ok((view, origin));
             }
-            if Instant::now() >= deadline {
+            if timed_out {
                 break;
             }
             glib::timeout_future(Duration::from_millis(40)).await;

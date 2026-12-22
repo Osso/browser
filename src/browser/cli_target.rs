@@ -136,6 +136,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.restart_idle_sleep(id, cx);
         let Some(tab) = self.tabs.get(&id) else {
             let _ = reply.send(Err("unknown tab".into()));
             return;
@@ -154,6 +155,7 @@ impl Browser {
                     }
                 };
                 self.wake_tab(id, window, cx);
+                self.set_page_stopped(id, false, cx);
                 self.load_tab_url(id, destination.as_str(), window, cx);
                 let _ = reply.send(Ok(destination.into()));
             }
@@ -165,12 +167,16 @@ impl Browser {
             }
             SharedCommand::Back | SharedCommand::Forward | SharedCommand::Reload => {
                 self.wake_tab(id, window, cx);
+                self.set_page_stopped(id, false, cx);
                 self.engine.send(match command {
                     SharedCommand::Back => Command::Back(id),
                     SharedCommand::Forward => Command::Forward(id),
                     _ => Command::Reload(id),
                 });
                 let _ = reply.send(Ok("ok".into()));
+            }
+            command if self.is_page_stopped(id) && reads_page(&command) => {
+                let _ = reply.send(Err("page crashed".into()));
             }
             command => {
                 match &command {
@@ -195,6 +201,14 @@ impl Browser {
             }
         }
     }
+}
+
+/// Whether `command` needs the page's process. Dialogs and the logs do not.
+fn reads_page(command: &SharedCommand) -> bool {
+    !matches!(
+        command,
+        SharedCommand::Dialog(_) | SharedCommand::FailedRequests | SharedCommand::Downloads
+    )
 }
 
 fn web_url(url: &str) -> Result<url::Url, String> {
