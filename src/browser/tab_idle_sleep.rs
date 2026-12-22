@@ -84,6 +84,17 @@ impl Browser {
         self.refresh_idle_sleep_tabs([previous], cx);
     }
 
+    /// Gives a background tab a full interval again because browser-cli uses it.
+    pub(super) fn restart_idle_sleep(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.suspend_idle_sleep_tab(id);
+        self.update_tab(id, |tab| {
+            if let Some(since) = tab.background_since.as_mut() {
+                *since = Instant::now();
+            }
+        });
+        self.refresh_idle_sleep_tabs([id], cx);
+    }
+
     pub(super) fn forget_idle_sleep_tab(&mut self, id: TabId) {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;

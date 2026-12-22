@@ -1,19 +1,25 @@
-"""Check that a background tab that browser-cli opens in the Agent panel
-auto-sleeps after `tabs.auto_sleep_minutes`, even though one of its page
-resources never answers, so its load never finishes.
+"""Check when a background browser-cli tab sleeps, and what it answers if its page crashes.
 
-Build the desktop browser, then run:
-    python scripts/agent_tab_sleep_check.py OUT [--binary PATH]
+With `tabs.auto_sleep_minutes` = 1, and one page resource that never answers:
+the page is readable, it stays awake while browser-cli uses it, a crash is
+reported and ends with `open`, and an unused tab sleeps.
+
+Build the browser, then run:
+    python scripts/agent_tab_sleep_check.py OUT [--browser browser|agent] [--binary PATH]
 Uses a private seat, a localhost fixture and a throwaway Ed25519 key.
 """
 
 import argparse
 import json
+import os
+import shutil
+import signal
 import time
 from pathlib import Path
 
-from background_tab_check import PROBE, Signer, call, wait_for
-from seat import TARGET, RangeHandler, Seat, serve_fixtures
+from background_tab_check import PROBE, Signer, wait_for
+from seat import TARGET, RangeHandler, Seat, seat_processes, serve_fixtures
+from tab_owner_check import APP_IDS, Sessions
 
 
 class HangingHandler(RangeHandler):
@@ -27,56 +33,92 @@ class HangingHandler(RangeHandler):
 
 
 PREFS = '"tabs.auto_sleep_minutes" = 1\n'
+IN_USE_SECONDS = 80
 
 
-def check(out: Path, binary: Path, renderer: str):
+def page_processes(seat):
+    return {
+        pid
+        for pid in seat_processes(seat.runtime)
+        if "WPEWebProcess" in os.readlink(f"/proc/{pid}/exe")
+    }
+
+
+def is_loaded(sessions, tab):
+    return next(row["loaded"] for row in sessions.rows("a") if row["id"] == tab)
+
+
+def check_tab_in_use(sessions, tab):
+    """A mark in the page is lost if the tab sleeps and wakes between two reads."""
+    sessions.call("a", "eval", tab, "document.body.dataset.mark = 'kept'")
+    read = "document.body.dataset.mark ?? 'lost'"
+    deadline = time.monotonic() + IN_USE_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(10)
+        mark = json.loads(sessions.call("a", "eval", tab, read))
+        assert mark == "kept", "the CLI tab slept while browser-cli used it"
+    print(f"PASS a CLI tab in use stays awake for {IN_USE_SECONDS} s")
+
+
+def check_crash(sessions, tab, processes, url):
+    for pid in processes:
+        os.kill(pid, signal.SIGKILL)
+    crashed = {"ok": False, "error": "page crashed"}
+    wait_for(
+        lambda: sessions.reply("a", "title", tab),
+        lambda reply: reply == crashed,
+        "the crash was not reported",
+    )
+    sessions.call("a", "open", tab, url)
+    sessions.wait_title("a", tab, "Probe")
+    print("PASS a crashed page is reported, and open ends that state")
+
+
+def check(out: Path, app: str, binary: Path, renderer: str):
     web = out / "web"
     web.mkdir(parents=True, exist_ok=True)
     (web / "probe.html").write_text(PROBE + '<img src="/hang">')
-    (web / "shown.html").write_text("<!doctype html><title>Shown</title><p>Shown tab")
-    prefs = out / "config/browser/prefs.toml"
-    prefs.parent.mkdir(parents=True, exist_ok=True)
-    prefs.write_text(PREFS)
-    with serve_fixtures(web, handler=HangingHandler) as server:
-        origin = f"http://localhost:{server.server_port}"
-        signer = Signer(out, out / "config")
-        with Seat(
-            [str(binary), f"{origin}/shown.html"], out, renderer=renderer, scale=1
-        ) as seat:
-            socket_path = seat.runtime / "browser/shared-tab.sock"
-            wait_for(socket_path.exists, bool, "shared-tab socket", timeout=20)
-            row = json.loads(
-                call(
-                    seat,
-                    signer,
-                    {"tab": 0, "command": "new", "argument": f"{origin}/probe.html"},
-                )
-            )
-            tab = row["id"]
-            rows = lambda: json.loads(call(seat, signer, {"tab": 0, "command": "list"}))
-            row = lambda: next(r for r in rows() if r["id"] == tab)
-            loaded = lambda: row()["loaded"]
-            title = wait_for(
-                lambda: row()["title"],
-                lambda title: title == "Probe",
-                "the CLI tab did not load",
-            )
-            print(f"CLI tab {tab} ({title}) loaded={loaded()}")
-            wait_for(
-                loaded,
-                lambda value: value is False,
-                "the CLI tab never slept",
-                timeout=100,
-            )
-            print(
-                "PASS background CLI tab auto-slept after tabs.auto_sleep_minutes = 1"
-            )
+    signer = Signer(out, out / "config")
+    config = out / "config" / app
+    config.mkdir(parents=True, exist_ok=True)
+    if app != "browser":
+        shutil.copy2(out / "config/browser/signed-picker-pin.txt", config)
+    (config / "prefs.toml").write_text(PREFS)
+    with (
+        serve_fixtures(web, handler=HangingHandler) as server,
+        Seat([str(binary)], out, renderer=renderer, scale=1) as seat,
+    ):
+        url = f"http://localhost:{server.server_port}/probe.html"
+        sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
+        before = page_processes(seat)
+        tab = json.loads(sessions.call("a", "new", 0, url))["id"]
+        sessions.wait_title("a", tab, "Probe")
+        print("PASS a page with a stalled resource is readable")
+        processes = page_processes(seat) - before
+        assert processes, "the CLI tab has no page process of its own"
+        check_tab_in_use(sessions, tab)
+        check_crash(sessions, tab, processes, url)
+        wait_for(
+            lambda: is_loaded(sessions, tab),
+            lambda loaded: not loaded,
+            "the unused CLI tab never slept",
+            timeout=100,
+        )
+        print("PASS an unused CLI tab sleeps although its load never finishes")
+        sessions.wait_title("a", tab, "Probe")
+        sessions.call("a", "eval", tab, "document.title")
+        time.sleep(3)
+        assert is_loaded(sessions, tab), "the woken CLI tab slept again at once"
+        print("PASS a woken CLI tab stays awake")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--browser", choices=tuple(APP_IDS), default="browser")
     parser.add_argument("--binary", type=Path, default=TARGET / "release/browser")
     parser.add_argument("--renderer", default="gles2")
     args = parser.parse_args()
-    check(args.out.resolve(), args.binary.resolve(), args.renderer)
+    check(
+        args.out.resolve(), APP_IDS[args.browser], args.binary.resolve(), args.renderer
+    )
