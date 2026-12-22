@@ -172,7 +172,8 @@ def check(out: Path, app: str, binary: Path):
             '"tabs.move_new_tab_parent_active_panel" = true\n'
         )
         database = out / "data/browser/session.sqlite"
-        database.unlink()
+        for path in database.parent.glob("session.sqlite*"):
+            path.unlink()
         with Seat([str(binary)], out, renderer="pixman", scale=1) as seat:
             sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
             check_popup_in_ordinary_panel(sessions, database, origin)
