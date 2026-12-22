@@ -340,7 +340,7 @@ async fn check_click_wait(view: &WebView, origin: &str) {
     use SharedCommand::*;
     let setup = r#"
         document.body.innerHTML = `<a id=link target=_blank href="/link">link</a>
-            <button id=script onclick="open('/one'); open('/two')">script</button>
+            <button id=script onclick="window.open('/one'); window.open('/two')">script</button>
             <button id=busy onclick="for (const end = Date.now() + 2500; Date.now() < end;);">busy</button>`;
         true
     "#;
