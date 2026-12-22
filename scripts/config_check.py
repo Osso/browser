@@ -286,11 +286,11 @@ class Checks:
 
     def check(self, seat, name, observe, action=None, timeout=12):
         image_name = f"{len(self.results) + 1:02d}-{name}"
-        deadline = time.monotonic() + timeout
         ok, seen = False, ""
         try:
             if action:
                 action()
+            deadline = time.monotonic() + timeout
             while True:
                 image = seat.screenshot(image_name)
                 ok, seen = observe(image)
