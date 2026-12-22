@@ -1,10 +1,9 @@
 //! Browser-owned view of saved site certificate exceptions and browser-only CA roots.
 
-use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::style::{self, scaled_px};
 use crate::ca_store;

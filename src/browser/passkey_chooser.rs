@@ -1,9 +1,9 @@
 //! Trusted provider selection for passkey ceremonies, separate from script responses.
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::{Browser, style};
 use crate::engine::TabId;
@@ -182,7 +182,7 @@ impl Browser {
             .p_4()
             .gap_3()
             .rounded(px(style::RADIUS))
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::frame_fg())
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .child(

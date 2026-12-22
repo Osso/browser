@@ -1,11 +1,12 @@
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::appearance::variables::StyleVariables;
 use super::{Browser, GROUP_URL, style};
+use crate::browser::controls::well;
 use crate::engine::TabId;
 use crate::prefs::PrefValue;
 use crate::tabs::{PanelId, Placement};
@@ -165,11 +166,11 @@ impl Browser {
             .p_4()
             .gap_3()
             .rounded(px(style::RADIUS))
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::frame_fg())
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .child(div().text_lg().child("New tab group"))
-            .child(Input::new(&draft.title))
+            .child(well(Input::new(&draft.title), &draft.title, cx))
             .child(self.group_prompt_toggle(draft.skip_next, cx))
             .child(self.group_config_buttons(cx))
     }

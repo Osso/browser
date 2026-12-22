@@ -15,6 +15,7 @@ use super::style::scaled_px;
 use super::{Browser, SidebarView, ToggleSearch, style};
 #[cfg(feature = "bookmarks")]
 use crate::bookmarks::{BookmarkId, Kind};
+use crate::browser::controls::{Well, well};
 use crate::engine::TabId;
 use crate::panel_layout::PanelLayout;
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
@@ -712,7 +713,7 @@ impl Browser {
             .h(scaled_px(style::SIDEBAR_SEARCH_HEIGHT))
             .gap_1()
             .text_color(style::toolbar_fg())
-            .child(self.render_sidebar_search_input())
+            .child(self.render_sidebar_search_input(cx))
             .when_some(count, |bar, count| {
                 bar.child(
                     div()
@@ -735,14 +736,14 @@ impl Browser {
         )
     }
 
-    fn render_sidebar_search_input(&self) -> Input {
-        Input::new(&self.sidebar_search.input)
+    fn render_sidebar_search_input(&self, cx: &App) -> Well<Input> {
+        let field = Input::new(&self.sidebar_search.input)
             .flex_1()
             .min_w_0()
-            .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
             .text_size(style::tab_font())
-            .aria_label("Search sidebar")
+            .aria_label("Search sidebar");
+        well(field, &self.sidebar_search.input, cx)
     }
 
     fn render_search_clear(&self, cx: &mut Context<Self>) -> Stateful<Div> {

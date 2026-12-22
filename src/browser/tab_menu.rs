@@ -20,11 +20,10 @@ use sorting::sort_submenu;
 
 use std::borrow::Cow;
 
-use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::Browser;
 #[cfg(feature = "bookmarks")]
@@ -847,13 +846,10 @@ impl Menu {
             .max_w_full()
             .max_h(viewport.height)
             .overflow_y_scroll()
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::frame_fg())
             .text_size(theme::font())
             .rounded(scaled_px(theme::POPUP_RADIUS))
-            .border(scaled_px(1.))
-            .border_color(style::hover_overlay())
-            .shadow(theme::shadow())
             .p(scaled_px(theme::OUTER))
             .occlude()
             .when(!self.tools.is_empty(), |menu| {
@@ -890,7 +886,7 @@ impl Tool {
         let action = self.action.clone();
         Button::new(("tab-tool", index))
             .ghost()
-            .with_size(ComponentSize::Small)
+            .small()
             .flex_1()
             .h_full()
             .disabled(action.is_none())

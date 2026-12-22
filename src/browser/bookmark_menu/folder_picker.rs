@@ -1,12 +1,13 @@
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::{BookmarkPopup, View, now, popup_actions, popup_heading};
 use crate::bookmarks::{BookmarkId, SavedBookmark};
 use crate::browser::Browser;
 use crate::browser::bookmarks_panel::SaveBookmarkPanel;
+use crate::browser::controls::well;
 use crate::browser::style::{self, scaled_px};
 use crate::tabs::PanelId;
 
@@ -203,12 +204,11 @@ impl Browser {
             .p_2()
             .gap_2()
             .child(popup_heading(picker.heading))
-            .children(
-                picker
-                    .title
-                    .as_ref()
-                    .map(|title| v_flex().child("Folder name").child(Input::new(title))),
-            )
+            .children(picker.title.as_ref().map(|title| {
+                v_flex()
+                    .child("Folder name")
+                    .child(well(Input::new(title), title, cx))
+            }))
             .child(
                 v_flex()
                     .id("bookmark-folders")

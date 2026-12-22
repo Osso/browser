@@ -3,10 +3,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::shortcuts::{format_shortcut, parse_shortcuts};
 use super::{Browser, EditTarget, PanelPopup};
 use crate::browser::appearance::SidebarAppearance;
+use crate::browser::controls::{sidebar_palette, well};
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
 use crate::colors::ContainerColor;
@@ -123,7 +125,7 @@ impl Browser {
                         .bottom(scaled_px(style::MARGIN))
                         .left(scaled_px(style::MARGIN))
                         .right(scaled_px(style::MARGIN))
-                        .child(panel_popup_frame(content, &self.sidebar_appearance)),
+                        .child(panel_popup_frame(content, &self.sidebar_appearance, cx)),
                 )
                 .into_any_element(),
         )
@@ -142,7 +144,7 @@ impl Browser {
             } else {
                 "Panel settings"
             }))
-            .child(Input::new(&editor.name).small())
+            .child(well(Input::new(&editor.name).small(), &editor.name, cx))
             .child(field_label("Icon"))
             .child(render_icon_picker(
                 &editor.draft,
@@ -171,7 +173,11 @@ impl Browser {
             })
             .child(render_panel_flags(&editor.draft, cx))
             .child(field_label("New-tab shortcuts"))
-            .child(Input::new(&editor.shortcuts).small())
+            .child(well(
+                Input::new(&editor.shortcuts).small(),
+                &editor.shortcuts,
+                cx,
+            ))
             .child(field_label(
                 "Separate entries with spaces. Use | for a new row, or enter a JSON list.",
             ))
@@ -236,7 +242,7 @@ impl Browser {
                 cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx)),
             ));
         form.child(field_label("Move rules (space-separated)"))
-            .child(Input::new(&editor.rules).small())
+            .child(well(Input::new(&editor.rules).small(), &editor.rules, cx))
             .child(field_label(
                 #[cfg(feature = "containers")]
                 "URL, /regexp/, or container:id. Prefix top: for roots and off: to disable a rule.",
@@ -244,7 +250,11 @@ impl Browser {
                 "URL or /regexp/. Prefix top: for roots and off: to disable a rule.",
             ))
             .child(field_label("Custom icon (optional)"))
-            .child(Input::new(&editor.custom_icon).small())
+            .child(well(
+                Input::new(&editor.custom_icon).small(),
+                &editor.custom_icon,
+                cx,
+            ))
             .child(field_label("If no rule matches"))
             .child(
                 popup_button("excluded-panel", excluded.to_owned()).on_click(
@@ -624,15 +634,18 @@ pub(super) fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
     }))
 }
 
-fn panel_popup_frame(content: AnyElement, appearance: &SidebarAppearance) -> Stateful<Div> {
+fn panel_popup_frame(
+    content: AnyElement,
+    appearance: &SidebarAppearance,
+    cx: &App,
+) -> Stateful<Div> {
     v_flex()
         .id("panel-popup")
         .max_h_full()
         .overflow_y_scroll()
         .p_2()
         .rounded(scaled_px(style::RADIUS))
-        .bg(appearance.toolbar_bg())
-        .shadow_lg()
+        .plate(&sidebar_palette(appearance, appearance.toolbar_bg(), cx))
         .child(div().flex_none().child(content))
 }
 

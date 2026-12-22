@@ -9,6 +9,7 @@ use gpui_kit::*;
 use super::editor::{cancel_form_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
 use crate::browser::SidebarView;
+use crate::browser::controls::well;
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, PanelIcon};
 use crate::tabs::PanelId;
 
@@ -201,10 +202,14 @@ impl Browser {
                 "Panel settings"
             }))
             .child(field_label("Panel name"))
-            .child(Input::new(&editor.name).small())
+            .child(well(Input::new(&editor.name).small(), &editor.name, cx))
             .child(editor.choices(cx))
             .child(field_label("Custom icon (optional)"))
-            .child(Input::new(&editor.custom_icon).small())
+            .child(well(
+                Input::new(&editor.custom_icon).small(),
+                &editor.custom_icon,
+                cx,
+            ))
             .child(editor.behavior_flags(cx))
             .children(editor.error.as_deref().map(error_text))
             .child(h_flex().gap_1().child(cancel_form_button(cx)).child(

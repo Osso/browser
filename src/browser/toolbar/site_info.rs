@@ -1,7 +1,7 @@
 use gpui_kit::base::Popover;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 use url::Origin;
 
 use super::{Toolbar, ToolbarEvent, style, toolbar_icon};
@@ -64,8 +64,8 @@ impl Toolbar {
                 });
             })
             .trigger_with(move |open, _, _| site_info_button(icon, open).into_any_element())
-            .content(move |_, window, _| {
-                render_connection(&info, window.viewport_size(), site_info_toolbar)
+            .content(move |_, window, cx| {
+                render_connection(&info, window.viewport_size(), site_info_toolbar, cx)
             })
     }
 }
@@ -89,30 +89,32 @@ fn site_info_button(icon: &'static [u8], open: bool) -> Button {
         ))
 }
 
-fn popup_frame(viewport: Size<Pixels>) -> Div {
+fn popup_frame(viewport: Size<Pixels>, cx: &App) -> Div {
     let w = style::scaled_px(POPUP_WIDTH).min(viewport.width);
     div()
         .w(w)
         .rounded(style::scaled_px(9.))
-        .border_1()
-        .border_color(style::indent_line())
-        .bg(style::frame_bg())
+        .plate(&Palette::of(cx))
         .text_color(style::toolbar_fg())
         .text_size(style::scaled_px(13.))
         .p(style::scaled_px(12.))
-        .shadow_lg()
         .flex()
         .flex_col()
         .gap(style::scaled_px(5.))
 }
 
-fn render_connection(info: &SiteInfo, viewport: Size<Pixels>, toolbar: WeakEntity<Toolbar>) -> Div {
+fn render_connection(
+    info: &SiteInfo,
+    viewport: Size<Pixels>,
+    toolbar: WeakEntity<Toolbar>,
+    cx: &App,
+) -> Div {
     let (status, site) = match &info.connection {
         SiteConnection::Unavailable => ("Connection information is unavailable.", None),
         SiteConnection::Internal => ("This page does not use a site connection.", None),
         SiteConnection::Site(origin, transport) => (transport_message(transport), Some(origin)),
     };
-    let popup = popup_frame(viewport)
+    let popup = popup_frame(viewport, cx)
         .child(div().font_weight(FontWeight::SEMIBOLD).child(LABEL))
         .when_some(site.and_then(site_hostname), |popup, hostname| {
             popup.child(detail_row("Hostname", &hostname))

@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::appearance::SidebarAppearance;
 use super::mouse::{self, WheelZone};
@@ -17,6 +18,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
+use crate::browser::controls::sidebar_palette;
 use crate::engine::TabId;
 use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
@@ -342,7 +344,7 @@ impl Browser {
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
         let appearance = &self.sidebar_appearance;
-        self.tab_plate(id, tab, active)
+        self.tab_plate(id, tab, active, cx)
             .id(("pinned", id as usize))
             .size(scaled_px(style::PINNED_SIZE))
             .when(layout.list, |row| row.w_full())
@@ -599,7 +601,7 @@ impl Browser {
         let id = row.id;
         let audible = tab.is_some_and(|t| t.playing || t.muted || t.media_paused);
         let body = self
-            .tab_plate(id, tab, active)
+            .tab_plate(id, tab, active, cx)
             .id(("tab-result", id as usize))
             .w_full()
             .min_h(scaled_px(self.sidebar_appearance.first_line_height()))
@@ -634,7 +636,7 @@ impl Browser {
         result_style(body, matched, selected, self.sidebar_appearance.accent())
     }
 
-    fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool) -> Div {
+    fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool, cx: &App) -> Div {
         let appearance = &self.sidebar_appearance;
         div()
             .relative()
@@ -642,11 +644,15 @@ impl Browser {
             .when(appearance.plain && !active, |plate| {
                 plate.bg(appearance.toolbar_bg())
             })
+            .border_1()
+            .border_color(transparent_black())
             .when(active, |plate| {
+                let palette = sidebar_palette(appearance, appearance.toolbar_bg(), cx);
                 plate
-                    .bg(appearance.active_bg())
+                    .selected_bar(&palette)
                     .text_color(appearance.tab_fg(true))
-                    .shadow(active_tab_shadow())
+                    // A color the user gave the active tab replaces the metal.
+                    .when_some(appearance.custom_active_bg(), |plate, fill| plate.bg(fill))
             })
             .when(!active, |plate| {
                 plate.hover(|style| style.bg(appearance.hover_overlay()))
@@ -989,18 +995,6 @@ pub(super) fn nav_button_content(
         .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
         .active(|s| s.bg(style::pressed_overlay()))
         .child(glyph)
-}
-
-/// Sidebery's dark active-element shadow, shared by rows and pinned tabs.
-fn active_tab_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow::new(px(0.), scaled_px(1.), rgba(0x00000048).into())
-            .blur_radius(scaled_px(4.))
-            .spread_radius(scaled_px(-1.)),
-        BoxShadow::new(px(0.), px(0.), rgba(0xffffff08).into())
-            .spread_radius(scaled_px(1.))
-            .inset(),
-    ]
 }
 
 fn new_tab_button(id: impl Into<ElementId>, graphic: impl IntoElement) -> Stateful<Div> {

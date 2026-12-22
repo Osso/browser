@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use gpui_widgets::{Button, Metal as _, Palette};
 
-use gpui_kit::component::button::Button;
+use std::collections::HashSet;
 
 use super::*;
 use crate::tabs::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning, Successor};
@@ -367,7 +367,7 @@ impl Browser {
                 .flex_none()
                 .p_2()
                 .gap_1()
-                .bg(style::toolbar_bg())
+                .plate(&Palette::of(cx))
                 .child(format!("Close {} tabs?", close.doomed.len()))
                 .child(
                     h_flex()

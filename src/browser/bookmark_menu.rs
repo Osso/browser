@@ -1,9 +1,9 @@
 //! Bookmark context menus and editors, drawn above the native page surface.
 
 use anyhow::Result;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
@@ -416,12 +416,9 @@ impl Browser {
             .w(width)
             .max_w_full()
             .rounded(scaled_px(style::RADIUS))
-            .border_1()
-            .border_color(style::indent_line())
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::toolbar_fg())
             .p_1()
-            .shadow_lg()
             .occlude()
             .child(self.render_bookmark_popup_body(&popup.view, cx));
         Some(deferred(

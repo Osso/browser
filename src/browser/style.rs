@@ -10,7 +10,8 @@ mod noctalia;
 pub(crate) use noctalia::{apply_highlight, follow_accent};
 use std::sync::OnceLock;
 
-use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
+use gpui_kit::component::Theme;
+use gpui_kit::{App, Hsla, Pixels, Rgba, px, rgb, rgba};
 
 use crate::colors::ContainerColor;
 
@@ -142,6 +143,13 @@ pub const DROP_LEVEL_STEP: f32 = 12.0;
 /// Width of the left-side drag marker region.
 pub const DRAG_POINTER_WIDTH: f32 = 32.0;
 
+/// Gives shared widgets Browser's dark surfaces instead of the theme's own.
+pub fn use_surface_colors(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    theme.colors.background = frame_bg().into();
+    theme.colors.group_box = frame_bg().into();
+}
+
 pub fn frame_bg() -> Rgba {
     rgb(0x282828)
 }
@@ -260,8 +268,7 @@ pub mod icon {
 }
 
 pub mod menu {
-    use super::scaled_px;
-    use gpui_kit::{BoxShadow, Pixels, Rgba, rgba};
+    use gpui_kit::{Pixels, Rgba, rgba};
 
     pub const WIDTH: f32 = 192.;
     pub const ROW: f32 = 26.;
@@ -291,13 +298,6 @@ pub mod menu {
 
     pub fn hover() -> Rgba {
         rgba(0xcccccc29)
-    }
-
-    pub fn shadow() -> Vec<BoxShadow> {
-        vec![
-            BoxShadow::new(scaled_px(0.), scaled_px(1.), rgba(0x00000048).into())
-                .blur_radius(scaled_px(16.)),
-        ]
     }
 }
 
@@ -338,8 +338,6 @@ pub const ADDRESS_PADDING: f32 = 10.0;
 pub const ADDRESS_FONT: f32 = 15.4;
 pub const SUGGESTION_HEIGHT: f32 = 32.0;
 pub const PAGE_TOOLBAR_BG: u32 = 0x39383c;
-pub const ADDRESS_FIELD_BG: u32 = 0x202020;
-pub const ADDRESS_BORDER: u32 = 0x484848;
 pub const ADDRESS_DETAIL_FG: u32 = 0xa3a3a3;
 pub const SECURITY_ICON_FG: u32 = 0xb8b8b8;
 pub const NAV_ENABLED_FG: u32 = 0xe6e6e6;

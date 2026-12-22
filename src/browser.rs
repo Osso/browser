@@ -10,10 +10,10 @@ use std::time::Instant;
 #[cfg(feature = "history")]
 use std::time::SystemTime;
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 mod appearance;
 #[cfg(feature = "bookmarks")]
@@ -28,6 +28,7 @@ mod cli_target;
 mod closed_panel;
 mod commands;
 mod config_page;
+mod controls;
 mod copy_tabs;
 mod history_actions;
 #[cfg(feature = "history")]
@@ -1610,7 +1611,7 @@ impl Render for Browser {
                 root.child(self.render_sidebar(window, cx))
             })
             .child(self.render_page_column(cx))
-            .children(self.render_tab_hover(window))
+            .children(self.render_tab_hover(window, cx))
             .children(self.render_logins(cx));
         #[cfg(feature = "bookmarks")]
         let root = root.children(self.render_bookmark_popup(window, cx));

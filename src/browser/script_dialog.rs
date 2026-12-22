@@ -1,10 +1,11 @@
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::{Browser, style};
+use crate::browser::controls::well;
 use crate::engine::{
     TabId,
     script_dialog::{Kind, Request},
@@ -134,7 +135,7 @@ impl Browser {
             .p_4()
             .gap_3()
             .rounded(px(style::RADIUS))
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::frame_fg())
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .child(
@@ -152,7 +153,7 @@ impl Browser {
                     .child(dialog.request.message.clone()),
             )
             .when_some(dialog.input.as_ref(), |card, input| {
-                card.child(Input::new(input))
+                card.child(well(Input::new(input), input, cx))
             })
             .child(buttons);
         Some(deferred(

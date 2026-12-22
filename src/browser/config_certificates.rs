@@ -3,14 +3,16 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use gpui_kit::base::Disableable as _;
 #[cfg(feature = "panels")]
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::{ConfigPage, style};
+#[cfg(feature = "panels")]
+use crate::browser::controls::well;
 use crate::ca_store::Authority;
 #[cfg(feature = "panels")]
 use crate::shared_tab::pin::Pin;
@@ -224,12 +226,13 @@ impl ConfigPage {
         }
         section
             .child("Run `pi server key fingerprint` on the signing host. Paste both lines here.")
-            .child(
+            .child(well(
                 Textarea::new(&self.pin_text)
                     .aria_label("Pi server fingerprint and public key")
-                    .h(style::scaled_px(72.))
-                    .bg(style::address_bg()),
-            )
+                    .h(style::scaled_px(72.)),
+                &self.pin_text,
+                cx,
+            ))
             .child(utility_button("Review Pi server key").on_click(cx.listener(Self::review_pin)))
             .child(self.certificates.pin_error.clone())
     }
@@ -405,10 +408,8 @@ fn choose_certificate_file() -> Result<Option<PathBuf>, String> {
     ))
 }
 
-fn utility_button(label: &'static str) -> gpui_kit::component::button::Button {
-    gpui_kit::component::button::Button::new(label)
-        .label(label)
-        .small()
+fn utility_button(label: &'static str) -> Button {
+    Button::new(label).label(label).small()
 }
 
 fn utility_heading(label: &'static str) -> Div {

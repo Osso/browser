@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
+use crate::browser::controls::well;
 use crate::browser::style::{self, scaled_px};
 use crate::colors::ContainerColor;
 #[cfg(feature = "containers")]
@@ -248,7 +249,11 @@ impl Browser {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_site_top_level(cx))),
                 )
                 .child(field_label("URL pattern (optional)"))
-                .child(Input::new(&editor.url_pattern).small())
+                .child(well(
+                    Input::new(&editor.url_pattern).small(),
+                    &editor.url_pattern,
+                    cx,
+                ))
                 .child(field_label("Text or /regexp/. Blank matches this site."))
             })
     }

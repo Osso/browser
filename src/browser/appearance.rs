@@ -157,6 +157,11 @@ impl SidebarAppearance {
         }
     }
 
+    /// The active tab's color, if the user gave one.
+    pub fn custom_active_bg(&self) -> Option<Rgba> {
+        self.variables.active_bg
+    }
+
     pub fn active_bg(&self) -> Rgba {
         self.variables
             .active_bg

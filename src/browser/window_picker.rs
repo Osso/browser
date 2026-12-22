@@ -7,6 +7,7 @@ use futures::channel::mpsc::unbounded;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Metal as _, Palette};
 
 use super::Browser;
 use super::style::{self, scaled_px};
@@ -284,11 +285,8 @@ impl Browser {
             .max_w_full()
             .max_h(window.viewport_size().height * 0.8)
             .rounded(scaled_px(style::RADIUS))
-            .border_1()
-            .border_color(style::indent_line())
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::toolbar_fg())
-            .shadow_lg()
             .occlude()
             .child(picker_header(open.purpose))
             .child(render_choices(open, cx));

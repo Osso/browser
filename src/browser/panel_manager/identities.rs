@@ -9,6 +9,7 @@ use gpui_kit::*;
 use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
 use super::site_editor::{input, next_color, next_item};
 use super::{Browser, PanelPopup};
+use crate::browser::controls::well;
 use crate::browser_app;
 use crate::containers::{Container, ContainerId, Containers};
 use crate::engine::{Command, TabId};
@@ -355,7 +356,7 @@ impl ContainerEditor {
                 "Edit container"
             }))
             .child(field_label("Container name"))
-            .child(Input::new(&self.name).small())
+            .child(well(Input::new(&self.name).small(), &self.name, cx))
             .child(
                 h_flex()
                     .gap_1()
@@ -363,11 +364,11 @@ impl ContainerEditor {
                     .child(self.icon_button(cx)),
             )
             .child(field_label("Site hosts (space-separated)"))
-            .child(Input::new(&self.sites).small())
+            .child(well(Input::new(&self.sites).small(), &self.sites, cx))
             .child(field_label("Proxy URL (empty for direct)"))
-            .child(Input::new(&self.proxy).small())
+            .child(well(Input::new(&self.proxy).small(), &self.proxy, cx))
             .child(field_label("User agent (optional)"))
-            .child(Input::new(&self.agent).small())
+            .child(well(Input::new(&self.agent).small(), &self.agent, cx))
             .children(self.confirm_remove.then_some(
                 "This closes its tabs and clears panel references. Site data stays on disk.",
             ))

@@ -4,6 +4,7 @@ use crate::browser::style::scaled_px;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Metal as _, Palette};
 
 use super::{Direction, HistoryPanel, HistoryPanelEvent, OpenMode, panel_icon, panel_row, style};
 use crate::browser::style::icon;
@@ -129,9 +130,8 @@ impl HistoryPanel {
             .bottom(bottom)
             .w(scaled_px(MENU_WIDTH))
             .p(scaled_px(style::MARGIN))
-            .bg(style::toolbar_bg())
+            .plate(&Palette::of(cx))
             .rounded(scaled_px(style::RADIUS))
-            .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.dismiss_menu(cx);

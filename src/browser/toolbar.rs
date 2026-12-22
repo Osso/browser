@@ -5,10 +5,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 #[cfg(feature = "bookmarks")]
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
@@ -489,11 +489,8 @@ impl Toolbar {
                 .top(scaled_px(style::ADDRESS_HEIGHT + style::SUGGESTION_OFFSET))
                 .left_0()
                 .right_0()
-                .bg(style::frame_bg())
                 .rounded(scaled_px(8.))
-                .border_1()
-                .border_color(style::indent_line())
-                .shadow_lg()
+                .plate(&Palette::of(cx))
                 .p(scaled_px(style::SUGGESTION_PADDING))
                 .occlude()
                 .capture_any_mouse_down(|_, window, _| window.prevent_default())
@@ -534,7 +531,7 @@ impl Toolbar {
                 .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
                 .child(self.render_display())
         };
-        let field = address_field_frame(focused)
+        let field = address_field_frame(focused, cx)
             .child(
                 div()
                     .flex()
@@ -583,7 +580,8 @@ impl Toolbar {
             .text_color(color);
         Button::new("bookmark-page")
             .ghost()
-            .size(scaled_px(style::ADDRESS_HEIGHT - 2.))
+            .w(scaled_px(style::ADDRESS_HEIGHT - 2.))
+            .h(scaled_px(style::ADDRESS_HEIGHT - 2.))
             .p_0()
             .accessibility_label(label)
             .tooltip(label)
@@ -636,28 +634,18 @@ impl Toolbar {
     }
 }
 
-fn address_field_frame(focused: bool) -> Stateful<Div> {
+fn address_field_frame(focused: bool, cx: &App) -> Stateful<Div> {
     div()
         .id("address-field")
         .flex()
         .items_center()
         .h(scaled_px(style::ADDRESS_HEIGHT))
         .rounded(scaled_px(style::ADDRESS_RADIUS))
-        .bg(rgb(style::ADDRESS_FIELD_BG))
+        .well(&Palette::of(cx), focused)
         .text_size(scaled_px(style::ADDRESS_FONT))
         .font_weight(FontWeight::NORMAL)
-        // Reserve the same content rectangle in both border states.
-        .border_1()
-        .border_color(rgb(style::ADDRESS_BORDER))
         .px(scaled_px(style::ADDRESS_PADDING - 1.))
         .py(scaled_px(1.))
-        .when(focused, |field| {
-            field
-                .border_2()
-                .border_color(style::accent())
-                .px(scaled_px(style::ADDRESS_PADDING - 2.))
-                .py_0()
-        })
         .gap_2()
 }
 

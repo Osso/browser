@@ -60,7 +60,7 @@ impl Browser {
         let pins = self.render_pinned_bar(self.pinned_ids_in_sidebar(panel), layout, cx);
         let pinned_preview = inline
             .filter(|id| self.tree.is_pinned(*id))
-            .and_then(|id| self.render_inline_hover(id));
+            .and_then(|id| self.render_inline_hover(id, cx));
         let rows = v_flex()
             .flex_1()
             .min_w_0()

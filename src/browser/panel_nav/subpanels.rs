@@ -2,10 +2,12 @@ use gpui_kit::component::h_flex;
 #[cfg(feature = "history")]
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::plan::footer_launchers;
 use super::{Browser, ControlPlacement, NavControl, RECENT, icon, nav_button, scaled_px, style};
 use crate::browser::SidebarView;
+use crate::browser::controls::sidebar_palette;
 #[cfg(feature = "bookmarks")]
 use crate::browser::sidebar_search::Destination;
 
@@ -168,8 +170,11 @@ impl Browser {
             .bottom(scaled_px(style::NAV_HEIGHT))
             .h(relative(0.72))
             .min_h_0()
-            .bg(self.sidebar_appearance.toolbar_bg())
-            .shadow_lg()
+            .plate(&sidebar_palette(
+                &self.sidebar_appearance,
+                self.sidebar_appearance.toolbar_bg(),
+                cx,
+            ))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let bottom_bar_top = window.viewport_size().height - scaled_px(style::NAV_HEIGHT);

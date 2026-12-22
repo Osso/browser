@@ -1,8 +1,8 @@
 //! The browser chrome's Enpass account picker. Passwords never reach this view.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::Browser;
 use super::style::{self, scaled_px};
@@ -289,12 +289,9 @@ impl Browser {
             .w(scaled_px(POPUP_WIDTH))
             .max_w_full()
             .rounded(scaled_px(POPUP_RADIUS))
-            .border_1()
-            .border_color(style::indent_line())
-            .bg(style::frame_bg())
+            .plate(&Palette::of(cx))
             .text_color(style::toolbar_fg())
             .p_1()
-            .shadow_lg()
             .occlude()
             .child(render_header(popup))
             .when(

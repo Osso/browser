@@ -1,11 +1,12 @@
 use anyhow::Result;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::{BookmarkPopup, View, now, popup_actions, popup_heading};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER};
+use crate::browser::controls::well;
 use crate::browser::style::scaled_px;
 use crate::browser::{Browser, SidebarView};
 
@@ -224,8 +225,8 @@ pub(super) fn render_editor(editor: &Editor, browser: &Browser, cx: &mut Context
         .p_2()
         .gap_2()
         .child(popup_heading(heading))
-        .child(editor_field("Title", &editor.title))
-        .children(editor.url.as_ref().map(|url| editor_field("URL", url)))
+        .child(editor_field("Title", &editor.title, cx))
+        .children(editor.url.as_ref().map(|url| editor_field("URL", url, cx)))
         .children(render_editor_location(editor, browser, cx))
         .children(
             editor
@@ -314,12 +315,12 @@ fn new_editor_input(
     })
 }
 
-fn editor_field(label: &'static str, input: &Entity<InputState>) -> Div {
+fn editor_field(label: &'static str, input: &Entity<InputState>, cx: &App) -> Div {
     v_flex()
         .gap_1()
         .text_sm()
         .child(label)
-        .child(Input::new(input))
+        .child(well(Input::new(input), input, cx))
 }
 
 #[cfg(test)]

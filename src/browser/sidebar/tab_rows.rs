@@ -142,7 +142,7 @@ impl Browser {
             let preview = visible
                 .inline
                 .filter(|&id| id == row.id)
-                .and_then(|id| self.render_inline_hover(id));
+                .and_then(|id| self.render_inline_hover(id, cx));
             return v_flex()
                 .w_full()
                 .items_stretch()

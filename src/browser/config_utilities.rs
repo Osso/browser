@@ -1,5 +1,7 @@
 //! Native Settings tools that do not belong in the scalar preference table.
 
+use gpui_widgets::Button;
+
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -7,6 +9,7 @@ use std::path::Path;
 use super::storage::{self, StorageEntry};
 use super::*;
 use crate::browser::appearance::{SidebarAppearance, variables::StyleVariables};
+use crate::browser::controls::{Well, well};
 
 const STYLE_EXAMPLE: &str = "--frame-bg: #282828; --frame-fg: #ccc; --toolbar-bg: #323232; --toolbar-fg: #eee; --active-el-bg: #ffffff24; --active-el-fg: #fff;";
 
@@ -130,7 +133,7 @@ impl ConfigPage {
             .min_h_0()
             .overflow_y_scroll()
             .child(match self.utilities.view {
-                Utility::Backup => self.render_backup(window, cx),
+                Utility::Backup => self.render_backup(cx),
                 Utility::Styles => self.render_styles(window, cx),
                 Utility::Storage => self.render_storage(cx),
                 Utility::Certificates => self.render_certificates(cx),
@@ -157,14 +160,14 @@ impl ConfigPage {
         cx.notify();
     }
 
-    fn render_backup(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_backup(&self, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
             .child(utility_heading("Local config backup"))
             .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply the changes to open windows.")
             .when(cfg!(feature = "containers"), |view| view.child("Container exports can include proxy credentials."))
             .child(self.render_categories(cx))
-            .child(config_input(&self.utilities.path, "Local JSON file path", window, cx))
-            .child(utility_editor(&self.utilities.text, "Backup JSON"))
+            .child(config_input(&self.utilities.path, "Local JSON file path", cx))
+            .child(utility_editor(&self.utilities.text, "Backup JSON", cx))
             .child(self.render_backup_actions(cx))
     }
 
@@ -265,7 +268,7 @@ impl ConfigPage {
             .child(self.render_style_actions(cx))
             .child("Use a named color, hex, RGB, or HSL value. These variables style native controls; CSS selectors are not supported.")
             .child(div().font_family("monospace").text_color(style::dim_fg()).child(STYLE_EXAMPLE))
-            .child(utility_editor(&self.utilities.text, "Color declarations"))
+            .child(utility_editor(&self.utilities.text, "Color declarations", cx))
             .child(self.render_style_preview(window, cx))
     }
 
@@ -479,11 +482,9 @@ fn utility_heading(label: &'static str) -> Div {
         .child(label)
 }
 
-fn utility_editor(state: &Entity<TextareaState>, label: &'static str) -> Textarea {
-    Textarea::new(state)
-        .aria_label(label)
-        .h(scaled_px(144.))
-        .bg(style::address_bg())
+fn utility_editor(state: &Entity<TextareaState>, label: &'static str, cx: &App) -> Well<Textarea> {
+    let field = Textarea::new(state).aria_label(label).h(scaled_px(144.));
+    well(field, state, cx)
 }
 
 fn write_backup_file(path: &str, text: &str) -> Result<(), String> {

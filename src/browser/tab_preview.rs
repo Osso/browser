@@ -6,9 +6,11 @@ use std::time::Duration;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::style::{self, PREVIEW_EDGE as EDGE, scaled_px};
 use super::{Browser, SidebarView, TabState};
+use crate::browser::controls::sidebar_palette;
 use crate::engine::{Command, TabId};
 use crate::prefs::Prefs;
 
@@ -174,23 +176,25 @@ impl Browser {
         }
     }
 
-    pub(super) fn render_tab_hover(&self, window: &Window) -> Option<impl IntoElement> {
+    pub(super) fn render_tab_hover(&self, window: &Window, cx: &App) -> Option<impl IntoElement> {
         let (target, tab) = self.visible_hover()?;
         let prefs = self.prefs.borrow();
         let settings = self.popup_settings(&prefs, window.viewport_size());
         let display = target.display.as_ref()?;
         let (position, width, card) = match display {
-            HoverDisplay::Tooltip => self.tooltip_card(tab, target.y, &prefs, settings.viewport),
+            HoverDisplay::Tooltip => {
+                self.tooltip_card(tab, target.y, &prefs, settings.viewport, cx)
+            }
             HoverDisplay::Preview(snapshot)
                 if settings.fits && settings.content_visible(snapshot.as_ref()) =>
             {
                 let panel = settings.geometry(target.y, snapshot.as_ref());
                 let card =
-                    self.popup_preview(tab, snapshot.as_ref(), &settings, panel.image_height);
+                    self.popup_preview(tab, snapshot.as_ref(), &settings, panel.image_height, cx);
                 (panel.origin, settings.width, card)
             }
             HoverDisplay::Preview(_) if settings.popup_without_fallback(&prefs) => {
-                self.tooltip_card(tab, target.y, &prefs, settings.viewport)
+                self.tooltip_card(tab, target.y, &prefs, settings.viewport, cx)
             }
             HoverDisplay::Preview(_) => return None,
         };
@@ -250,10 +254,10 @@ impl Browser {
         self.inline_preview(id).map(|preview| preview.height())
     }
 
-    pub(super) fn render_inline_hover(&self, id: TabId) -> Option<AnyElement> {
+    pub(super) fn render_inline_hover(&self, id: TabId, cx: &App) -> Option<AnyElement> {
         let preview = self.inline_preview(id)?;
         let card = self
-            .hover_card()
+            .hover_card(cx)
             .flex_none()
             .child(preview.render_contents());
         Some(self.animate_hover_card(card, "inline-preview"))
@@ -265,9 +269,10 @@ impl Browser {
         snapshot: Option<&Snapshot>,
         settings: &PopupSettings,
         height: Pixels,
+        cx: &App,
     ) -> AnyElement {
         let card = self
-            .hover_card()
+            .hover_card(cx)
             .when_some(snapshot, |card, snapshot| {
                 card.child(
                     img(snapshot.image.clone())
@@ -295,18 +300,15 @@ impl Browser {
         .into_any_element()
     }
 
-    fn hover_card(&self) -> Div {
+    fn hover_card(&self, cx: &App) -> Div {
         let appearance = &self.sidebar_appearance;
         v_flex()
             .w_full()
             .overflow_hidden()
             .rounded(scaled_px(appearance.radius))
-            .border_1()
-            .border_color(appearance.indent_line())
-            .bg(appearance.frame_bg())
+            .plate(&sidebar_palette(appearance, appearance.frame_bg(), cx))
             .text_color(appearance.frame_fg())
             .text_size(appearance.tab_font())
-            .shadow_lg()
             .when_some(appearance.font.clone(), |card, font| card.font_family(font))
     }
 
@@ -316,6 +318,7 @@ impl Browser {
         y: Pixels,
         prefs: &Prefs,
         viewport: Size<Pixels>,
+        cx: &App,
     ) -> (Point<Pixels>, Pixels, AnyElement) {
         let url = tooltip_url(&tab.url, prefs.str("tabs.url_in_tooltip"));
         #[cfg(feature = "containers")]
@@ -326,7 +329,7 @@ impl Browser {
         #[cfg(feature = "containers")]
         let show_container = prefs.bool("tabs.container_in_tooltip");
         let card = self
-            .hover_card()
+            .hover_card(cx)
             .child(caption(&tab.title, 1))
             .when(!url.is_empty(), |card| card.child(caption(&url, 1)));
         #[cfg(feature = "containers")]

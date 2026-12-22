@@ -2,8 +2,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use std::cell::Cell;
 
 use gpui_kit::*;
+use gpui_widgets::Metal as _;
 
 use super::Browser;
+use crate::browser::controls::sidebar_palette;
 use crate::browser::style::{self, scaled_px};
 
 #[derive(Default)]
@@ -55,8 +57,11 @@ impl Browser {
                 .max_h(scaled_px(style::NAV_PICKER_MAX_HEIGHT))
                 .overflow_y_scroll()
                 .rounded(scaled_px(style::RADIUS))
-                .shadow_lg()
-                .bg(self.sidebar_appearance.toolbar_bg())
+                .plate(&sidebar_palette(
+                    &self.sidebar_appearance,
+                    self.sidebar_appearance.toolbar_bg(),
+                    cx,
+                ))
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     let at_bottom = event.position.y

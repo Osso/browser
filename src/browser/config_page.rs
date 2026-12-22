@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::{Checkbox, CheckboxState};
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::style::{self, scaled_px};
+use crate::browser::controls::{Well, well};
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
 #[path = "config_certificates.rs"]
@@ -244,7 +245,7 @@ impl ConfigPage {
         cx.notify();
     }
 
-    fn render_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_3()
             .child(
@@ -253,7 +254,6 @@ impl ConfigPage {
                     .child(div().flex_1().min_w_0().child(config_input(
                         &self.search,
                         "Search preference name",
-                        window,
                         cx,
                     )))
                     .when(crate::APP_ID == "browser", |row| {
@@ -328,7 +328,7 @@ impl ConfigPage {
             .child(label)
     }
 
-    fn render_row(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_row(&self, row: PrefRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = row.name;
         let is_bool = row.kind == PrefKind::Bool;
         let error = self.errors.get(name).cloned();
@@ -348,7 +348,7 @@ impl ConfigPage {
                     }
                 }))
             })
-            .child(self.render_row_cells(row, window, cx))
+            .child(self.render_row_cells(row, cx))
             .when_some(error, |row, error| {
                 row.child(
                     div()
@@ -359,13 +359,13 @@ impl ConfigPage {
             })
     }
 
-    fn render_row_cells(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_row_cells(&self, row: PrefRow, cx: &mut Context<Self>) -> Div {
         let active_edit = self.edit.filter(|edit| edit.name == row.name);
         h_flex()
             .gap_3()
             .items_center()
             .child(render_name(&row))
-            .child(self.render_value(&row, active_edit, window, cx))
+            .child(self.render_value(&row, active_edit, cx))
             .child(type_cell().child(row.kind_label))
             .child(self.render_actions(row, active_edit, cx))
     }
@@ -374,7 +374,6 @@ impl ConfigPage {
         &self,
         row: &PrefRow,
         active_edit: Option<Edit>,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let cell = value_cell().font_weight(FontWeight::MEDIUM);
@@ -388,13 +387,14 @@ impl ConfigPage {
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
-            _ if edit.multiline() => cell.child(
+            _ if edit.multiline() => cell.child(well(
                 Textarea::new(&self.multiline_editor)
                     .aria_label(row.name)
-                    .h(scaled_px(88.))
-                    .bg(style::address_bg()),
-            ),
-            _ => cell.child(config_input(&self.editor, row.name, window, cx)),
+                    .h(scaled_px(88.)),
+                &self.multiline_editor,
+                cx,
+            )),
+            _ => cell.child(config_input(&self.editor, row.name, cx)),
         }
     }
 
@@ -431,21 +431,18 @@ impl ConfigPage {
             kind: row.kind,
         };
         match row.kind {
-            PrefKind::Bool => action_button(
-                "toggle",
-                svg().path("icons/arrow-left-right.svg"),
-                "Toggle",
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.toggle(name, window, cx);
-            })),
+            PrefKind::Bool => {
+                action_button("toggle", svg().path("icons/arrow-left-right.svg"), "Toggle")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.toggle(name, window, cx);
+                    }))
+            }
             _ if active_edit.is_some() => {
-                action_button("cancel", svg().data(style::icon::CLOSE), "Cancel edit", cx)
+                action_button("cancel", svg().data(style::icon::CLOSE), "Cancel edit")
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx)))
             }
-            _ => action_button("edit", svg().path("icons/pencil.svg"), "Edit", cx).on_click(
+            _ => action_button("edit", svg().path("icons/pencil.svg"), "Edit").on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.begin_edit(edit, &row.value_text, window, cx);
                 }),
@@ -470,21 +467,16 @@ impl ConfigPage {
             )
             .when(modified, |cell| {
                 cell.child(
-                    action_button(
-                        "reset",
-                        svg().data(style::icon::RELOAD),
-                        "Reset to default",
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.reset(name, window, cx);
-                    })),
+                    action_button("reset", svg().data(style::icon::RELOAD), "Reset to default")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.reset(name, window, cx);
+                        })),
                 )
             })
     }
 
-    fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_rows(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
         let (shortcuts, preferences): (Vec<_>, Vec<_>) = rows
@@ -503,20 +495,12 @@ impl ConfigPage {
                         .child("No matching preferences."),
                 )
             })
-            .children(
-                preferences
-                    .into_iter()
-                    .map(|row| self.render_row(row, window, cx)),
-            )
+            .children(preferences.into_iter().map(|row| self.render_row(row, cx)))
             .when(!shortcuts.is_empty(), |list| list.child(shortcut_heading()))
-            .children(
-                shortcuts
-                    .into_iter()
-                    .map(|row| self.render_row(row, window, cx)),
-            )
+            .children(shortcuts.into_iter().map(|row| self.render_row(row, cx)))
     }
 
-    fn render_table(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         v_flex()
             .id("config-table")
             .flex_1()
@@ -524,7 +508,7 @@ impl ConfigPage {
             .border_1()
             .border_color(style::indent_line())
             .child(render_header())
-            .child(self.render_rows(window, cx))
+            .child(self.render_rows(cx))
     }
 }
 
@@ -554,26 +538,14 @@ fn shortcut_heading() -> Div {
         )
 }
 
-fn config_input(
-    state: &Entity<InputState>,
-    label: &'static str,
-    window: &Window,
-    cx: &App,
-) -> Input {
-    let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    Input::new(state)
+fn config_input(state: &Entity<InputState>, label: &'static str, cx: &App) -> Well<Input> {
+    let field = Input::new(state)
         .aria_label(label)
         .h(scaled_px(32.))
         .rounded(scaled_px(6.))
-        .bg(style::address_bg())
         .text_size(scaled_px(14.))
-        .text_color(style::toolbar_fg())
-        .border_1()
-        .border_color(style::indent_line())
-        .focus_bordered(false)
-        .when(focused, |input| {
-            input.border_2().border_color(style::accent())
-        })
+        .text_color(style::toolbar_fg());
+    well(field, state, cx)
 }
 
 pub(in crate::browser) fn checkbox_mark(checked: bool) -> Div {
@@ -599,14 +571,11 @@ pub(in crate::browser) fn checkbox_mark(checked: bool) -> Div {
         })
 }
 
-fn action_button(id: &'static str, glyph: Svg, label: &'static str, cx: &App) -> Button {
-    let appearance = ButtonCustomVariant::new(cx)
-        .foreground(style::frame_fg().into())
-        .hover(style::hover_overlay().into())
-        .active(style::pressed_overlay().into());
+fn action_button(id: &'static str, glyph: Svg, label: &'static str) -> Button {
     Button::new(id)
-        .custom(appearance)
-        .size(scaled_px(28.))
+        .ghost()
+        .w(scaled_px(28.))
+        .h(scaled_px(28.))
         .p_0()
         .rounded(scaled_px(style::RADIUS))
         .child(glyph.size(scaled_px(16.)).text_color(style::frame_fg()))
@@ -687,11 +656,11 @@ impl Render for ConfigPage {
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
             .map(|page| {
                 if let Some(editor) = &self.menu_editor {
-                    return page.child(editor.render(window, cx));
+                    return page.child(editor.render(cx));
                 }
-                page.child(self.render_controls(window, cx))
+                page.child(self.render_controls(cx))
                     .map(|page| match self.utilities.view {
-                        Utility::Preferences => page.child(self.render_table(window, cx)),
+                        Utility::Preferences => page.child(self.render_table(cx)),
                         _ => page.child(self.render_utility(window, cx)),
                     })
             })

@@ -1,8 +1,8 @@
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::{ConfigEvent, ConfigPage, action_button, config_input, style};
 use crate::prefs::PrefValue;
@@ -66,7 +66,6 @@ impl ConfigPage {
             "menu-editor",
             svg().path("icons/list.svg"),
             "Open visual menu editor",
-            cx,
         )
         .on_click(cx.listener(move |this, _, window, cx| {
             this.edit_menu_preference(pref, window, cx);
@@ -132,7 +131,7 @@ impl ConfigPage {
 }
 
 impl MenuEditor {
-    pub(super) fn render(&self, window: &Window, cx: &mut Context<ConfigPage>) -> impl IntoElement {
+    pub(super) fn render(&self, cx: &mut Context<ConfigPage>) -> impl IntoElement {
         v_flex()
             .size_full()
             .min_h_0()
@@ -143,7 +142,7 @@ impl MenuEditor {
                     .child(self.kind.label),
             )
             .child(self.render_changes(cx))
-            .child(self.render_submenu_controls(window, cx))
+            .child(self.render_submenu_controls(cx))
             .child(self.render_entries(cx))
             .child(self.render_restore(cx))
             .when_some(self.error.as_ref(), |view, error| {
@@ -169,7 +168,7 @@ impl MenuEditor {
         ])
     }
 
-    fn render_submenu_controls(&self, window: &Window, cx: &mut Context<ConfigPage>) -> Div {
+    fn render_submenu_controls(&self, cx: &mut Context<ConfigPage>) -> Div {
         let can_rename = matches!(self.draft.current(), Some(LayoutEntry::Submenu { .. }));
         h_flex()
             .gap_2()
@@ -179,7 +178,6 @@ impl MenuEditor {
             .child(div().w(style::scaled_px(180.)).child(config_input(
                 &self.name,
                 "Submenu name",
-                window,
                 cx,
             )))
             .child(change_button("Add submenu", Change::AddSubmenu, true, cx))

@@ -1,11 +1,9 @@
 use std::cell::RefCell;
 
-use gpui_kit::base::Disableable as _;
-use gpui_kit::component::Selectable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::layout::{MenuItem, MenuRow, bookmark_menu_divider};
 use super::{
