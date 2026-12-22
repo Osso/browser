@@ -469,10 +469,10 @@ def require_dialog_over_browser(seat):
 
 
 def focus_page_beside_dialog(seat):
-    # The dialog floats above the page and can cover its buttons.
+    # The dialog floats above the page: it can cover the buttons and spoil page OCR.
     (dialog,) = windows_of(seat, PASSKEY_APP)
     move = ('niri', 'msg', 'action', 'move-floating-window')
-    seat.run(*move, '--id', str(dialog['id']), '-x', '+390')
+    seat.run(*move, '--id', str(dialog['id']), '-x', '+800')
     focus(seat, 'browser')
 
 
