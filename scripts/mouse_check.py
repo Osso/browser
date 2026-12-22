@@ -414,7 +414,9 @@ def run_case(binary, out, base, action, values=None, panel_layout=""):
         path.parent.mkdir(parents=True, exist_ok=True)
         overrides = "".join(f'"{name}" = {json.dumps(value)}\n' for name, value in values.items())
         path.write_text(overrides + panel_layout)
-    with Seat([str(binary)], out, scale=1, env={"RUST_LOG": "browser=debug"}) as seat:
+    # An empty home has no Noctalia palette, so the accent is the built-in one.
+    env = {"RUST_LOG": "browser=debug", "HOME": str(out / "home")}
+    with Seat([str(binary)], out, scale=1, env=env) as seat:
         seat.wait_for_window("browser")
         check = Check(seat, base)
         try:
