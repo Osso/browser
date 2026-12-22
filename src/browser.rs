@@ -189,6 +189,7 @@ struct TabState {
     can_back: bool,
     can_forward: bool,
     login_eligible: bool,
+    /// The Pi session that this tab answers to.
     cli_owner: Option<String>,
     /// The tab whose page opened this one.
     opener: Option<TabId>,
@@ -1081,12 +1082,20 @@ impl Browser {
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
-        self.update_tab(id, |tab| tab.opener = Some(opener));
+        let cli_owner = self.tabs.get(&opener).and_then(|tab| tab.cli_owner.clone());
+        let owned = cli_owner.is_some();
+        self.update_tab(id, |tab| {
+            tab.opener = Some(opener);
+            tab.cli_owner = cli_owner;
+        });
         self.engine.send(Command::Attach {
             window: self.window_controls.id,
             tab: id,
             surface,
         });
+        if owned {
+            self.engine.send(Command::EnableAgentDialogs(id));
+        }
         if let Some(url) = background_url {
             let destination = self.background_link_container(opener, panel);
             self.update_tab(id, |state| state.first_request_container = destination);

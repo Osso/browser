@@ -52,7 +52,7 @@ CREATE TABLE tabs (
 ";
 
 const TAB_COLUMNS: &str = "id, panel, parent, pinned, folded, keep_loaded, linked_pin, \
-    container, custom_title, color, url, title, favicon_key, history";
+    container, custom_title, color, url, title, favicon_key, history, cli_owner";
 
 pub struct SessionDb {
     connection: Connection,
@@ -142,11 +142,24 @@ fn migrate(connection: &Connection) -> Result<()> {
             connection.execute_batch(&format!(
                 "BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?;
-            Ok(())
         }
-        SCHEMA_VERSION => Ok(()),
+        SCHEMA_VERSION => {}
         newer => bail!("unsupported session schema version {newer}"),
     }
+    add_cli_owner(connection)
+}
+
+/// Keeps the schema version: releases without this column can still use the database.
+fn add_cli_owner(connection: &Connection) -> Result<()> {
+    let present: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('tabs') WHERE name = 'cli_owner')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        connection.execute_batch("ALTER TABLE tabs ADD COLUMN cli_owner TEXT")?;
+    }
+    Ok(())
 }
 
 /// Moves the database and its WAL files aside under one timestamped name.
@@ -230,6 +243,7 @@ fn tab_from_row(row: &Row) -> rusqlite::Result<TabSession> {
         title: row.get(11)?,
         favicon_key: row.get(12)?,
         history: row.get(13)?,
+        cli_owner: row.get(14)?,
     })
 }
 
@@ -281,7 +295,7 @@ fn write_tabs(
         .collect();
     let mut replace = transaction.prepare(&format!(
         "INSERT OR REPLACE INTO tabs (window, position, {TAB_COLUMNS}) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
     ))?;
     for (position, tab) in tabs.iter().enumerate() {
         if stale.remove(&tab.id) == Some((position, tab)) {
@@ -304,6 +318,7 @@ fn write_tabs(
             tab.title,
             tab.favicon_key,
             tab.history,
+            tab.cli_owner,
         ])?;
     }
     let mut delete = transaction.prepare("DELETE FROM tabs WHERE window = ?1 AND id = ?2")?;

@@ -1,8 +1,9 @@
-//! The shared browser-cli socket reaches only tabs in the fixed Agent panel.
+//! The shared browser-cli socket reaches only tabs in the fixed Agent panel. A tab that a Pi
+//! session opened, and the tabs its page opened, answer only to that session.
 
 use super::{Browser, Command, Context, TabId, Window};
 use crate::browser_app::cli_targets::INSTANCE;
-use crate::shared_tab::{CliNewTab, SharedCommand};
+use crate::shared_tab::SharedCommand;
 use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
 
@@ -22,17 +23,26 @@ impl Browser {
             .is_some_and(|agent| self.tree.panel(id) == Some(agent))
     }
 
-    pub(crate) fn has_cli_tab(&self, id: TabId) -> bool {
+    /// Whether `session` may use this tab. A tab without an owner is open to every session.
+    pub(crate) fn has_cli_tab(&self, id: TabId, session: &str) -> bool {
+        self.is_cli_tab(id)
+            && self.tabs[&id]
+                .cli_owner
+                .as_deref()
+                .is_none_or(|owner| owner == session)
+    }
+
+    fn is_cli_tab(&self, id: TabId) -> bool {
         !self.private && self.tabs.contains_key(&id) && self.is_agent_tab(id)
     }
 
-    pub(crate) fn cli_rows(&self) -> Vec<serde_json::Value> {
+    pub(crate) fn cli_rows(&self, session: &str) -> Vec<serde_json::Value> {
         let Some(agent) = self.agent_panel().filter(|_| !self.private) else {
             return Vec::new();
         };
         self.tree
             .session_nodes()
-            .filter(|node| node.panel == agent)
+            .filter(|node| node.panel == agent && self.has_cli_tab(node.id, session))
             .filter_map(|node| self.cli_row(node.id))
             .collect()
     }
@@ -45,7 +55,7 @@ impl Browser {
             "url": tab.url,
             "loaded": !self.is_unloaded(id),
             "instance": *INSTANCE,
-            "opener": tab.opener.filter(|&opener| self.has_cli_tab(opener)),
+            "opener": tab.opener.filter(|&opener| self.is_cli_tab(opener)),
         }))
     }
 
@@ -59,7 +69,7 @@ impl Browser {
             .tabs
             .iter()
             .filter(|&(&id, tab)| {
-                id >= first_opened && tab.opener == Some(opener) && self.has_cli_tab(id)
+                id >= first_opened && tab.opener == Some(opener) && self.is_cli_tab(id)
             })
             .map(|(&id, _)| id)
             .collect::<Vec<_>>();
@@ -74,11 +84,12 @@ impl Browser {
     /// Opens a background tab at the end of the Agent panel, optionally loading `url`.
     pub(crate) fn open_cli_tab(
         &mut self,
-        CliNewTab { url, session }: CliNewTab,
+        url: &str,
+        session: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let destination = (!url.is_empty()).then(|| web_url(&url)).transpose()?;
+        let destination = (!url.is_empty()).then(|| web_url(url)).transpose()?;
         let agent = self
             .agent_panel()
             .filter(|_| !self.private)
@@ -116,6 +127,7 @@ impl Browser {
         Ok("ok".into())
     }
 
+    /// Runs a command from a session that `has_cli_tab` admitted.
     pub(crate) fn run_cli_command(
         &mut self,
         id: TabId,
@@ -124,7 +136,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get(&id).filter(|_| self.has_cli_tab(id)) else {
+        let Some(tab) = self.tabs.get(&id) else {
             let _ = reply.send(Err("unknown tab".into()));
             return;
         };
@@ -162,17 +174,15 @@ impl Browser {
             }
             command => {
                 match &command {
-                    SharedCommand::Dialog { session, .. }
-                        if tab.cli_owner.as_deref() != Some(session.as_str()) =>
-                    {
+                    SharedCommand::Dialog(_) if tab.cli_owner.is_none() => {
                         let _ = reply.send(Err("denied".into()));
                         return;
                     }
-                    SharedCommand::Dialog { .. } if self.is_unloaded(id) => {
+                    SharedCommand::Dialog(_) if self.is_unloaded(id) => {
                         let _ = reply.send(Err("tab is sleeping".into()));
                         return;
                     }
-                    SharedCommand::Dialog { .. } => {}
+                    SharedCommand::Dialog(_) => {}
                     _ => {
                         self.wake_tab(id, window, cx);
                     }

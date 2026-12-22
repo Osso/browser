@@ -67,6 +67,9 @@ pub struct TabSession {
     pub favicon_key: Option<String>,
     /// Standard base64 of the serialized WebKit back/forward session state.
     pub history: Option<String>,
+    /// The Pi session that opened the tab through browser-cli.
+    #[serde(default)]
+    pub cli_owner: Option<String>,
 }
 
 impl SessionFile {

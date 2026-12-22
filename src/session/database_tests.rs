@@ -65,6 +65,7 @@ fn detailed_window() -> WindowSession {
                 title: "Research notes".into(),
                 favicon_key: Some("a".repeat(64)),
                 history: Some("AQID".into()),
+                cli_owner: Some("session-a".into()),
             },
         ],
     }
@@ -84,6 +85,27 @@ fn windows_survive_reopening_with_every_tab_field() -> Result<()> {
     drop(database);
 
     assert_eq!(SessionDb::open(&path)?.windows(), saved);
+    Ok(())
+}
+
+#[test]
+fn a_database_without_tab_owners_keeps_its_tabs_and_version() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("session.sqlite");
+    let mut saved = window(vec![tab(1, "https://example.org/")]);
+    SessionDb::open(&path)?.write(vec![saved.clone()])?;
+    Connection::open(&path)?.execute_batch("ALTER TABLE tabs DROP COLUMN cli_owner")?;
+
+    let mut database = SessionDb::open(&path)?;
+    assert_eq!(database.windows(), [saved.clone()]);
+    saved.tabs[0].cli_owner = Some("session-a".into());
+    database.write(vec![saved.clone()])?;
+    drop(database);
+
+    assert_eq!(SessionDb::open(&path)?.windows(), [saved]);
+    let version: i64 =
+        Connection::open(&path)?.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    assert_eq!(version, 1);
     Ok(())
 }
 

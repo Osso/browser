@@ -57,6 +57,8 @@ An ordinary browser launch accepts `browser-cli` commands on a same-user Unix so
 
 - [x] Every full-browser profile has one Agent panel (robot icon, orange). Layouts saved before it existed get it at startup. Its tabs use the permanent `agent` container: site rules never move them to another container, and the container cannot be removed. The panel can be renamed and hidden, but not removed or converted to bookmarks. Another tab panel always remains, so ordinary tabs never fall back into it (`panel_layout.rs`, `containers.rs`, `shared_tab_check.py`).
 - [x] The nav, the hidden-panel picker, panel numbers and panel cycling omit the Agent panel while it is empty. It appears when an agent opens a tab (`panel_nav/plan.rs`, `panels_check.py`).
+- [x] The Pi session that opens a tab with `new` owns it. A tab that a page opens takes the owner of its opener. Another session does not see an owned tab in `list`, and each command on it returns `unknown tab`. The owner is saved with the tab and stays the same after a restart. Local sub-agents sign as their main session, so they share its tabs; a sub-agent on another host is a separate session and opens its own tabs (`tab_owner_check.py`).
+- [x] A tab without an owner is open to every session: a tab that the user moved to the Agent panel, opened in the agent build or reopened after closing, and a tab saved by a release that did not record owners.
 - [x] Agent tabs keep their current URL in the saved session, but not their Back and Forward lists. These lists work only in memory. Agent visits do not enter browsing history (`browser.rs` `write_history`, `shared_tab_check.py`).
 
 `eval SCRIPT` evaluates JavaScript on the selected Agent tab in a separate WebKit world. It can read and modify the document, but does not share page-script globals. Results are JSON values. Script errors fail the command. `scripts/shared_tab_check.py` checks title, child count, resource timing and native status availability, and refusal of ordinary tabs. The Halcyon build of WPE WebKit 2.54.3 does not expose `PerformanceResourceTiming.responseStatus`. An undefined status in a JSON array appears as `null`. The shared-tab `failed_requests` command uses native resource events, not this JavaScript property.
@@ -119,7 +121,7 @@ The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop 
 
 ### Agent JavaScript dialogs
 
-- [ ] Both builds advertise `dialog` and `dialog_reply` in `capabilities`. Both commands require the current Browser `instance` and a request signed for the Pi session that created the Agent tab through `new`. Restoring a tab or manually moving it into the Agent panel does not grant ownership. These commands cannot control ordinary desktop tabs or Enpass approval.
+- [ ] Both builds advertise `dialog` and `dialog_reply` in `capabilities`. Both commands require the current Browser `instance` and an owned Agent tab. On a tab without an owner they return `denied`. These commands cannot control ordinary desktop tabs or Enpass approval.
 - [ ] With an empty `argument`, `dialog` returns JSON `null` if there is no pending dialog, or `{id,type,text,origin}` for a pending `alert`, `confirm` or `prompt`. `origin` is the committed HTTP(S) top-level tab origin, not the calling frame's origin.
 - [ ] `dialog_reply` takes a JSON object encoded as the `argument` string. Require a string `id` and an `action` of `accept`, `dismiss` or `answer`. Require a `text` string only for `answer`, which applies only to prompts and accepts an empty string. Reject `text` for the other actions. `accept` uses the default text for a prompt; `dismiss` cancels. Do not accept automatically. Navigation, teardown and a successful reply invalidate the ID.
 
@@ -818,6 +820,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - `src/shared_tab.rs` and `src/shared_tab/capability/tests.rs` — unpinned refusal, missing, mismatched, replayed and foreign-key capabilities, and exact operation hashing.
 - Agent dialog checks (pending acceptance): [`src/shared_tab.rs`](../../src/shared_tab.rs) tests argument parsing, capability discovery and forwarding of the signed session. [`src/engine/script_dialog/tests.rs`](../../src/engine/script_dialog/tests.rs) has an ignored WPE fixture for native and Agent dialog replies; it does not exercise socket targeting or session ownership. [`scripts/agent_dialog_check.py`](../../scripts/agent_dialog_check.py) is the installed-CLI smoke driver for both builds. It checks inspection, replies and stale IDs, not rejection of a different session or Browser instance.
+- `scripts/tab_owner_check.py` — two signed sessions in one browser: listing, refused commands, a page-opened tab with a dialog, and owners after a restart, for both builds. `src/session/database_tests.rs` checks a database without the owner column.
 - `src/shared_tab/upload.rs` — path, count, size, symlink, directory and FIFO handling.
 - `assets/upload.test.js` — target eligibility, origin, form and file-count checks and file input events.
 - `src/engine/failed_requests.rs` and `src/engine/shared_view/fixture.rs` — URL sanitization and a local WPE fixture for HTTP 404, runtime reads, navigation reset and dummy-file attach in both builds. The fixture also checks selection by value, the checkbox state after repeated `check` and after `uncheck`, a successful `hover` response and nonzero viewport scroll. It does not assert pointer movement or the absence of a second click. The fixture is ignored by default and does not exercise the shared-tab socket or capability checks.
@@ -884,7 +887,6 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 
 - [ ] Exercise runtime command discovery and tab targeting through the installed CLI on desktop and headless hosts. Verify capture stays off in ordinary desktop and private tabs.
 - [ ] Exercise network and TLS failures. Verify the native Share flow end to end after the Pi session validation decision and implementation.
-- [ ] In both builds, any session with browser use can list, read, drive and close the CLI tabs of another session. Only dialog commands check which session created the tab (`src/browser/cli_target.rs`).
 - [ ] All CLI tabs share one cookie store, so each session uses the sign-ins of the others. The agent build keeps the store in memory until Browser restarts (`src/engine/sessions.rs`); the full build keeps it in the `agent` container.
 
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.

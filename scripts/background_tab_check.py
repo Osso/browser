@@ -73,7 +73,7 @@ class Signer:
         pin.chmod(0o600)
         self.message = directory / "capability.msg"
 
-    def token(self, request: dict) -> str:
+    def token(self, request: dict, session: str = "seat") -> str:
         argument = request.get("argument", "")
         text = lambda name: (
             "none"
@@ -90,7 +90,7 @@ class Signer:
                 "fingerprint": self.fingerprint,
                 "verifier": "browser",
                 "capability": "browser",
-                "sessionId": "seat",
+                "sessionId": session,
                 "sessionName": "seat",
                 "rootRef": "seat",
                 "op": {

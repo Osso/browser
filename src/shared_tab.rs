@@ -53,9 +53,12 @@ impl fmt::Debug for DialogAction {
     }
 }
 
-pub struct CliNewTab {
-    pub url: String,
+/// One authorized socket request. `session` comes from its Pi capability.
+pub struct SharedRequest {
+    pub tab: u64,
+    pub instance: Option<String>,
     pub session: String,
+    pub command: SharedCommand,
 }
 
 pub enum SharedCommand {
@@ -98,11 +101,8 @@ pub enum SharedCommand {
     Press(String),
     Open(String),
     /// Open a background Agent-panel tab; an empty argument leaves it blank.
-    New(CliNewTab),
-    Dialog {
-        session: String,
-        action: DialogAction,
-    },
+    New(String),
+    Dialog(DialogAction),
     Fill(String, String),
     Type(String, String),
     EnpassFill {
@@ -148,7 +148,7 @@ impl fmt::Debug for SharedCommand {
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
             Self::New(_) => formatter.debug_tuple("New").field(&"<redacted>").finish(),
-            Self::Dialog { .. } => formatter.write_str("Dialog(<redacted>)"),
+            Self::Dialog(_) => formatter.write_str("Dialog(<redacted>)"),
             Self::Fill(_, _) => formatter
                 .debug_tuple("Fill")
                 .field(&"<redacted>")
@@ -181,12 +181,7 @@ impl Drop for SharedListener {
 }
 
 pub(crate) fn listen(
-    dispatch: impl Fn(
-        u64,
-        Option<String>,
-        SharedCommand,
-        SyncSender<Result<String, String>>,
-    ) -> Result<(), String>
+    dispatch: impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>
     + Send
     + Sync
     + 'static,
@@ -346,12 +341,7 @@ fn handle_connection(
     mut stream: UnixStream,
     pin: Option<pin::Pin>,
     dispatch: &Arc<
-        impl Fn(
-            u64,
-            Option<String>,
-            SharedCommand,
-            SyncSender<Result<String, String>>,
-        ) -> Result<(), String>
+        impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>
         + Send
         + Sync
         + 'static,
@@ -387,34 +377,9 @@ fn handle_connection(
         }
         return;
     }
-    let dispatch = dispatch.as_ref();
-    let parsed = parse_request(&request, session);
-    let result = match parsed {
-        Ok((
-            tab,
-            instance,
-            SharedCommand::EnpassFill {
-                origin, username, ..
-            },
-        )) => match CliCaller::authenticate(&stream) {
-            Ok(caller) => dispatch_command(
-                tab,
-                instance,
-                SharedCommand::EnpassFill {
-                    origin,
-                    username,
-                    caller: Some(caller),
-                },
-                dispatch,
-            ),
-            Err(error) => {
-                log::debug!("Enpass CLI verification refused: {error}");
-                Err("denied".into())
-            }
-        },
-        Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
-        Err(error) => Err(error),
-    };
+    let result = parse_request(&request, session)
+        .and_then(|request| verify_fill_caller(request, &stream))
+        .and_then(|request| dispatch_command(request, dispatch.as_ref()));
     let limit = match name {
         Some("screenshot" | "screenshot_element" | "screenshot_annotated" | "screenshot_full") => {
             MAX_SCREENSHOT_BYTES
@@ -424,6 +389,20 @@ fn handle_connection(
     if let Err(error) = write_limited_response(&mut stream, result, limit) {
         log::debug!("shared tab reply failed: {error}");
     }
+}
+
+/// An Enpass fill also needs the installed `browser-cli` as its peer.
+fn verify_fill_caller(
+    mut request: SharedRequest,
+    stream: &UnixStream,
+) -> Result<SharedRequest, String> {
+    if let SharedCommand::EnpassFill { caller, .. } = &mut request.command {
+        *caller = Some(CliCaller::authenticate(stream).map_err(|error| {
+            log::debug!("Enpass CLI verification refused: {error}");
+            "denied"
+        })?);
+    }
+    Ok(request)
 }
 
 /// Returns the session ID only after approving a fresh Pi capability for the exact request.
@@ -542,10 +521,7 @@ fn capabilities(stream: &UnixStream) -> Value {
     json!(commands)
 }
 
-fn parse_request(
-    request: &Value,
-    session: String,
-) -> Result<(u64, Option<String>, SharedCommand), String> {
+fn parse_request(request: &Value, session: String) -> Result<SharedRequest, String> {
     let object = request.as_object().ok_or("request must be a JSON object")?;
     let tab = object
         .get("tab")
@@ -628,14 +604,12 @@ fn parse_request(
         }
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
-        "new" => SharedCommand::New(CliNewTab {
-            url: argument()?,
-            session,
-        }),
-        "dialog" | "dialog_reply" => SharedCommand::Dialog {
-            session,
-            action: parse_dialog_action(name, instance.as_deref(), &argument()?)?,
-        },
+        "new" => SharedCommand::New(argument()?),
+        "dialog" | "dialog_reply" => SharedCommand::Dialog(parse_dialog_action(
+            name,
+            instance.as_deref(),
+            &argument()?,
+        )?),
         "fill" => {
             let [selector, text] = parse_selector_text(&argument()?)?;
             SharedCommand::Fill(selector, text)
@@ -646,7 +620,12 @@ fn parse_request(
         }
         _ => return Err("unknown command".into()),
     };
-    Ok((tab, instance, command))
+    Ok(SharedRequest {
+        tab,
+        instance,
+        session,
+        command,
+    })
 }
 
 #[path = "shared_cli_peer.rs"]
@@ -756,23 +735,16 @@ fn parse_selector_text(argument: &str) -> Result<[String; 2], String> {
 }
 
 fn dispatch_command(
-    tab: u64,
-    instance: Option<String>,
-    command: SharedCommand,
-    dispatch: &impl Fn(
-        u64,
-        Option<String>,
-        SharedCommand,
-        SyncSender<Result<String, String>>,
-    ) -> Result<(), String>,
+    request: SharedRequest,
+    dispatch: &impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>,
 ) -> Result<String, String> {
-    let timeout = if matches!(command, SharedCommand::EnpassFill { .. }) {
+    let timeout = if matches!(request.command, SharedCommand::EnpassFill { .. }) {
         Duration::from_secs(66)
     } else {
         DISPATCH_TIMEOUT
     };
     let (sender, receiver) = mpsc::sync_channel(1);
-    dispatch(tab, instance, command, sender)?;
+    dispatch(request, sender)?;
     receiver
         .recv_timeout(timeout)
         .map_err(|_| "command dispatch timed out".to_string())?
@@ -820,6 +792,7 @@ mod tests {
 
     fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand), String> {
         super::parse_request(request, "fixture-session".into())
+            .map(|request| (request.tab, request.instance, request.command))
     }
 
     #[test]
@@ -840,10 +813,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let (signer, _config) = Signer::pinned(directory.path());
-        let listener = listen(|tab, instance, command, reply| {
-            assert_eq!(tab, 9);
-            assert_eq!(instance, None);
-            assert!(matches!(command, SharedCommand::Url));
+        let listener = listen(|request, reply| {
+            assert_eq!(request.tab, 9);
+            assert_eq!(request.instance, None);
+            assert!(matches!(request.command, SharedCommand::Url));
             reply.send(Ok("https://example.test/".into())).unwrap();
             Ok(())
         })
@@ -876,10 +849,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let (signer, _config) = Signer::pinned(directory.path());
-        let listener = listen(|tab, instance, command, reply| {
-            assert_eq!(tab, 8);
-            assert_eq!(instance.as_deref(), Some("browser-2"));
-            assert!(matches!(command, SharedCommand::Url));
+        let listener = listen(|request, reply| {
+            assert_eq!(request.tab, 8);
+            assert_eq!(request.instance.as_deref(), Some("browser-2"));
+            assert!(matches!(request.command, SharedCommand::Url));
             reply.send(Err("unknown tab".into())).unwrap();
             Ok(())
         })
@@ -896,10 +869,8 @@ mod tests {
         );
         drop(listener);
 
-        let listener = listen(|_tab, _instance, _command, _reply| {
-            panic!("unknown commands must not dispatch")
-        })
-        .unwrap();
+        let listener =
+            listen(|_request, _reply| panic!("unknown commands must not dispatch")).unwrap();
         let mut client = UnixStream::connect(&listener.path).unwrap();
         client
             .write_all(&signer.line(json!({"tab":9,"command":"unknown","argument":"1+1"})))
@@ -987,7 +958,7 @@ mod tests {
         let socket_directory = directory.path().join(crate::APP_ID);
         fs::create_dir(&socket_directory).unwrap();
         fs::set_permissions(&socket_directory, fs::Permissions::from_mode(0o755)).unwrap();
-        let result = listen(|_tab, _instance, _command, _reply| Ok(()));
+        let result = listen(|_request, _reply| Ok(()));
         assert_eq!(
             result.err().unwrap().to_string(),
             "shared-tab directory does not have owner-only permissions"
@@ -1008,7 +979,7 @@ mod tests {
         let socket_directory = directory.path().join(crate::APP_ID);
         prepare_private_directory(&socket_directory).unwrap();
         fs::write(socket_directory.join("shared-tab.sock"), "keep").unwrap();
-        let result = listen(|_tab, _instance, _command, _reply| Ok(()));
+        let result = listen(|_request, _reply| Ok(()));
         assert_eq!(
             result.err().unwrap().to_string(),
             "refusing to replace an untrusted shared-tab socket entry"
@@ -1079,7 +1050,7 @@ mod tests {
                 | SharedCommand::Press(value)
                 | SharedCommand::Open(value)
                 | SharedCommand::Count(value) => value,
-                SharedCommand::New(CliNewTab { url, .. }) => url,
+                SharedCommand::New(value) => value,
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(value, argument);
@@ -1124,10 +1095,7 @@ mod tests {
         let (_, _, inspect) = parse_request(&dialog_request("dialog", "")).unwrap();
         assert!(matches!(
             inspect,
-            SharedCommand::Dialog {
-                action: DialogAction::Inspect,
-                ..
-            }
+            SharedCommand::Dialog(DialogAction::Inspect)
         ));
         for (name, expected_text) in [
             ("accept", None),
@@ -1141,7 +1109,7 @@ mod tests {
             let request = dialog_request("dialog_reply", &argument.to_string());
             let (_, _, command) = parse_request(&request).unwrap();
             assert_eq!(format!("{command:?}"), "Dialog(<redacted>)");
-            let SharedCommand::Dialog { action, .. } = command else {
+            let SharedCommand::Dialog(action) = command else {
                 panic!("expected dialog reply");
             };
             assert!(!format!("{action:?}").contains("private-"));
@@ -1258,20 +1226,13 @@ mod tests {
     }
 
     fn response_with_pin(request: &[u8], pin: Option<pin::Pin>) -> Value {
-        response_with_dispatch(request, pin, |_, _, _, _| {
-            panic!("request must not dispatch")
-        })
+        response_with_dispatch(request, pin, |_, _| panic!("request must not dispatch"))
     }
 
     fn response_with_dispatch(
         request: &[u8],
         pin: Option<pin::Pin>,
-        dispatch: impl Fn(
-            u64,
-            Option<String>,
-            SharedCommand,
-            SyncSender<Result<String, String>>,
-        ) -> Result<(), String>
+        dispatch: impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>
         + Send
         + Sync
         + 'static,
@@ -1384,9 +1345,12 @@ mod tests {
     }
 
     #[test]
-    fn signed_new_and_dialog_commands_use_only_the_claimed_session() {
+    fn every_command_uses_only_the_claimed_session() {
         let signer = Signer::new();
         for (name, argument) in [
+            ("list", ""),
+            ("url", ""),
+            ("close", ""),
             ("new", ""),
             ("dialog", ""),
             ("dialog_reply", r#"{"action":"accept","id":"dialog-id"}"#),
@@ -1396,22 +1360,10 @@ mod tests {
             let response = response_with_dispatch(
                 &signer.line(request),
                 Some(signer.pin.clone()),
-                move |tab, instance, command, reply| {
-                    assert_eq!(tab, 3);
-                    assert_eq!(instance.as_deref(), Some("browser-2"));
-                    let session = match command {
-                        SharedCommand::New(CliNewTab { session, .. }) if name == "new" => session,
-                        SharedCommand::Dialog {
-                            session,
-                            action: DialogAction::Inspect,
-                        } if name == "dialog" => session,
-                        SharedCommand::Dialog {
-                            session,
-                            action: DialogAction::Accept { .. },
-                        } if name == "dialog_reply" => session,
-                        other => panic!("unexpected command: {other:?}"),
-                    };
-                    reply.send(Ok(session)).unwrap();
+                |request, reply| {
+                    assert_eq!(request.tab, 3);
+                    assert_eq!(request.instance.as_deref(), Some("browser-2"));
+                    reply.send(Ok(request.session)).unwrap();
                     Ok(())
                 },
             );
@@ -1847,7 +1799,9 @@ mod tests {
     #[test]
     fn reports_dispatch_timeout_when_no_reply_arrives() {
         let pending = std::sync::Mutex::new(None);
-        let result = dispatch_command(3, None, SharedCommand::Url, &|_, _, _, reply| {
+        let request =
+            super::parse_request(&json!({"tab": 3, "command": "url"}), "s1".into()).unwrap();
+        let result = dispatch_command(request, &|_, reply| {
             *pending.lock().unwrap() = Some(reply);
             Ok(())
         });
@@ -1856,10 +1810,10 @@ mod tests {
 
     #[test]
     fn account_dispatch_waits_longer_than_ordinary_dispatch() {
-        let (tab, instance, command) =
-            parse_request(&account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME)).unwrap();
+        let request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        let request = super::parse_request(&request, "s1".into()).unwrap();
         let result = thread::scope(|scope| {
-            dispatch_command(tab, instance, command, &|_, _, _, reply| {
+            dispatch_command(request, &|_, reply| {
                 scope.spawn(move || {
                     thread::sleep(DISPATCH_TIMEOUT + Duration::from_secs(1));
                     reply

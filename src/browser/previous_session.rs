@@ -107,6 +107,7 @@ impl Browser {
             } else {
                 tab.session_history.clone()
             },
+            cli_owner: tab.cli_owner.clone(),
         }
     }
 
@@ -385,6 +386,7 @@ fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> T
         url: saved.url,
         cached_favicon,
         session_history: saved.history,
+        cli_owner: saved.cli_owner,
         view: ViewLifecycle::Unloaded,
         ..TabState::default()
     }

@@ -90,7 +90,7 @@ impl EngineState {
             let _ = reply.send(Err(error.into()));
             return;
         };
-        if let SharedCommand::Dialog { action, .. } = command {
+        if let SharedCommand::Dialog(action) = command {
             let result = entry
                 .dialogs
                 .as_ref()

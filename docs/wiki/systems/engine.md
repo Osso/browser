@@ -163,11 +163,14 @@ pending-view attachment.
 
 An ordinary launch listens on `$XDG_RUNTIME_DIR/browser/shared-tab.sock`. `src/browser_app/cli_targets.rs` enumerates tabs in the window model rather than enumerating only loaded WebViews. A page command resolves its target ID in that model. `src/browser/cli_target.rs` can wake an unloaded tab without activating it. The engine sends the operation to that tab’s WebView; it does not send input to the system compositor. See the [browser spec](../../specs/browser.md#shared-browser) for CLI selection and verification.
 
-### Agent JavaScript dialogs
+### Tab owners
 
-`src/shared_tab.rs` passes the session from the verified Pi capability to
-`new` and the dialog commands. `src/browser/cli_target.rs` stores the creator
-on the tab in memory and checks it before dispatch. The listener in
+`src/shared_tab.rs` passes the session from the verified Pi capability with
+every request. `src/browser/cli_target.rs` stores the owner on the tab, and
+`src/browser_app/cli_targets.rs` looks up a tab only among those the session may
+use. The session database keeps the owner in the nullable `cli_owner` column.
+The schema version did not change, so an earlier release can still open the
+database. The listener in
 `src/browser_app/cli_targets.rs` checks the instance before tab lookup.
 
 `Command::EnableAgentDialogs` installs the Agent handler before the initial
