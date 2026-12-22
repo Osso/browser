@@ -9,9 +9,12 @@ use std::{
     rc::Rc,
 };
 
-use glib::object::ObjectExt as _;
+use glib::object::{Cast as _, ObjectExt as _};
 use serde::Serialize;
-use wpe_webkit::{Download, DownloadError, NetworkSession, WebView, WebViewExt as _};
+use wpe_webkit::{
+    Download, DownloadError, NetworkSession, PolicyDecision, PolicyDecisionExt as _,
+    ResponsePolicyDecision, WebView, WebViewExt as _,
+};
 
 use super::failed_requests::public_url;
 
@@ -85,6 +88,7 @@ impl Downloads {
                 track(download, &tab_rows, directory.clone());
             }
         });
+        view.connect_decide_policy(|_, decision, _| download_undisplayable(decision));
         Some(Self {
             rows,
             session,
@@ -106,6 +110,17 @@ impl Drop for Downloads {
             self.session.disconnect(started);
         }
     }
+}
+
+/// WebKit drops a response that it cannot display, unless the server marks it as an attachment.
+fn download_undisplayable(decision: &PolicyDecision) -> bool {
+    let undisplayable = decision
+        .downcast_ref::<ResponsePolicyDecision>()
+        .is_some_and(|response| !response.is_mime_type_supported());
+    if undisplayable {
+        decision.download();
+    }
+    undisplayable
 }
 
 /// The signal handlers own the row, so a download can finish after its tab closed.
