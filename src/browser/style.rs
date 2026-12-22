@@ -9,14 +9,19 @@ mod noctalia;
 
 pub(crate) use noctalia::{apply_highlight, follow_accent};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use gpui_kit::component::Theme;
 use gpui_kit::{App, Hsla, Pixels, Rgba, px, rgb, rgba};
 
 use crate::colors::ContainerColor;
+use crate::prefs::Prefs;
+use crate::prefs::appearance::INTERFACE_SIZE;
 
 const DEFAULT_TEXT_SCALE: f64 = 1.0;
 static DESKTOP_TEXT_SCALE: OnceLock<f64> = OnceLock::new();
+/// The user's size for Browser's own controls, in percent.
+static INTERFACE_PERCENT: AtomicU16 = AtomicU16::new(100);
 
 pub fn initialize_text_scale(factor: f64) {
     DESKTOP_TEXT_SCALE
@@ -24,6 +29,7 @@ pub fn initialize_text_scale(factor: f64) {
         .expect("desktop text scale is set once at startup");
 }
 
+/// The desktop's text scale alone, which page zoom also follows.
 pub fn text_scale() -> f64 {
     DESKTOP_TEXT_SCALE
         .get()
@@ -33,7 +39,16 @@ pub fn text_scale() -> f64 {
 
 /// Chrome lengths are logical pixels; the compositor applies output scale.
 pub fn scaled_px(base: f32) -> Pixels {
-    px(base * text_scale() as f32)
+    let interface = f32::from(INTERFACE_PERCENT.load(Ordering::Relaxed)) / 100.;
+    px(base * text_scale() as f32 * interface)
+}
+
+/// Resizes Browser's own controls in every window. Pages keep their zoom.
+pub(crate) fn apply_interface_size(prefs: &Prefs, cx: &mut App) {
+    let percent = u16::try_from(prefs.int(INTERFACE_SIZE)).expect("the preference is 70 to 130");
+    INTERFACE_PERCENT.store(percent, Ordering::Relaxed);
+    Theme::global_mut(cx).font_size = rem_size();
+    cx.refresh_windows();
 }
 
 /// GPUI uses a 16 px base rem for built-in control sizes and fonts.

@@ -140,7 +140,7 @@ fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
 fn initialize_app(prefs: Rc<RefCell<prefs::Prefs>>, cx: &mut App) {
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
-    Theme::global_mut(cx).font_size = browser::style::rem_size();
+    browser::style::apply_interface_size(&prefs.borrow(), cx);
     browser::style::use_surface_colors(cx);
     browser::style::follow_accent(prefs, cx);
     browser::bind_keys(cx);

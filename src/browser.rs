@@ -83,7 +83,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
-use crate::prefs::appearance::HIGHLIGHT;
+use crate::prefs::appearance::{HIGHLIGHT, INTERFACE_SIZE};
 use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 #[cfg(feature = "bookmarks")]
@@ -898,6 +898,7 @@ impl Browser {
             }
             "session.restore" => self.session_changed(cx),
             HIGHLIGHT => style::apply_highlight(&self.prefs.borrow(), cx),
+            INTERFACE_SIZE => style::apply_interface_size(&self.prefs.borrow(), cx),
             _ => (),
         }
         browser_app::refresh_preferences(cx);

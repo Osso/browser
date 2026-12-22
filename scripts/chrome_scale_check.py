@@ -18,6 +18,7 @@ from seat import TARGET, Seat, serve_fixtures
 OUTPUT_SCALE = 13 / 12
 MARKERS = {"main": (255, 0, 255), "child": (0, 255, 255)}
 SAMPLE_ROWS = 5
+INTERFACE_PERCENT = 130
 PIN_COUNT = 9  # Six cells fit across the sidebar at both text factors.
 # The live Firefox screenshot provides the physical targets at 1.35. The
 # baseline constrains the size-1.0 path independently of the Rust tokens.
@@ -185,6 +186,23 @@ def capture(seat, url):
     return {"chrome": chrome, "markers": markers}
 
 
+def check_interface_size(out, binary, url, normal):
+    """The user's interface size resizes the chrome and leaves page zoom alone."""
+    profile = out / "config/browser"
+    profile.mkdir(parents=True)
+    (profile / "prefs.toml").write_text(f'"appearance.interface_size" = {INTERFACE_PERCENT}\n')
+    with Seat([str(binary)], out, scale=OUTPUT_SCALE) as seat:
+        seat.wait_for_window("browser")
+        wait_for_pixels(seat, "new-tab", (255, 255, 255))
+        seat.navigate(url + "/main.html")
+        seat.move(920, 510)
+        image, marker = wait_for_pixels(seat, "main", MARKERS["main"])
+    for label, pixels in measure_chrome(image).items():
+        assert_near(f"{label} at {INTERFACE_PERCENT}%", pixels, round(normal[label] * INTERFACE_PERCENT / 100))
+    assert_near(f"main page at {INTERFACE_PERCENT}%", marker[2] - marker[0],
+                round(100 * TEXT_SCALE * OUTPUT_SCALE))
+
+
 def capture_replacement(seat, url):
     seat.navigate(url.replace("127.0.0.1", "localhost") + "/main.html")
     _, marker = wait_for_pixels(seat, "container", MARKERS["main"])
@@ -214,6 +232,7 @@ def main():
             seat.wait_for_window("browser")
             url = f"http://127.0.0.1:{server.server_port}"
             result = capture(seat, url)
+        check_interface_size(out / "interface-size", args.binary.resolve(), url, result["chrome"])
         result["tab_rows"] = {
             label: capture_tab_rows(out / label, args.binary.resolve(), url, pins)
             for label, pins in (("no-pins", 0), ("below-pins", PIN_COUNT))

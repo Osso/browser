@@ -7,6 +7,7 @@ mod backup;
 
 pub(crate) const HIGHLIGHT: &str = "appearance.highlight";
 pub(crate) const HIGHLIGHT_BLUE: &str = "blue";
+pub(crate) const INTERFACE_SIZE: &str = "appearance.interface_size";
 
 pub(super) const ENTRIES: &[PrefEntry] = &[
     choice(
@@ -14,6 +15,13 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
         "system",
         &["system", HIGHLIGHT_BLUE],
         "Highlight color of buttons, focus and selection: follow the system palette, or always use blue.",
+    ),
+    integer(
+        INTERFACE_SIZE,
+        100,
+        70,
+        130,
+        "Size of Browser's own controls in percent. Web pages keep their zoom.",
     ),
     boolean(
         "sidebar.show_scrollbar",
