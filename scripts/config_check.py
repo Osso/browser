@@ -25,16 +25,15 @@ from layout import (
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
 from seat import Seat, TARGET, read_image_text, serve_fixtures
+from sidebar_check import text_crop
 from tab_menu_check import Probe, text_positions
-from layout import SCREEN_WIDTH, SCREEN_HEIGHT, seat_px
+from layout import CONFIG_LEFT, CONFIG_PAGES, SCREEN_WIDTH, SCREEN_HEIGHT, SIDEBAR_WIDTH, seat_px
 
 UTILITY_SURFACE = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
-TOOLBAR_CONTROLS = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, seat_px(106))
+BACKUP_CATEGORIES = (CONFIG_LEFT, PAGE_Y + seat_px(170), seat_px(672), seat_px(75))
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
 SUGGESTIONS = "history.suggestions"
-ITP_TRUE = "[true]"
-ITP_FALSE = "[false]"
 QUERY = "configcheck"
 SEARCH_URL = f"https://www.google.com/search?q={QUERY}"
 
@@ -47,6 +46,10 @@ def filter_rows(seat, name):
 
 
 def region_text(image, box, psm=6):
+    left, top, right, bottom = box
+    if right <= SIDEBAR_WIDTH:
+        crop = text_crop(image, (left, top, right - left, bottom - top), 2)
+        return read_image_text(image, "--psm", str(psm), crop=crop).lower().strip()
     with Image.open(image) as screen:
         crop = ImageOps.autocontrast(screen.crop(box).convert("L"))
     crop = crop.resize((crop.width * 2, crop.height * 2))
@@ -84,7 +87,8 @@ def log_text(seat):
 
 
 def itp_states(seat):
-    return re.findall(r"webkit ITP enabled: (\[[^\n]+\])", log_text(seat))
+    """Whether ITP is on in each session, once for each time the log reports it."""
+    return [json.loads(states) for states in re.findall(r"webkit ITP enabled: (\[[^\n]+\])", log_text(seat))]
 
 
 def ready(seat, image, *, expected_tab="new tab"):
@@ -348,9 +352,7 @@ class Checks:
 
         def live_itp(_):
             states = itp_states(seat)
-            return bool(states) and states[0] == ITP_TRUE and states[
-                -1
-            ] == ITP_FALSE, repr(states)
+            return bool(states) and all(states[0]) and not any(states[-1]), repr(states)
 
         self.check(seat, "toggle-disables-itp-in-all-sessions", live_itp)
 
@@ -378,7 +380,7 @@ class Checks:
         before = file_snapshot(prefs_path(seat))
         self.check(seat, "inspects-session-favicon-cache",
                    lambda image: display_contains(seat, image, "session favicon cache"),
-                   lambda: click_label(seat, "Local storage", TOOLBAR_CONTROLS))
+                   lambda: click_label(seat, "Local storage", CONFIG_PAGES))
         def cleared(_):
             unchanged = before == file_snapshot(prefs_path(seat))
             webkit = "requested WebKit favicon database clearing" in log_text(seat)
@@ -396,7 +398,7 @@ class Checks:
         def restarted_itp(_):
             states = itp_states(seat)
             values = prefs(seat)
-            return bool(states) and states[0] == ITP_FALSE and values == {
+            return bool(states) and not any(states[0]) and values == {
                 TRACKING: False
             }, (
                 f"first-launch state is archived; new states: {states!r}; prefs: {values!r}"
@@ -487,12 +489,12 @@ class Checks:
 
 
 def open_empty_backup(seat):
-    click_label(seat, "Config backup", TOOLBAR_CONTROLS)
+    click_label(seat, "Config backup", CONFIG_PAGES)
     click_label(seat, "Export selected")
 
 
 def export_settings(seat, destination):
-    click_label(seat, "Settings", (PAGE_X, PAGE_Y + seat_px(115), seat_px(640), seat_px(125)))
+    click_label(seat, "Settings", BACKUP_CATEGORIES)
     click_label(seat, "Export selected")
     enter_backup_path(seat, destination, initial=True)
     click_label(seat, "Save JSON file")
@@ -501,14 +503,13 @@ def export_settings(seat, destination):
 def restore_styles(seat, source):
     enter_backup_path(seat, source)
     click_label(seat, "Open JSON file")
-    categories = (PAGE_X, PAGE_Y + seat_px(115), seat_px(640), seat_px(115))
-    click_label(seat, "Settings", categories)
-    click_label(seat, "Styles", categories)
+    click_label(seat, "Settings", BACKUP_CATEGORIES)
+    click_label(seat, "Styles", BACKUP_CATEGORIES)
     click_label(seat, "Restore selected")
 
 
 def reset_sidebar_styles(seat):
-    click_label(seat, "Sidebar styles", TOOLBAR_CONTROLS)
+    click_label(seat, "Sidebar styles", CONFIG_PAGES)
     click_label(seat, "Reset styles")
 
 

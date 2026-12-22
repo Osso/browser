@@ -13,15 +13,12 @@ check records the OCR text it judged. Coordinates assume the seat's
 """
 
 import argparse
-import io
 import json
 import re
 import subprocess
 import time
 import tomllib
 from pathlib import Path
-
-from PIL import Image, ImageOps
 
 from layout import (
     ROOT, PAGE_X, PAGE_Y, PROBE_FIELD, PROBE_LINK, PAGE_MIDDLE, SIDEBAR_EMPTY,
@@ -30,8 +27,9 @@ from layout import (
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT, page_crop,
 )
+from config_check import region_text
 from perf import browser_executable
-from seat import TARGET, Seat, read_image_text, serve_fixtures
+from seat import TARGET, Seat, serve_fixtures
 
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
 
@@ -64,12 +62,7 @@ class Smoke:
 
     def region(self, bounds, psm=6) -> str:
         # The full-screen OCR misses small, dim text in the dark chrome.
-        with Image.open(self.image) as image:
-            crop = ImageOps.autocontrast(image.crop(bounds).convert("L"))
-        crop = crop.resize((crop.width * 2, crop.height * 2))
-        data = io.BytesIO()
-        crop.save(data, format="PNG")
-        return read_image_text(self.image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
+        return region_text(self.image, bounds, psm)
 
     def address(self) -> str:
         return self.region(ADDRESS_REGION, psm=7)
