@@ -47,8 +47,13 @@ def crop(image, box, factor=1):
 
 
 def text_crop(image, box, factor):
-    """Dark text on white: OCR loses a title on the active tab's gradient."""
+    """OCR loses a title on the active tab's gradient, so sidebar text becomes dark on white.
+
+    The filter would hollow out the large headings of a page.
+    """
     x, y, w, h = box
+    if x >= SIDEBAR:
+        return crop(image, box, factor)
     return command(
         "magick", str(image), "-crop", f"{w}x{h}+{x}+{y}", "+repage", "-alpha", "off",
         "-colorspace", "gray",
