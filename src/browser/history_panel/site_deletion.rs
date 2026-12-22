@@ -43,7 +43,7 @@ impl HistoryPanel {
             .text_color(style::frame_fg())
             .child("Deleting sites…")
             .child(
-                panel_row("cancel-site-deletion")
+                panel_row("cancel-site-deletion", "Cancel site deletion")
                     .w_auto()
                     .child("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {

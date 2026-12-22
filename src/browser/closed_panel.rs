@@ -360,6 +360,8 @@ impl Browser {
         let branch = entry.selection(id, RestoreScope::Branch).len() > 1;
         h_flex()
             .id(("closed-tab", id as usize))
+            .role(Role::Button)
+            .aria_label(format!("Reopen {}", tab.title))
             .h(scaled_px(style::TAB_HEIGHT))
             .flex_none()
             .pl(scaled_px(6. + style::INDENT * tab.position.depth as f32))
@@ -422,6 +424,8 @@ impl Browser {
 fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
         .id("restore-branch")
+        .role(Role::Button)
+        .aria_label("Reopen branch")
         .flex_none()
         .px(scaled_px(3.))
         .text_color(style::dim_fg())

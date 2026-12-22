@@ -106,6 +106,9 @@ impl Browser {
         let icon = if open { "▾" } else { "▸" };
         h_flex()
             .id(("bookmarks-month", id as usize))
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .aria_expanded(open)
             .h(scaled_px(style::TAB_HEIGHT))
             .flex_none()
             .gap_1()
@@ -159,6 +162,8 @@ impl Browser {
     ) -> Stateful<Div> {
         h_flex()
             .id(("sticky-bookmark-folder", node.id as usize))
+            .role(Role::Button)
+            .aria_label(format!("Go to {}", node.title))
             .gap_1()
             .h(scaled_px(style::TAB_HEIGHT))
             .pl(scaled_px(style::TAB_PADDING + depth as f32 * style::INDENT))

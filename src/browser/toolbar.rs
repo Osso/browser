@@ -404,7 +404,7 @@ impl Toolbar {
     }
 
     fn navigation_button(
-        id: &'static str,
+        (id, label): (&'static str, &'static str),
         icon: &'static [u8],
         enabled: bool,
         event: fn() -> ToolbarEvent,
@@ -427,6 +427,9 @@ impl Toolbar {
             });
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_disabled(!enabled)
             .group("toolbar-nav")
             .flex_none()
             .w(scaled_px(style::TOOLBAR_NAV_SLOT))
@@ -528,6 +531,8 @@ impl Toolbar {
         } else {
             address
                 .cursor_text()
+                .role(Role::Button)
+                .aria_label("Edit address")
                 .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
                 .child(self.render_display())
         };
@@ -615,21 +620,34 @@ impl Toolbar {
     }
 
     fn render_navigation_buttons(&self, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
-        let (reload_icon, reload_event): (_, fn() -> ToolbarEvent) = if self.loading {
-            (STOP_ICON, || ToolbarEvent::Stop)
-        } else {
-            (RELOAD_ICON, || ToolbarEvent::Reload)
-        };
+        let (reload_label, reload_icon, reload_event): (_, _, fn() -> ToolbarEvent) =
+            if self.loading {
+                ("Stop loading", STOP_ICON, || ToolbarEvent::Stop)
+            } else {
+                ("Reload", RELOAD_ICON, || ToolbarEvent::Reload)
+            };
         [
-            Self::navigation_button("back", BACK_ICON, self.can_back, || ToolbarEvent::Back, cx),
             Self::navigation_button(
-                "forward",
+                ("back", "Back"),
+                BACK_ICON,
+                self.can_back,
+                || ToolbarEvent::Back,
+                cx,
+            ),
+            Self::navigation_button(
+                ("forward", "Forward"),
                 FORWARD_ICON,
                 self.can_forward,
                 || ToolbarEvent::Forward,
                 cx,
             ),
-            Self::navigation_button("reload-stop", reload_icon, true, reload_event, cx),
+            Self::navigation_button(
+                ("reload-stop", reload_label),
+                reload_icon,
+                true,
+                reload_event,
+                cx,
+            ),
         ]
     }
 }
@@ -652,6 +670,9 @@ fn address_field_frame(focused: bool, cx: &App) -> Stateful<Div> {
 fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Div> {
     let frame = div()
         .id(("address-suggestion", index))
+        .role(Role::ListBoxOption)
+        .aria_label(row.title.clone())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .h(scaled_px(style::SUGGESTION_HEIGHT))

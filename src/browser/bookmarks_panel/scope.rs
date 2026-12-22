@@ -216,10 +216,13 @@ impl Browser {
                 .gap_1()
                 .px_1()
                 .children(
-                    (subpanel.depth + 1 < subpanel.path.len()).then(|| subpanel_button("↑", 1, cx)),
+                    (subpanel.depth + 1 < subpanel.path.len())
+                        .then(|| subpanel_button("↑", "Parent folder", 1, cx)),
                 )
                 .child(div().truncate().flex_1().child(name.to_owned()))
-                .children((subpanel.depth > 0).then(|| subpanel_button("↓", -1, cx))),
+                .children(
+                    (subpanel.depth > 0).then(|| subpanel_button("↓", "Child folder", -1, cx)),
+                ),
         )
     }
 
@@ -261,14 +264,21 @@ pub(super) fn bookmark_months<'a>(
     months
 }
 
-fn subpanel_button(label: &'static str, step: isize, cx: &mut Context<Browser>) -> Stateful<Div> {
+fn subpanel_button(
+    arrow: &'static str,
+    label: &'static str,
+    step: isize,
+    cx: &mut Context<Browser>,
+) -> Stateful<Div> {
     div()
-        .id(label)
+        .id(arrow)
+        .role(Role::Button)
+        .aria_label(label)
         .rounded(scaled_px(style::RADIUS))
         .px_2()
         .cursor_pointer()
         .hover(|div| div.bg(style::hover_overlay()))
-        .child(label)
+        .child(arrow)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.browse_linked_bookmark_path(step, cx);
         }))

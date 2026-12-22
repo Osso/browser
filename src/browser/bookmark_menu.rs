@@ -585,6 +585,7 @@ fn render_bookmark_error(message: &str, cx: &mut Context<Browser>) -> Div {
             Button::new("close-bookmark-error")
                 .ghost()
                 .child("Close")
+                .accessibility_label("Close")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_bookmark_popup(window, cx);
                 })),
@@ -603,6 +604,7 @@ fn popup_actions(
             Button::new("cancel-bookmark-popup")
                 .ghost()
                 .child("Cancel")
+                .accessibility_label("Cancel")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_bookmark_popup(window, cx);
                 })),
@@ -611,6 +613,7 @@ fn popup_actions(
             Button::new("commit-bookmark-popup")
                 .primary()
                 .child(label)
+                .accessibility_label(label)
                 .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx))),
         )
 }

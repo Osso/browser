@@ -343,6 +343,7 @@ impl Browser {
         nav_button(
             &self.sidebar_appearance,
             "hidden-panels",
+            "Hidden panels",
             icon::EXPAND,
             self.sidebar_appearance.toolbar_fg(),
             self.hidden_panels_open,
@@ -749,14 +750,14 @@ fn nav_item_button(
     picker: bool,
 ) -> Stateful<Div> {
     if picker {
-        return nav_button_content(appearance, id, glyph, active)
+        return nav_button_content(appearance, id, label.clone(), glyph, active)
             .w_full()
             .justify_start()
             .pl_2()
             .gap_2()
             .child(div().min_w_0().truncate().text_color(color).child(label));
     }
-    nav_button_content(appearance, id, glyph, active)
+    nav_button_content(appearance, id, label.clone(), glyph, active)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }
 

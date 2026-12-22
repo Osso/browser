@@ -122,6 +122,9 @@ impl Browser {
         Some(
             div()
                 .id(("sticky-ancestor", id as usize))
+                .role(Role::Tab)
+                .aria_label(tab.display_title().clone())
+                .aria_selected(id == self.active)
                 .flex_1()
                 .min_w_0()
                 .h(scaled_px(self.sidebar_appearance.row_height()))

@@ -589,6 +589,14 @@ impl Browser {
         let kind = node.kind;
         let row = h_flex()
             .id(("bookmark-row", id as usize))
+            .when(kind != Kind::Separator, |row| {
+                let role = if kind == Kind::Folder {
+                    Role::Button
+                } else {
+                    Role::Link
+                };
+                row.role(role).aria_label(node.title.clone())
+            })
             .relative()
             .flex_none()
             .h(scaled_px(style::TAB_HEIGHT))

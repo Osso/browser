@@ -138,9 +138,12 @@ fn expand_icon(expanded: bool) -> Svg {
     }
 }
 
-fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
+/// `label` names the row for accessibility; the caller draws its content.
+fn panel_row(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .w_full()
         .h(scaled_px(style::TAB_HEIGHT))
         .flex_none()
@@ -380,7 +383,8 @@ impl HistoryPanel {
     ) -> Stateful<Div> {
         let key = day.date_key;
         let filtering = self.filtering();
-        panel_row(("history-day-header", key as usize))
+        panel_row(("history-day-header", key as usize), day.label.clone())
+            .aria_expanded(expanded)
             .when(expanded, |row| row.bg(style::active_bg()))
             .child(
                 div()
@@ -433,7 +437,7 @@ impl HistoryPanel {
                 result_style(row, self.filtering(), selected, style::accent())
             }
             HistoryRow::Repeat { id, count } => visit_rows::repeat_button(count, id, cx),
-            HistoryRow::LoadMore => panel_row("history-more")
+            HistoryRow::LoadMore => panel_row("history-more", "Load more")
                 .child("Load more")
                 .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
         };
@@ -486,7 +490,7 @@ impl HistoryPanel {
                 )
             })
             .child(
-                panel_row("clear-history")
+                panel_row("clear-history", label)
                     .justify_center()
                     .text_size(self.configured_text_size(13.))
                     .font_weight(FontWeight::MEDIUM)

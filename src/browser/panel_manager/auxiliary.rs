@@ -290,15 +290,17 @@ impl AuxiliaryEditor {
         cx: &mut Context<Browser>,
     ) -> Stateful<Div> {
         let state = if on { "On" } else { "Off" };
-        popup_button(label, format!("{label}: {state}")).on_click(cx.listener(
-            move |browser, _, window, cx| {
+        popup_button(label, format!("{label}: {state}"))
+            .role(Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(on.into())
+            .on_click(cx.listener(move |browser, _, window, cx| {
                 if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window) {
                     let choice = access(&mut editor.panel);
                     *choice = !*choice;
                     cx.notify();
                 }
-            },
-        ))
+            }))
     }
 
     fn choices(&self, cx: &mut Context<Browser>) -> Div {

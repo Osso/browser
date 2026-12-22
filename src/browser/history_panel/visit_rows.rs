@@ -22,16 +22,21 @@ impl HistoryPanel {
     pub(super) fn render_visit(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
         let tooltip = format!("{}\n{}", visit.title, visit.url);
         let selected = self.selection.contains(&visit.id);
-        panel_row(("history-visit", visit.id))
-            .pl(scaled_px(7.))
-            .pr(scaled_px(5.))
-            .gap(scaled_px(6.))
-            .when(selected, |row| row.bg(style::active_bg()))
-            .child(self.render_favicon(visit, cx))
-            .child(visit_label(visit, self.configured_text_size(13.56)))
-            .child(render_time(visit.timestamp_ms, &self.prefs.borrow()))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .map(|row| self.register_visit_interactions(row, visit, cx))
+        panel_row(
+            ("history-visit", visit.id),
+            displayed_title(visit).to_owned(),
+        )
+        .role(Role::Link)
+        .aria_selected(selected)
+        .pl(scaled_px(7.))
+        .pr(scaled_px(5.))
+        .gap(scaled_px(6.))
+        .when(selected, |row| row.bg(style::active_bg()))
+        .child(self.render_favicon(visit, cx))
+        .child(visit_label(visit, self.configured_text_size(13.56)))
+        .child(render_time(visit.timestamp_ms, &self.prefs.borrow()))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .map(|row| self.register_visit_interactions(row, visit, cx))
     }
 
     fn render_favicon(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -51,13 +56,16 @@ impl HistoryPanel {
             .child(graphic)
             .tooltip(|window, cx| Tooltip::new("Filter by site").build(window, cx))
             .when_some(host, |button, host| {
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.domain = Some(host.clone());
-                    this.query = None;
-                    this.set_visible_query(Some(&host), cx);
-                    cx.emit(HistoryPanelEvent::FilterHost(host.clone()));
-                }))
+                button
+                    .role(Role::Button)
+                    .aria_label(format!("Filter by {host}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.domain = Some(host.clone());
+                        this.query = None;
+                        this.set_visible_query(Some(&host), cx);
+                        cx.emit(HistoryPanelEvent::FilterHost(host.clone()));
+                    }))
             })
     }
 
@@ -210,10 +218,11 @@ pub(super) fn repeat_button(
     id: usize,
     cx: &mut Context<HistoryPanel>,
 ) -> Stateful<Div> {
-    panel_row(("history-repeat", id))
+    let label = format!("Show {count} more");
+    panel_row(("history-repeat", id), label.clone())
         .pl(scaled_px(28.))
         .text_color(style::dim_fg())
-        .child(format!("Show {count} more"))
+        .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.revealed.insert(id);
             this.rebuild_rows();

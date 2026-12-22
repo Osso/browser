@@ -361,6 +361,9 @@ fn render_choices(open: &Picker, cx: &mut Context<Browser>) -> impl IntoElement 
 fn choice_row(choice: &Choice, index: usize, selected: bool) -> Stateful<Div> {
     v_flex()
         .id(("window-choice", index))
+        .role(Role::ListBoxOption)
+        .aria_label(choice.title.clone())
+        .aria_selected(selected)
         .min_h(scaled_px(style::TAB_HEIGHT))
         .px_2()
         .py_1()

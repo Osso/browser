@@ -438,49 +438,60 @@ impl Browser {
         }
     }
 
+    /// The title that names the tab, and its own buttons, for accessibility.
+    pub(super) fn tab_title(&self, id: TabId) -> SharedString {
+        self.tabs
+            .get(&id)
+            .map_or_else(SharedString::default, |tab| tab.display_title().clone())
+    }
+
     fn register_tab_interactions(
         &self,
         tab: Stateful<Div>,
         id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        tab.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_press(id, event, window, cx);
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_press(id, event, window, cx);
-            }),
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.tab_click(id, event, window, cx)
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_middle_press(id, event, window, cx);
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.tab_right_release(id, event, window, cx);
-            }),
-        )
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            this.extend_close_range(id, event, cx)
-        }))
-        .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
-            tab.on_drag(
-                self.tab_drag_payload(id),
-                drag_preview::render_drag_preview(cx),
+        let title = self.tab_title(id);
+        tab.role(Role::Tab)
+            .aria_label(title)
+            .aria_selected(id == self.active)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_press(id, event, window, cx);
+                }),
             )
-            .map(|row| self.register_tab_hover(row, id, cx))
-        })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_press(id, event, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.tab_click(id, event, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_middle_press(id, event, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                    this.tab_right_release(id, event, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.extend_close_range(id, event, cx)
+            }))
+            .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
+                tab.on_drag(
+                    self.tab_drag_payload(id),
+                    drag_preview::render_drag_preview(cx),
+                )
+                .map(|row| self.register_tab_hover(row, id, cx))
+            })
     }
 
     pub(super) fn click_tab(
@@ -746,7 +757,11 @@ impl Browser {
             .group("favicon")
             .child(favicon_box(appearance, tab, active, folded, style::FAVICON))
             .when(row.is_parent && !filtering, |this| {
+                let action = if row.folded { "Unfold" } else { "Fold" };
                 this.child(fold_icon(row.folded, appearance.tab_fg(active)))
+                    .role(Role::Button)
+                    .aria_label(format!("{action} {}", self.tab_title(id)))
+                    .aria_expanded(!row.folded)
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         let modifiers = event.modifiers();
                         if !modifiers.control && !modifiers.shift {
@@ -769,6 +784,8 @@ impl Browser {
         let size = style::AUDIO_BUTTON;
         let button = div()
             .id(("audio", id as usize))
+            .role(Role::Button)
+            .aria_label(format!("{} {}", tab_audio_action(tab), tab.display_title()))
             .absolute()
             .top(scaled_px(
                 style::TAB_PADDING + (style::TITLE_LINE + style::TITLE_PADDING * 2.0 - size) / 2.0,
@@ -795,6 +812,8 @@ impl Browser {
         let size = appearance.first_line_height() - style::CLOSE_MARGIN * 2.0;
         let button = div()
             .id(("close", id as usize))
+            .role(Role::Button)
+            .aria_label(format!("Close {}", self.tab_title(id)))
             .absolute()
             .top(scaled_px(style::CLOSE_MARGIN))
             .right(scaled_px(style::CLOSE_MARGIN))
@@ -902,6 +921,15 @@ fn tab_audio_icon(tab: &TabState) -> &'static [u8] {
     if tab.muted { icon::MUTE } else { icon::LOUD }
 }
 
+/// What a press on the tab's audio button does.
+fn tab_audio_action(tab: &TabState) -> &'static str {
+    match (tab.media_paused, tab.muted) {
+        (true, _) => "Resume",
+        (false, true) => "Unmute",
+        (false, false) => "Mute",
+    }
+}
+
 fn tab_stripe(color: Rgba, width: f32) -> Div {
     div()
         .absolute()
@@ -945,6 +973,7 @@ pub(super) fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
 pub(super) fn nav_button(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     data: &'static [u8],
     color: Rgba,
     active: bool,
@@ -952,6 +981,7 @@ pub(super) fn nav_button(
     nav_button_content(
         appearance,
         id,
+        label,
         icon_svg(data, style::NAV_ICON, color).into_any_element(),
         active,
     )
@@ -961,11 +991,15 @@ pub(super) fn nav_button(
 pub(super) fn nav_button_content(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     glyph: AnyElement,
     active: bool,
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_selected(active)
         .relative()
         .size(scaled_px(style::NAV_BUTTON))
         .flex_none()
@@ -1004,9 +1038,15 @@ fn active_tab_metal(appearance: &SidebarAppearance, cx: &App) -> Div {
         .when_some(appearance.custom_active_bg(), |metal, fill| metal.bg(fill))
 }
 
-fn new_tab_button(id: impl Into<ElementId>, graphic: impl IntoElement) -> Stateful<Div> {
+fn new_tab_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    graphic: impl IntoElement,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .h(scaled_px(style::NEW_TAB_BUTTON))
         .flex()
         .items_center()

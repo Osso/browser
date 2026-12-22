@@ -152,14 +152,18 @@ impl Browser {
         let id = panel.id;
         let color = self.sidebar_appearance.marker_color(color);
         let graphic = self.shortcut_graphic(&shortcut, icon, color);
-        new_tab_button(("new-tab-shortcut", index), graphic)
-            .w(scaled_px(style::NEW_TAB_BUTTON))
-            .map(|button| self.bind_shortcut_drag(button, id, index, title.clone(), cx))
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-            })
-            .map(|button| self.bind_new_tab_menu(button, id, cx))
-            .map(|button| self.bind_shortcut_clicks(button, id, shortcut, cx))
+        new_tab_button(
+            ("new-tab-shortcut", index),
+            format!("New tab: {title}"),
+            graphic,
+        )
+        .w(scaled_px(style::NEW_TAB_BUTTON))
+        .map(|button| self.bind_shortcut_drag(button, id, index, title.clone(), cx))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+        })
+        .map(|button| self.bind_new_tab_menu(button, id, cx))
+        .map(|button| self.bind_shortcut_clicks(button, id, shortcut, cx))
     }
 
     pub(in crate::browser) fn remember_shortcut_icon(&mut self, uri: &str, image: Arc<Image>) {

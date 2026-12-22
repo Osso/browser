@@ -361,6 +361,8 @@ impl Browser {
         let hover = self.sidebar_appearance.hover_overlay();
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label)
             .text_size(self.sidebar_appearance.tab_font() * 0.84)
             .px(scaled_px(4.))
             .py(scaled_px(3.))

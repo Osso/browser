@@ -931,6 +931,9 @@ fn render_row(
     let selectable = !matches!(item.entry, Entry::Run(None));
     h_flex()
         .id(("tab-menu-item", index))
+        .role(Role::MenuItem)
+        .aria_label(item.label.clone())
+        .aria_disabled(!selectable)
         .flex_none()
         .h(scaled_px(theme::ROW))
         .px(scaled_px(theme::INNER * 2.))

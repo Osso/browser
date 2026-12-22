@@ -114,6 +114,7 @@ impl Browser {
         nav_button(
             &self.sidebar_appearance,
             label,
+            label,
             icon,
             self.sidebar_appearance.toolbar_fg(),
             active,

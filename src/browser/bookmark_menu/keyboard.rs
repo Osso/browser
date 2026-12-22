@@ -93,6 +93,7 @@ impl BookmarkMenuKeyboard {
         cx: &mut Context<Browser>,
     ) -> Button {
         let icon = item.icon.filter(|_| show_icons);
+        let name = item.label.clone();
         let label = h_flex()
             .w_full()
             .gap_1()
@@ -106,6 +107,7 @@ impl BookmarkMenuKeyboard {
             .text_sm()
             .disabled(item.action.is_none())
             .selected(self.selected == Some(index))
+            .accessibility_label(name)
             .child(label)
             .when_some(item.action, |button, choice| {
                 bind_choice(button, index, choice, cx)

@@ -23,6 +23,15 @@ impl Playback {
             Self::Muted => MUTED,
         }
     }
+
+    /// What a press on the panel's audio button does.
+    fn press_action(self) -> &'static str {
+        match self {
+            Self::Audible => "Mute",
+            Self::Paused => "Resume",
+            Self::Muted => "Unmute",
+        }
+    }
 }
 
 impl Browser {
@@ -35,9 +44,13 @@ impl Browser {
         if tabs.is_empty() {
             return None;
         }
-        let icon = self.panel_playback(&tabs).icon();
+        let playback = self.panel_playback(&tabs);
+        let icon = playback.icon();
+        let name = &self.panel(panel).name;
         let button = div()
             .id(("panel-audio", panel))
+            .role(Role::Button)
+            .aria_label(format!("{} {name}", playback.press_action()))
             .absolute()
             .bottom_0()
             .left_0()

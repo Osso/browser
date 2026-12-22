@@ -22,7 +22,7 @@ impl Browser {
             style::FAVICON,
             self.sidebar_appearance.frame_fg(),
         );
-        let button = new_tab_button("new-tab", graphic).flex_1();
+        let button = new_tab_button("new-tab", "New tab", graphic).flex_1();
         #[cfg(feature = "panels")]
         let button = self.bind_plus_menu(button, cx);
         button

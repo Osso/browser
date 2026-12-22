@@ -749,6 +749,8 @@ impl Browser {
     fn render_search_clear(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("clear-sidebar-search")
+            .role(Role::Button)
+            .aria_label("Clear search")
             .flex_none()
             .p_1()
             .cursor_pointer()

@@ -454,6 +454,7 @@ impl ConfigPage {
         match row.kind {
             PrefKind::Bool => {
                 action_button("toggle", svg().path("icons/arrow-left-right.svg"), "Toggle")
+                    .accessibility_label(format!("Toggle {name}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.toggle(name, window, cx);
@@ -461,13 +462,14 @@ impl ConfigPage {
             }
             _ if active_edit.is_some() => {
                 action_button("cancel", svg().data(style::icon::CLOSE), "Cancel edit")
+                    .accessibility_label(format!("Cancel edit of {name}"))
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx)))
             }
-            _ => action_button("edit", svg().path("icons/pencil.svg"), "Edit").on_click(
-                cx.listener(move |this, _, window, cx| {
+            _ => action_button("edit", svg().path("icons/pencil.svg"), "Edit")
+                .accessibility_label(format!("Edit {name}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_edit(edit, &row.value_text, window, cx);
-                }),
-            ),
+                })),
         }
     }
 
@@ -489,6 +491,7 @@ impl ConfigPage {
             .when(modified, |cell| {
                 cell.child(
                     action_button("reset", svg().data(style::icon::RELOAD), "Reset to default")
+                        .accessibility_label(format!("Reset {name} to default"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.reset(name, window, cx);

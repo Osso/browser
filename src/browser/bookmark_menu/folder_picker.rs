@@ -175,6 +175,7 @@ impl Browser {
                 Button::new("keep-unused-bookmarks")
                     .ghost()
                     .child("Keep")
+                    .accessibility_label("Keep")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.choose_unused_bookmarks(false, window, cx)
                     })),
@@ -182,6 +183,7 @@ impl Browser {
             .child(
                 Button::new("delete-unused-bookmarks")
                     .child("Delete unused")
+                    .accessibility_label("Delete unused")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.choose_unused_bookmarks(true, window, cx)
                     })),
@@ -237,6 +239,11 @@ fn folder_row(
         .ghost()
         .w_full()
         .h(scaled_px(27.))
+        .accessibility_label(if id == current {
+            format!("{title} (selected)")
+        } else {
+            title.to_owned()
+        })
         .child(
             div()
                 .w_full()

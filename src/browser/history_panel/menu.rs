@@ -188,7 +188,8 @@ fn menu_item(
     show_icons: bool,
     cx: &mut Context<HistoryPanel>,
 ) -> Stateful<Div> {
-    panel_row(label)
+    panel_row(label, label)
+        .role(Role::MenuItem)
         .when(selected, |row| row.bg(style::hover_overlay()))
         .children(show_icons.then(|| menu_icon(action)))
         .child(label)

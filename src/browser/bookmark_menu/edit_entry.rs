@@ -253,6 +253,7 @@ fn render_editor_location(
     let toggle = Button::new("create-bookmark-location")
         .ghost()
         .child(format!("Location: {label}"))
+        .accessibility_label(format!("Location: {label}"))
         .on_click(cx.listener(|this, _, _, cx| {
             if let Some(editor) = active_editor(this) {
                 editor.choosing_folder = !editor.choosing_folder;
@@ -288,6 +289,7 @@ fn render_editor_folders(browser: &Browser, cx: &mut Context<Browser>) -> Statef
                     Button::new(("create-bookmark-folder", id as usize))
                         .ghost()
                         .child(format!("{}{}", "  ".repeat(depth), node.title))
+                        .accessibility_label(node.title.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(editor) = active_editor(this) {
                                 editor.target = EditTarget::Insert {

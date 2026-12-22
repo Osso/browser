@@ -290,6 +290,7 @@ impl Browser {
                     .map(|(index, entry)| {
                         let id = entry.id.clone();
                         popup_button(("edit-container", index), entry.name.clone())
+                            .aria_label(format!("Edit container {}", entry.name))
                             .child(crate::browser::sidebar::icon_svg(
                                 PanelIcon::container_icon(&entry.icon).asset(),
                                 16.,
@@ -378,17 +379,20 @@ impl ContainerEditor {
 
     fn icon_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {
         let icon = PanelIcon::container_icon(&self.draft.icon);
-        popup_button("container-icon", icon.label()).on_click(cx.listener(|this, _, _, cx| {
-            if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) = &mut this.panel_popup
-            {
-                let current = PanelIcon::container_icon(&editor.draft.icon);
-                let next = next_item(PanelIcon::ALL, Some(&current))
-                    .copied()
-                    .unwrap_or_default();
-                editor.draft.icon = next.asset_name().into();
-                cx.notify();
-            }
-        }))
+        popup_button("container-icon", icon.label())
+            .aria_label(format!("Icon: {}", icon.label()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) =
+                    &mut this.panel_popup
+                {
+                    let current = PanelIcon::container_icon(&editor.draft.icon);
+                    let next = next_item(PanelIcon::ALL, Some(&current))
+                        .copied()
+                        .unwrap_or_default();
+                    editor.draft.icon = next.asset_name().into();
+                    cx.notify();
+                }
+            }))
     }
 
     fn color_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {

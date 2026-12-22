@@ -210,6 +210,7 @@ impl Browser {
             .and_then(|id| self.containers.find(id))
             .map_or("No container", |item| item.name.as_str());
         popup_button("panel-container", name.to_owned())
+            .aria_label(format!("Default container: {name}"))
             .on_click(cx.listener(|this, _, window, cx| this.cycle_panel_container(window, cx)))
     }
 
@@ -236,11 +237,11 @@ impl Browser {
         let excluded = excluded.map_or("Stay in panel", |panel| panel.name.as_str());
         let form = v_flex().gap_1();
         #[cfg(feature = "containers")]
-        let form = form
-            .child(field_label("Container for dropped tabs"))
-            .child(popup_button("drop-container", drop.to_owned()).on_click(
-                cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx)),
-            ));
+        let form = form.child(field_label("Container for dropped tabs")).child(
+            popup_button("drop-container", drop.to_owned())
+                .aria_label(format!("Container for dropped tabs: {drop}"))
+                .on_click(cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx))),
+        );
         form.child(field_label("Move rules (space-separated)"))
             .child(well(Input::new(&editor.rules).small(), &editor.rules, cx))
             .child(field_label(
@@ -257,9 +258,11 @@ impl Browser {
             ))
             .child(field_label("If no rule matches"))
             .child(
-                popup_button("excluded-panel", excluded.to_owned()).on_click(
-                    cx.listener(|this, _, window, cx| this.cycle_excluded_panel(window, cx)),
-                ),
+                popup_button("excluded-panel", excluded.to_owned())
+                    .aria_label(format!("If no rule matches: {excluded}"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.cycle_excluded_panel(window, cx)),
+                    ),
             )
     }
 
@@ -550,6 +553,9 @@ fn choice(
     let label = label.into();
     div()
         .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_toggled(selected.into())
         .size(scaled_px(style::PANEL_CHOICE))
         .flex()
         .items_center()
@@ -598,14 +604,16 @@ fn render_panel_flags(panel: &Panel, cx: &mut Context<Browser>) -> Div {
             .enumerate()
             .map(|(index, (flag, label, checked))| {
                 let mark = if checked { "[x]" } else { "[ ]" };
-                popup_button(("panel-flag", index), format!("{mark} {label}")).on_click(
-                    cx.listener(move |this, _, window, cx| {
+                popup_button(("panel-flag", index), format!("{mark} {label}"))
+                    .role(Role::CheckBox)
+                    .aria_label(label)
+                    .aria_toggled(checked.into())
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.update_panel_draft(window, cx, |panel| {
                             let value = flag.field(panel);
                             *value = !*value;
                         });
-                    }),
-                )
+                    }))
             }),
     )
 }
@@ -653,14 +661,21 @@ pub(super) fn popup_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    let label = label.into();
+    popup_row(id, label.clone()).child(label)
+}
+
+/// The face of `popup_button` for a caller that draws its own content; `label` only names it.
+pub(super) fn popup_row(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .px_2()
         .py_1()
         .rounded(scaled_px(style::RADIUS))
         .cursor_pointer()
         .hover(|style| style.bg(style::hover_overlay()))
-        .child(label.into())
 }
 
 pub(super) fn heading(label: &'static str) -> Div {
