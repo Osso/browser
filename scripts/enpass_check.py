@@ -35,6 +35,8 @@ RP = ENPASS / 'browser/test-rp'
 CHOOSER_HEADING = 'Choose a sign-in method'
 CHOOSER_BUTTONS = ('Enpass', 'USB security key', 'Cancel')
 REGISTRATION_ACCOUNT = 'new-user@localhost'
+VAULT_APP = 'enpass-gui'
+PASSKEY_APP = 'enpass-gui-passkey'
 
 
 def prepare_browser_desktop(out, binary):
@@ -412,8 +414,8 @@ def read_pairing_code(image, text):
     return code
 
 
-def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
-    focus(seat, 'enpass-gui')
+def wait_prompt(seat, name, url, heading, *, code=None, app_id=VAULT_APP):
+    focus(seat, app_id)
     image = wait_text(seat, name, heading, read=prompt_text)
     origin = url_origin(url)
     # OCR can split the numeric port from the colon. Compare the whole origin.
@@ -433,7 +435,65 @@ def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
 
 def request_pair(seat, name, url):
     code = choose_enpass(seat, f'{name}-chooser', url)
-    return wait_prompt(seat, f'{name}-prompt', url, 'PAIR BROWSER', code=code)
+    return wait_pair_prompt(seat, f'{name}-prompt', url, code)
+
+
+def wait_pair_prompt(seat, name, url, code):
+    return wait_prompt(seat, name, url, 'PAIR BROWSER', code=code, app_id=PASSKEY_APP)
+
+
+def windows_of(seat, app_id):
+    windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
+    return [window for window in windows if window['app_id'] == app_id]
+
+
+def window_center(window):
+    position = window['layout']['tile_pos_in_workspace_view']
+    size = window['layout']['window_size']
+    return [start + length / 2 for start, length in zip(position, size)]
+
+
+def require_dialog_over_browser(seat):
+    deadline = time.monotonic() + 5
+    while True:
+        (dialog,) = windows_of(seat, PASSKEY_APP)
+        (browser,) = windows_of(seat, 'browser')
+        centers = window_center(dialog), window_center(browser)
+        offset = max(abs(a - b) for a, b in zip(*centers))
+        if dialog['is_floating'] and dialog['is_focused'] and offset <= 1:
+            print('PASS passkey dialog is centered over Browser', flush=True)
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'Dialog is not over Browser: {dialog}, {browser}')
+        time.sleep(0.2)
+
+
+def focus_page_beside_dialog(seat):
+    # The dialog floats above the page and can cover its buttons.
+    (dialog,) = windows_of(seat, PASSKEY_APP)
+    move = ('niri', 'msg', 'action', 'move-floating-window')
+    seat.run(*move, '--id', str(dialog['id']), '-x', '+390')
+    focus(seat, 'browser')
+
+
+def wait_dialog_closed(seat, name, dialog_id=None):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        dialogs = windows_of(seat, PASSKEY_APP)
+        if not any(dialog_id in (None, dialog['id']) for dialog in dialogs):
+            print(f'PASS {name}', flush=True)
+            return
+        time.sleep(0.1)
+    raise AssertionError(f'{name}: passkey dialog still open: {dialogs}')
+
+
+def require_no_dialog(seat, name):
+    # An unexpected request would open its dialog in the unlocked vault.
+    time.sleep(1)
+    dialogs = windows_of(seat, PASSKEY_APP)
+    if dialogs:
+        raise AssertionError(f'{name}: unexpected passkey dialog: {dialogs}')
+    print(f'PASS {name}', flush=True)
 
 
 def click_dialog_label(seat, prompt, label):
@@ -463,7 +523,7 @@ def require_verified(log, expected):
 
 def start_vault(seat, binary):
     seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
-    focus(seat, 'enpass-gui')
+    focus(seat, VAULT_APP)
     login = wait_text(seat, 'enpass-login', 'Enpass Vault')
     deadline = time.monotonic() + 10
     while not seat.enpass_socket.exists():
@@ -492,11 +552,19 @@ def check_denied_pair(seat, url, log, binary):
     focus(seat, 'browser')
     sign_in(seat, page)
     code = choose_enpass(seat, 'deny-chooser', url)
-    focus(seat, 'enpass-gui')
-    login = wait_text(seat, 'locked-request', 'Unlock to continue')
-    unlock_fixture(seat, login)
-    prompt = wait_prompt(seat, 'deny-prompt', url, 'PAIR BROWSER', code=code)
+    wait_prompt(
+        seat,
+        'locked-request',
+        url,
+        'Enter your Enpass master password',
+        app_id=PASSKEY_APP,
+    )
+    require_dialog_over_browser(seat)
+    seat.type('audit-fixture')
+    seat.key('Return')
+    prompt = wait_pair_prompt(seat, 'deny-prompt', url, code)
     click_dialog_label(seat, prompt, 'Deny')
+    wait_dialog_closed(seat, 'deny-prompt-closed')
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     require_verified(log, [])
@@ -595,29 +663,26 @@ def check_abort(seat, fixture_url, popup_url):
     page = wait_text(seat, 'abort-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
     request_pair(seat, 'abort', fixture_url)
-    focus(seat, 'browser')
+    focus_page_beside_dialog(seat)
     click_word(seat, page, 'Abort')
     page = wait_text(seat, 'aborted', 'AbortError')
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'abort-prompt-closed', 'No item selected')
+    wait_dialog_closed(seat, 'abort-prompt-closed')
     focus(seat, 'browser')
     click_word(seat, page, 'Request')
     request_pair(seat, 'navigate', fixture_url)
-    focus(seat, 'browser')
+    focus_page_beside_dialog(seat)
     navigate(seat, fixture_url + '&next=1')
     page = wait_text(seat, 'navigated', 'Ready')
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'navigate-prompt-closed', 'No item selected')
+    wait_dialog_closed(seat, 'navigate-prompt-closed')
     focus(seat, 'browser')
     click_word(seat, page, 'Open')
     popup = wait_text(seat, 'popup-ready', 'Popup ready')
     click_word(seat, popup, 'Request')
     request_pair(seat, 'popup', popup_url)
-    focus(seat, 'browser')
+    focus_page_beside_dialog(seat)
     click_word(seat, popup, 'Close')
     wait_text(seat, 'popup-closed', 'Enpass cancellation test')
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'close-prompt-closed', 'No item selected')
+    wait_dialog_closed(seat, 'close-prompt-closed')
 
 
 def check_opaque_origin(seat, url):
@@ -628,10 +693,7 @@ def check_opaque_origin(seat, url):
     page = wait_text(seat, 'sandbox-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
     wait_text(seat, 'sandbox-rejected', 'NotAllowedError', timeout=3)
-    focus(seat, 'enpass-gui')
-    # An unexpected socket request would wait for approval in the open vault.
-    time.sleep(0.5)
-    wait_text(seat, 'sandbox-no-prompt', 'No item selected', timeout=1)
+    require_no_dialog(seat, 'sandbox-no-prompt')
 
 
 def open_request_tab(seat, url, name):
@@ -653,6 +715,8 @@ def abort_request_tab(seat, index, name):
 def check_browser_cap(seat, fixture_url, second_url):
     open_request_tab(seat, fixture_url, 'cap-first')
     request_pair(seat, 'cap-first', fixture_url)
+    (first_dialog,) = windows_of(seat, PASSKEY_APP)
+    focus_page_beside_dialog(seat)
     open_request_tab(seat, second_url, 'cap-second')
     code = choose_enpass(seat, 'cap-second-chooser', second_url)
     wait_text(seat, 'cap-second-waiting', 'Waiting for approval')
@@ -662,13 +726,14 @@ def check_browser_cap(seat, fixture_url, second_url):
     # The vault answers one connection at a time. The second prompt must
     # appear after cancelling the first, proving that both slots were in use.
     abort_request_tab(seat, 1, 'cap-first')
-    wait_prompt(seat, 'cap-second-prompt', second_url, 'PAIR BROWSER', code=code)
+    wait_dialog_closed(seat, 'cap-first-prompt-closed', first_dialog['id'])
+    wait_pair_prompt(seat, 'cap-second-prompt', second_url, code)
     # The second prompt takes focus immediately after the first aborts.
-    focus(seat, 'browser')
+    focus_page_beside_dialog(seat)
     wait_text(seat, 'cap-first-aborted', 'AbortError')
     abort_request_tab(seat, 2, 'cap-second')
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'cap-no-third-prompt', 'No item selected')
+    wait_dialog_closed(seat, 'cap-second-prompt-closed')
+    require_no_dialog(seat, 'cap-no-third-prompt')
     focus(seat, 'browser')
     wait_text(seat, 'cap-second-aborted', 'AbortError')
 
@@ -680,9 +745,9 @@ def check_browser_cap(seat, fixture_url, second_url):
     page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
     click_word(seat, page, 'Request')
     request_pair(seat, 'cap-retry', fixture_url)
+    focus_page_beside_dialog(seat)
     abort_request_tab(seat, 3, 'cap-retry')
-    focus(seat, 'enpass-gui')
-    wait_text(seat, 'cap-retry-prompt-closed', 'No item selected')
+    wait_dialog_closed(seat, 'cap-retry-prompt-closed')
     focus(seat, 'browser')
     wait_text(seat, 'cap-retry-aborted', 'AbortError')
 

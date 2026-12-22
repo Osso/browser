@@ -49,14 +49,16 @@ def exercise_prompt_guards(root):
     ):
         prompt_text.return_value = "PASSKEY SIGN-IN https://other.example"
         with check.assertRaisesRegex(AssertionError, "origin"):
-            wait_prompt(seat, "prompt", url)
+            wait_prompt(seat, "prompt", url, "PASSKEY SIGN-IN")
         prompt_text.return_value = "PASSKEY SIGN-IN " + url
-        check.assertEqual(wait_prompt(seat, "prompt", url), image)
+        check.assertEqual(wait_prompt(seat, "prompt", url, "PASSKEY SIGN-IN"), image)
         with (
             patch("enpass_check.read_pairing_code", return_value="14c4e32b"),
             check.assertRaisesRegex(AssertionError, "Browser=14cde32b, Enpass=14c4e32b"),
         ):
-            wait_prompt(seat, "prompt", url, code="14cde32b")
+            wait_prompt(
+                seat, "prompt", url, "PASSKEY SIGN-IN", code="14cde32b"
+            )
         prompt_text.return_value = "SAVE PASSKEY http://localhost: 46345"
         local = "http://localhost:46345/"
         check.assertEqual(wait_prompt(seat, "save", local, "SAVE PASSKEY"), image)
