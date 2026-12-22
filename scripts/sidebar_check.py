@@ -141,7 +141,8 @@ class Check:
 
     def rows(self, image):
         left, width = TITLE_COLUMN
-        entries = words(image, (left, NAV_HEIGHT, width, 720 - NAV_HEIGHT))
+        # At 3x, OCR joins a parent's fold arrow to its title.
+        entries = words(image, (left, NAV_HEIGHT, width, 720 - NAV_HEIGHT), factor=2)
         rows = {word: (x, y) for word, x, y in entries if word in TITLES and x < 120}
         self.observe(image, sidebar_words=entries, rows=rows)
         return rows
