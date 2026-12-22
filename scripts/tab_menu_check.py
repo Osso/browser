@@ -177,10 +177,10 @@ class Probe:
     def no_menu(self, label):
         x, y = self.anchor
         def hidden(image):
-            # Probe the lit top line, not other gray sidebar controls.
-            strip = pixels(image, (x + MENU_WIDTH - 30, y + 1, 16, 2))
-            lit = all(is_menu_top(top, below) for top, below in zip(strip[:16], strip[16:]))
-            return None if lit else True
+            # Probe the dark top edge, not other gray sidebar controls.
+            strip = pixels(image, (x + MENU_WIDTH - 30, y, 16, 2))
+            shown = all(is_menu_top(top, below) for top, below in zip(strip[:16], strip[16:]))
+            return None if shown else True
         self.wait(f"dismiss-{label}", hidden)
 
     def modified_click(self, title, modifier):
@@ -247,7 +247,7 @@ def menu_crop(image, x):
     # The dark edge below the plate is darker than any row, separator or hover.
     bottom = next((y for y in range(top + 26, SCREEN_HEIGHT)
                    if all(max(pixel) < 33 for pixel in rows[y])), SCREEN_HEIGHT)
-    return (x + 6, top, MENU_WIDTH - 10, bottom - top)
+    return (x + 6, top + 1, MENU_WIDTH - 10, bottom - top - 1)
 
 
 def text_positions(image, label, box, *, psm=11):
@@ -837,7 +837,7 @@ def scale_case(probe):
     pitch = titles_y - urls_y
     require(abs(pitch - MENU_ROW_HEIGHT) <= 1, f"text scale {TEXT_SCALE}: menu pitch {pitch}, expected {MENU_ROW_HEIGHT}")
     image = probe.seat.screenshot("scaled-menu")
-    inner, _, shadow = pixels(image, (x + MENU_WIDTH - 2, urls_y, 3, 1))
+    inner, *_, shadow = pixels(image, (x + MENU_WIDTH - 4, urls_y, 5, 1))
     require(is_menu_face(inner) and not is_menu_face(shadow), f"menu right edge not at {x + MENU_WIDTH}")
     probe.observations["scaled-menu"] = {"text_scale": TEXT_SCALE, "row_pitch": pitch, "width": MENU_WIDTH}
     probe.seat.key("Escape")

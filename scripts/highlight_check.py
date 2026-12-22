@@ -14,14 +14,17 @@ from pathlib import Path
 from PIL import Image
 
 from config_check import filter_rows
-from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_VALUE_LEFT, seat_px
+from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_VALUE_LEFT, PAGE_MIDDLE, seat_px
 from seat import Seat, TARGET
 
 HIGHLIGHT = "appearance.highlight"
 GOLD = "#e6b450"
 GREEN = "#5fd38a"
 BLUE = "#366ffb"
-MIN_PIXELS = 200
+# More than the focused address field has, less than the page's search field.
+MIN_PIXELS = 1300
+# A focused field's edge is three parts accent to one part of the field's grey.
+FIELD_GREY = 30
 CHOICES = {
     choice: (CONFIG_VALUE_LEFT + seat_px(offset), CONFIG_ROW_ACTION[1])
     for choice, offset in (("system", 33), ("blue", 94))
@@ -34,11 +37,18 @@ def write_palette(home, primary):
     path.write_text(json.dumps({"mPrimary": primary, "mOnPrimary": "#0b0e14"}))
 
 
+def field_edge(accent):
+    return [FIELD_GREY + 0.75 * (part - FIELD_GREY) for part in bytes.fromhex(accent[1:])]
+
+
 def pixel_counts(image):
     with Image.open(image) as screen:
         colors = screen.convert("RGB").getcolors(screen.width * screen.height)
-    counts = {"#%02x%02x%02x" % color: count for count, color in colors}
-    return {color: counts.get(color, 0) for color in (GOLD, GREEN, BLUE)}
+    return {
+        accent: sum(count for count, color in colors
+                    if all(abs(a - b) <= 2 for a, b in zip(color, field_edge(accent))))
+        for accent in (GOLD, GREEN, BLUE)
+    }
 
 
 def wait_accent(seat, name, expected, timeout=15):
@@ -54,6 +64,18 @@ def wait_accent(seat, name, expected, timeout=15):
         time.sleep(0.3)
 
 
+def wait_config_page(seat, timeout=15):
+    # An empty tab is white where the settings page is dark.
+    deadline = time.monotonic() + timeout
+    while True:
+        with Image.open(seat.screenshot("settings-page")) as screen:
+            if max(screen.convert("RGB").getpixel(PAGE_MIDDLE)) < 100:
+                return
+        if time.monotonic() >= deadline:
+            raise AssertionError("about:config did not open")
+        time.sleep(0.2)
+
+
 def choose(seat, choice):
     seat.click(*CONFIG_ROW_ACTION)
     seat.click(*CHOICES[choice])
@@ -64,6 +86,7 @@ def choose(seat, choice):
 def open_highlight_row(seat, name, accent):
     # The Agent build has no Settings button.
     seat.navigate("about:config")
+    wait_config_page(seat)
     filter_rows(seat, HIGHLIGHT)
     wait_accent(seat, name, accent)
 

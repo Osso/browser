@@ -186,13 +186,13 @@ def tooltip_caption_region(anchor_y):
 
 
 def is_menu_face(pixel):
-    """The bevelled plate runs from a light grey at the top to a dark one below."""
+    """The metal plate runs from a light grey at the top to a dark one below."""
     return max(pixel) - min(pixel) <= 2 and 33 <= pixel[0] <= 70
 
 
 def is_menu_top(pixel, below):
-    """The lit line under the plate's dark top edge."""
-    return max(pixel) - min(pixel) <= 2 and 76 <= pixel[0] <= 92 and is_menu_face(below)
+    """The plate's dark top edge, over its lightest grey."""
+    return max(pixel) <= 31 and max(below) - min(below) <= 2 and 52 <= below[0] <= 60
 
 
 MENU_WIDTH = STYLE["WIDTH"]
