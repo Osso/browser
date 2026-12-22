@@ -884,6 +884,8 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 
 - [ ] Exercise runtime command discovery and tab targeting through the installed CLI on desktop and headless hosts. Verify capture stays off in ordinary desktop and private tabs.
 - [ ] Exercise network and TLS failures. Verify the native Share flow end to end after the Pi session validation decision and implementation.
+- [ ] In both builds, any session with browser use can list, read, drive and close the CLI tabs of another session. Only dialog commands check which session created the tab (`src/browser/cli_target.rs`).
+- [ ] All CLI tabs share one cookie store, so each session uses the sign-ins of the others. The agent build keeps the store in memory until Browser restarts (`src/engine/sessions.rs`); the full build keeps it in the `agent` container.
 
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
