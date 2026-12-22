@@ -292,7 +292,7 @@ def panel_shortcut_targets(check):
 
     def editor(name):
         def find(image):
-            text = region_text(image, editor_box)
+            text = region_text(image, editor_box, psm=11)
             check.observe(image, editor=text)
             return text if "panel settings" in text and name in text else None
         return find
