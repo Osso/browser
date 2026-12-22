@@ -61,7 +61,7 @@ impl Suggestion {
     /// The title, or the address of a visit that has an empty title.
     fn accessible_name(&self) -> String {
         match &self.detail {
-            Some(detail) if self.title.is_empty() => detail.clone(),
+            Some(detail) if self.title.trim().is_empty() => detail.clone(),
             _ => self.title.clone(),
         }
     }

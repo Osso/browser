@@ -30,7 +30,7 @@ impl TabState {
 }
 
 pub(super) fn title_or_address(title: &SharedString, url: &str) -> SharedString {
-    if title.is_empty() {
+    if title.trim().is_empty() {
         url.to_owned().into()
     } else {
         title.clone()

@@ -184,12 +184,15 @@ def check_main_view(check: Check) -> None:
 PANELS = {
     "History subpanel": ("button", "Clear history"),
     "Bookmarks": ("button", "Bookmarks Toolbar"),
+    "Recently closed subpanel": ("button", "Reopen Question"),
     "New panel": ("radio button", "Briefcase"),
     "Settings": ("page tab", "Certificates"),
 }
 
 
 def check_panels(check: Check) -> None:
+    check.press("button", "Close Question")
+    check.wait("a press on Close closes the tab", lambda: not check.find("page tab", "Question"))
     for opener, content in PANELS.items():
         if check.find(*content):
             raise AssertionError(f"{content} is present before {opener} opens")

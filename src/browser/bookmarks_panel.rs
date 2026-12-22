@@ -595,7 +595,7 @@ impl Browser {
                 } else {
                     Role::Link
                 };
-                row.role(role).aria_label(shown_title(node).to_owned())
+                row.role(role).aria_label(accessible_title(node).to_owned())
             })
             .relative()
             .flex_none()
@@ -749,6 +749,14 @@ fn shown_title(node: &Node) -> &str {
     node.url
         .as_deref()
         .filter(|_| node.title.is_empty())
+        .unwrap_or(&node.title)
+}
+
+/// `shown_title`, but also with the address for a title of spaces only.
+fn accessible_title(node: &Node) -> &str {
+    node.url
+        .as_deref()
+        .filter(|_| node.title.trim().is_empty())
         .unwrap_or(&node.title)
 }
 

@@ -486,6 +486,7 @@ impl Browser {
     /// What a press does, for a control whose label describes only one of its actions.
     fn nav_control_action(&self, control: NavControl) -> Option<&'static str> {
         match control {
+            NavControl::Search if self.search_toggle_closes() => Some("Close search"),
             NavControl::Search => Some("Search the sidebar"),
             NavControl::Remute if self.audible_tabs().is_empty() => Some("Unmute muted tabs"),
             NavControl::Remute => Some("Mute audible tabs"),

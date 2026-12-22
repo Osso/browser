@@ -289,15 +289,19 @@ impl Browser {
         )
     }
 
+    /// Whether `toggle_sidebar_search` closes an open search instead of starting one.
+    pub(super) fn search_toggle_closes(&self) -> bool {
+        self.sidebar_search_settings().bar_mode == SearchBarMode::Dynamic
+            && self.sidebar_search.dynamic_open
+    }
+
     pub(super) fn toggle_sidebar_search(
         &mut self,
         _: &ToggleSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_search_settings().bar_mode == SearchBarMode::Dynamic
-            && self.sidebar_search.dynamic_open
-        {
+        if self.search_toggle_closes() {
             self.clear_sidebar_search(window, cx);
             return;
         }

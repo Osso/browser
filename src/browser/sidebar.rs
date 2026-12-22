@@ -644,8 +644,9 @@ impl Browser {
     }
 
     /// The tab as accessibility clients see it. They press the centre of an element, which on a
-    /// whole tab can be its audio or fold button; the lower half is clear of both. The press
-    /// is a mouse click, so the tab's own handlers receive it.
+    /// whole tab can be its audio, fold or close button. All three end above the close
+    /// button's bottom margin, so this strip is clear at any indent. The press is a mouse
+    /// click, so the tab's own handlers receive it.
     fn accessible_tab(&self, id: TabId, active: bool) -> Stateful<Div> {
         div()
             .id(("accessible-tab", id as usize))
@@ -653,7 +654,7 @@ impl Browser {
             .bottom_0()
             .left_0()
             .w_full()
-            .h_1_2()
+            .h(scaled_px(style::CLOSE_MARGIN))
             .role(Role::Tab)
             .aria_label(self.tab_title(id))
             .aria_selected(active)
