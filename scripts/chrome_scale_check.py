@@ -130,13 +130,14 @@ def measure_tab_pitches(image, pin_count):
 
 
 def measure_tab_plate(image, icon):
-    # Along this column the selected row has no text or controls. Its fill
-    # is brighter than 60; the shadow outside the plate is darker than 40.
+    # Along this column the selected row has no text or controls. The accent
+    # tints its fill and both edges; the shadow and sidebar around it are gray.
     x, _ = point(125, 0)
     center = sum(icon) // 2
 
     def filled(y):
-        return min(image.getpixel((x, y))) >= 60
+        pixel = image.getpixel((x, y))
+        return max(pixel) - min(pixel) >= 5
 
     assert filled(center), "Active tab plate not visible"
     top = next(y + 1 for y in range(center, -1, -1) if not filled(y))

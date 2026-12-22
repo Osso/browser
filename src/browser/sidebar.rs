@@ -644,15 +644,10 @@ impl Browser {
             .when(appearance.plain && !active, |plate| {
                 plate.bg(appearance.toolbar_bg())
             })
-            .border_1()
-            .border_color(transparent_black())
             .when(active, |plate| {
-                let palette = sidebar_palette(appearance, appearance.toolbar_bg(), cx);
                 plate
-                    .selected_bar(&palette)
                     .text_color(appearance.tab_fg(true))
-                    // A color the user gave the active tab replaces the metal.
-                    .when_some(appearance.custom_active_bg(), |plate, fill| plate.bg(fill))
+                    .child(active_tab_metal(appearance, cx))
             })
             .when(!active, |plate| {
                 plate.hover(|style| style.bg(appearance.hover_overlay()))
@@ -995,6 +990,18 @@ pub(super) fn nav_button_content(
         .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
         .active(|s| s.bg(style::pressed_overlay()))
         .child(glyph)
+}
+
+/// Fills the active tab's plate. Its border must not take layout space from the row.
+fn active_tab_metal(appearance: &SidebarAppearance, cx: &App) -> Div {
+    let palette = sidebar_palette(appearance, appearance.toolbar_bg(), cx);
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(scaled_px(appearance.radius))
+        .selected_bar(&palette)
+        // A color the user gave the active tab replaces the metal.
+        .when_some(appearance.custom_active_bg(), |metal, fill| metal.bg(fill))
 }
 
 fn new_tab_button(id: impl Into<ElementId>, graphic: impl IntoElement) -> Stateful<Div> {
