@@ -339,7 +339,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 ### Accessibility
 
 - [x] Each clickable control in Browser's own interface has a role and a name that says what it is or what a press does: tabs, toolbar, panels, menus, dialogs and settings, in both builds. A tab, its Close, Fold and audio buttons use the tab's title. Private windows use the same names, because the window title already shows the page title (`accessibility_check.py`: "each with a name").
-- [x] A press from an accessibility client acts as a mouse click on the control: a tab is selected, Back goes back, Site information opens (`accessibility_check.py`).
+- [x] A press from an accessibility client acts as a mouse click on the control: a tab is selected, also when its audio button covers its centre; Close closes its tab, also while the button is not shown; Back goes back; Site information opens (`accessibility_check.py`).
 - [x] A press on a control that a menu or a page dialog covers has no effect (`accessibility_check.py`: "behind the menu", "behind the dialog").
 - Web pages are on the accessibility bus as applications of their own, from WPE. Browser does not change them.
 

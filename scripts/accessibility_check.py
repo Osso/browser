@@ -180,6 +180,15 @@ def check_main_view(check: Check) -> None:
         raise AssertionError(f"missing controls: {missing}")
 
 
+def check_close(check: Check, tab: str) -> None:
+    """The Close button is transparent while the pointer is not over its tab."""
+    check.press("page tab", "Alpha")
+    check.wait_selected("Alpha is selected", "Alpha")
+    check.press("button", f"Close {tab}")
+    check.wait("a press on Close closes the tab", lambda: not check.find("page tab", tab))
+    check.unchanged("closing another tab keeps the selected one", "Alpha")
+
+
 # What each opener shows that is not there before.
 PANELS = {
     "History subpanel": ("button", "Clear history"),
@@ -191,8 +200,6 @@ PANELS = {
 
 
 def check_panels(check: Check) -> None:
-    check.press("button", "Close Question")
-    check.wait("a press on Close closes the tab", lambda: not check.find("page tab", "Question"))
     for opener, content in PANELS.items():
         if check.find(*content):
             raise AssertionError(f"{content} is present before {opener} opens")
@@ -247,18 +254,18 @@ def check_site_information(check: Check) -> None:
     check.wait("Escape closes it again", lambda: not popup())
 
 
-def choose(check: Check, tab: str, row: str) -> None:
-    """Opens the tab's menu with the mouse, then presses one of its rows."""
+def choose(check: Check, tab: str, role: str, name: str) -> None:
+    """Opens the tab's menu with the mouse, then presses one of its rows or icon buttons."""
     check.seat.click(*check.find("page tab", tab)["centre"], button="right")
-    check.wait(f"the menu of {tab} has {row}", lambda: check.find("menu item", row))
-    check.press("menu item", row)
+    check.wait(f"the menu of {tab} has {name}", lambda: check.find(role, name))
+    check.press(role, name)
     check.wait("the menu closes", lambda: not menu_rows(check))
 
 
 def check_pinned_tab(check: Check) -> None:
     """A pinned tile is so small that its audio button covers its centre."""
-    choose(check, "Alpha", "Pin")
-    choose(check, "Alpha", "Mute")
+    choose(check, "Alpha", "menu item", "Pin")
+    choose(check, "Alpha", "button", "Mute")
     check.wait("the pinned tab has a named audio button", lambda: check.find("button", "Unmute Alpha"))
     check.press("page tab", "Bravo")
     check.wait_selected("another tab is selected", "Bravo")
@@ -310,6 +317,8 @@ def main() -> None:
                 check_pinned_tab(check)
                 if not options.flat:
                     check_behind_dialog(check)
+                check_close(check, "Bravo" if options.flat else "Question")
+                if not options.flat:
                     check_panels(check)
         finally:
             server.shutdown()
