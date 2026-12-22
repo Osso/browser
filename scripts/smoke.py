@@ -24,10 +24,10 @@ from layout import (
     ROOT, PAGE_X, PAGE_Y, PROBE_FIELD, PROBE_LINK, PAGE_MIDDLE, SIDEBAR_EMPTY,
     FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
     SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE, CONFIG_NAME_ROWS,
-    ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
+    ADDRESS_REGION, SEARCH_ROW, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT, page_crop,
 )
-from config_check import region_text
+from config_check import region_text, tab_text
 from perf import browser_executable
 from seat import TARGET, Seat, serve_fixtures
 
@@ -68,7 +68,7 @@ class Smoke:
         return self.region(ADDRESS_REGION, psm=7)
 
     def tabs(self) -> str:
-        return self.region(TAB_LIST_REGION)
+        return tab_text(self.image)
 
     def prefs(self) -> dict:
         path = self.seat.out / "config/browser/prefs.toml"

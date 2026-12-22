@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from config_check import Checks, prefs, region_text
+from config_check import Checks, prefs, region_text, tab_text
 from history_check import click_word
 from layout import (
     BACK,
@@ -26,7 +26,6 @@ from layout import (
     SIDEBAR_TOP,
     SIDEBAR_WIDTH,
     STYLE,
-    TAB_LIST_REGION,
     page_crop,
     sidebar_button,
     tab_row,
@@ -148,7 +147,7 @@ def sweep_outlines(check, image, rows, untouched, start, end):
 
 
 def duplicate_visible(image, title):
-    text = region_text(image, TAB_LIST_REGION)
+    text = tab_text(image)
     if text.count(title.lower()) == 2 and "close" not in text and "reload" not in text:
         return text
     return None

@@ -27,7 +27,7 @@ from layout import (
 from seat import Seat, TARGET, read_image_text, serve_fixtures
 from sidebar_check import text_crop
 from tab_menu_check import Probe, text_positions
-from layout import CONFIG_LEFT, CONFIG_PAGES, SCREEN_WIDTH, SCREEN_HEIGHT, SIDEBAR_WIDTH, seat_px
+from layout import CONFIG_LEFT, CONFIG_PAGES, SCREEN_WIDTH, SCREEN_HEIGHT, seat_px
 
 UTILITY_SURFACE = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
 BACKUP_CATEGORIES = (CONFIG_LEFT, PAGE_Y + seat_px(170), seat_px(672), seat_px(75))
@@ -46,16 +46,18 @@ def filter_rows(seat, name):
 
 
 def region_text(image, box, psm=6):
-    left, top, right, bottom = box
-    if right <= SIDEBAR_WIDTH:
-        crop = text_crop(image, (left, top, right - left, bottom - top), 2)
-        return read_image_text(image, "--psm", str(psm), crop=crop).lower().strip()
     with Image.open(image) as screen:
         crop = ImageOps.autocontrast(screen.crop(box).convert("L"))
     crop = crop.resize((crop.width * 2, crop.height * 2))
     data = io.BytesIO()
     crop.save(data, format="PNG")
     return read_image_text(image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
+
+
+def tab_text(image):
+    left, top, right, bottom = TAB_LIST_REGION
+    crop = text_crop(image, (left, top, right - left, bottom - top), 2)
+    return read_image_text(image, "--psm", "6", crop=crop).lower().strip()
 
 
 def row_text(image):
@@ -92,7 +94,7 @@ def itp_states(seat):
 
 
 def ready(seat, image, *, expected_tab="new tab"):
-    tabs = region_text(image, TAB_LIST_REGION)
+    tabs = tab_text(image)
     return expected_tab in tabs and bool(itp_states(seat)), tabs
 
 
@@ -123,7 +125,7 @@ def web_position(seat, image):
 
 def config_tab(seat, image):
     address = address_text(image)
-    tabs = region_text(image, TAB_LIST_REGION)
+    tabs = tab_text(image)
     return (
         "about:config" in address and "about:config" in tabs and "input probe" in tabs,
         f"address: {address}\ntabs: {tabs}",

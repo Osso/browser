@@ -7,7 +7,7 @@ Run:   python scripts/new_tab_shortcut_check.py OUT [--case url|explicit|redirec
 import argparse
 from pathlib import Path
 
-from config_check import address_text, region_text
+from config_check import address_text, region_text, tab_text
 from containers_check import ORANGE, fixture_server, run_seat
 from layout import (
     MARGIN,
@@ -15,7 +15,6 @@ from layout import (
     PAGE_Y,
     SIDEBAR_WIDTH,
     STYLE,
-    TAB_LIST_REGION,
     TAB_LIST_TOP,
     TAB_PITCH,
 )
@@ -58,9 +57,7 @@ RECEIPT = 101
 
 
 def find_shortcut(image, color):
-    if "about:config" not in address_text(image) or "about:config" not in region_text(
-        image, TAB_LIST_REGION
-    ):
+    if "about:config" not in address_text(image) or "about:config" not in tab_text(image):
         return None
     settings_header = (PAGE_X, PAGE_Y, PAGE_X + 350, PAGE_Y + 95)
     if "search preference name" not in region_text(image, settings_header):
