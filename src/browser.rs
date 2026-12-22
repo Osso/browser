@@ -1082,7 +1082,12 @@ impl Browser {
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
-        let cli_owner = self.tabs.get(&opener).and_then(|tab| tab.cli_owner.clone());
+        // Outside the Agent panel the new tab is an ordinary tab, with desktop dialogs.
+        let cli_owner = self
+            .tabs
+            .get(&opener)
+            .filter(|_| self.is_agent_tab(id))
+            .and_then(|tab| tab.cli_owner.clone());
         let owned = cli_owner.is_some();
         self.update_tab(id, |tab| {
             tab.opener = Some(opener);

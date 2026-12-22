@@ -78,6 +78,9 @@ impl SessionDb {
             }
             Err(error) => return Err(error),
         };
+        // A failure here, such as a full disk, leaves the readable database in place.
+        add_cli_owner(&connection)
+            .with_context(|| format!("add tab owners to {}", path.display()))?;
         let mut database = Self {
             saved: read_windows(&connection)?,
             connection,
@@ -142,11 +145,11 @@ fn migrate(connection: &Connection) -> Result<()> {
             connection.execute_batch(&format!(
                 "BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?;
+            Ok(())
         }
-        SCHEMA_VERSION => {}
+        SCHEMA_VERSION => Ok(()),
         newer => bail!("unsupported session schema version {newer}"),
     }
-    add_cli_owner(connection)
 }
 
 /// Keeps the schema version: releases without this column can still use the database.

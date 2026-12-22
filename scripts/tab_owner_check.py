@@ -12,6 +12,7 @@ import argparse
 import json
 import shutil
 import socket
+import sqlite3
 from pathlib import Path
 
 from background_tab_check import Signer, wait_for
@@ -123,6 +124,26 @@ def check_restored_tabs(sessions: Sessions, shared: list[str]):
     print("PASS owners survive a browser restart")
 
 
+def check_popup_in_ordinary_panel(sessions: Sessions, database: Path, origin: str):
+    """The setting places page-opened tabs in the active panel, not the Agent panel."""
+    one = json.loads(sessions.call("a", "new", 0, f"{origin}/one.html"))
+    sessions.wait_title("a", one["id"], "One")
+    opened = json.loads(sessions.call("a", "click", one["id"], "#popup"))["opened"]
+    assert opened == [], opened
+
+    def saved_owners():
+        with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
+            rows = connection.execute("SELECT url, cli_owner FROM tabs WHERE url != ''")
+            return {Path(url).stem: owner for url, owner in rows}
+
+    wait_for(
+        saved_owners,
+        lambda owners: owners == {"one": "a", "popup": None},
+        "wrong saved owners",
+    )
+    print("PASS a page-opened tab in an ordinary panel has no owner")
+
+
 def check(out: Path, app: str, binary: Path):
     web = out / "web"
     web.mkdir(parents=True)
@@ -145,6 +166,16 @@ def check(out: Path, app: str, binary: Path):
         with Seat([str(binary)], out, renderer="pixman", scale=1) as seat:
             sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
             check_restored_tabs(sessions, shared)
+        if app != "browser":
+            return
+        (out / "config/browser/prefs.toml").write_text(
+            '"tabs.move_new_tab_parent_active_panel" = true\n'
+        )
+        database = out / "data/browser/session.sqlite"
+        database.unlink()
+        with Seat([str(binary)], out, renderer="pixman", scale=1) as seat:
+            sessions = Sessions(seat.runtime / app / "shared-tab.sock", signer)
+            check_popup_in_ordinary_panel(sessions, database, origin)
 
 
 if __name__ == "__main__":
