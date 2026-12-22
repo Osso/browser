@@ -46,8 +46,20 @@ def crop(image, box, factor=1):
     )
 
 
+def text_crop(image, box, factor):
+    """Dark text on white: OCR loses a title on the active tab's gradient."""
+    x, y, w, h = box
+    return command(
+        "magick", str(image), "-crop", f"{w}x{h}+{x}+{y}", "+repage", "-alpha", "off",
+        "-colorspace", "gray",
+        "(", "+clone", "-statistic", "median", "21x21", ")",
+        "-compose", "difference", "-composite", "-level", "0,50%", "-negate",
+        "-resize", f"{factor * 100}%", "png:-",
+    )
+
+
 def words(image, box, factor=3, psm=11):
-    data = read_image_text(image, "--psm", str(psm), "tsv", crop=crop(image, box, factor))
+    data = read_image_text(image, "--psm", str(psm), "tsv", crop=text_crop(image, box, factor))
     result = []
     for line in data.splitlines()[1:]:
         cols = line.split("\t")
