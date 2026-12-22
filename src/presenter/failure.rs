@@ -4,11 +4,14 @@ use std::io;
 use std::num::NonZeroI32;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Once, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wayland_sys::{client::wayland_client_handle, ffi_dispatch};
 
 use super::WaylandObject;
+
+/// Time for GPUI to save the session and quit after its display fails.
+const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static CLIENT_ID_HIGH_WATER: AtomicU32 = AtomicU32::new(0);
@@ -54,7 +57,22 @@ fn poll_for_hangup(fd: std::os::fd::RawFd) -> bool {
     ready > 0 && poll_fd.revents & hangup != 0
 }
 
+/// For threads other than GPUI's: the process normally ends during the wait, because GPUI
+/// also detects the failure, saves the session and quits.
+pub(super) fn exit_unless_gpui_quits(errno: NonZeroI32) -> ! {
+    log_display_failure(errno);
+    std::thread::sleep(QUIT_TIMEOUT);
+    exit_display_failure(errno)
+}
+
 pub(crate) fn exit_display_failure(errno: NonZeroI32) -> ! {
+    log_display_failure(errno);
+    // SAFETY: _exit ends the process without returning. Unlike exit, it does not run the
+    // graphics driver's exit handlers while other threads still use the driver.
+    unsafe { libc::_exit(1) }
+}
+
+fn log_display_failure(errno: NonZeroI32) {
     // GPUI and the presenter can detect the same fatal error independently.
     DISPLAY_FAILURE_LOGGED.call_once(|| {
         let error = io::Error::from_raw_os_error(errno.get());
@@ -63,7 +81,6 @@ pub(crate) fn exit_display_failure(errno: NonZeroI32) -> ! {
             Some(errno.get()),
         );
     });
-    std::process::exit(1);
 }
 
 pub(super) fn log_diagnostics(failure: &str, errno: Option<i32>) {

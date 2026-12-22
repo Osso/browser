@@ -483,7 +483,7 @@ impl Dispatcher {
         log::error!("{message}");
         // SAFETY: The queue borrows GPUI's display while GPUI runs.
         if let Some(errno) = unsafe { failure::display_failure_errno(display) } {
-            failure::exit_display_failure(errno);
+            failure::exit_unless_gpui_quits(errno);
         }
         let errno = match error {
             DispatchError::Backend(WaylandError::Io(error)) => error.raw_os_error(),

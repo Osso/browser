@@ -106,17 +106,20 @@ after both tabs and the shell have started.
 The presenter retains its existing reader error log. If the shared display
 is still healthy, the reader sends `Event::Failed` through the engine to the
 window. If the shared display has a fatal libwayland error or socket hangup,
-the reader exits the process with status 1. GPUI may stop before the reader
-reports an error, so the quit observer makes the same check while GPUI still
-owns the display. No path restarts or reconnects.
+the reader logs it and waits up to 5 s for GPUI, which detects the same failure,
+saves the session and quits. If GPUI does not quit, the reader ends the process
+with status 1. After the save, the quit observer makes the same check while GPUI
+still owns the display and also ends with status 1. Both use `_exit`: C exit
+handlers unload the NVIDIA driver while other threads still use it, which
+crashed the Agent during a unit stop. No path restarts or reconnects.
 
 A failure adds one diagnostic line with errno, the highest sampled
 client-side Wayland ID (DMA-BUF global, buffer params and frame callbacks),
 open FD count, VmRSS in KiB and uptime in ms. The sampled ID is a lower bound
 on the object-map high-water mark, not a live object count. The fatal line
 is emitted only once across the two threads. `scripts/presenter_failure_check.py`
-cuts just the browser's socket after a WebKit frame and checks the exit status
-and diagnostic fields while the private compositor continues to respond.
+cuts just the browser's socket after a WebKit frame and checks the exit status,
+diagnostic fields and that a tab opened just before is saved, while the private compositor continues to respond.
 
 The original ENOMEM site is not known. In libwayland 1.26.0, map insertion
 extends `wl_array` one slot at a time; its limit and gap checks set `ENOSPC`

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from presenter_lifetime_check import measure_buffers
 from seat import Seat, serve_fixtures
+from terminate_check import saved_tabs, wait_for_tabs
 
 FAILURE_PREFIX = "browser: shared Wayland display failed:"
 FATAL_DIAGNOSTIC = re.compile(
@@ -32,7 +33,8 @@ def wait_for_page(log: Path, child: subprocess.Popen):
     raise RuntimeError(f"browser did not present a page; see {log}")
 
 
-def disconnect(out: Path, binary: Path, url: str) -> tuple[int, str]:
+def disconnect(out: Path, binary: Path, url: str, profile: str) -> tuple[int, str, tuple[int, int]]:
+    data = out / "data" / profile
     with Seat(["sleep", "infinity"], out, scale=13 / 12) as seat:
         path = seat.runtime / seat.env["WAYLAND_DISPLAY"]
         log = out / "browser.log"
@@ -46,17 +48,24 @@ def disconnect(out: Path, binary: Path, url: str) -> tuple[int, str]:
                     seat.wait_for_window("browser")
                     seat.navigate(url)
                     wait_for_page(log, child)
+                    wait_for_tabs(data, 1)
+                    seat.key("t", ("ctrl",))
+                    # Cut inside the 250 ms save delay, so only an orderly quit saves this tab.
+                    time.sleep(0.1)
+                    before = saved_tabs(data)
+                    started = time.monotonic()
                     display.shutdown(socket.SHUT_RDWR)
                     try:
                         status = child.wait(timeout=10)
                     except subprocess.TimeoutExpired as error:
                         raise RuntimeError(f"browser stayed alive after disconnect; see {log}") from error
+                    print(f"Browser exited after {time.monotonic() - started:.3f}s")
                     # The compositor must still respond: only this browser lost its socket.
                     seat.run("niri", "msg", "--json", "windows")
                 finally:
                     if child.poll() is None:
                         child.kill()
-        return status, log.read_text(errors="replace")
+        return status, log.read_text(errors="replace"), (before, saved_tabs(data))
 
 
 def check_disconnect(status: int, log: str) -> bool:
@@ -76,17 +85,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--profile", choices=("browser-agent", "browser"), default="browser")
     args = parser.parse_args()
     server = serve_fixtures()
     url = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
     try:
-        status, log = disconnect(args.out.resolve(), args.binary.resolve(), url)
+        status, log, tabs = disconnect(
+            args.out.resolve(), args.binary.resolve(), url, args.profile
+        )
     finally:
         server.shutdown()
         server.server_close()
     passed = check_disconnect(status, log)
     print(f"{'PASS' if passed else 'FAIL'} dead display exits nonzero with one resource diagnostic")
-    return 0 if passed else 1
+    saved = tabs == (1, 2)
+    print(f"{'PASS' if saved else 'FAIL'} the last tab is saved after the display fails: {tabs[0]} -> {tabs[1]}")
+    return 0 if passed and saved else 1
 
 
 if __name__ == "__main__":
