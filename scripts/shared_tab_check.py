@@ -4,6 +4,8 @@ import argparse
 import http.server
 import json
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import ClassVar
@@ -11,6 +13,10 @@ from typing import ClassVar
 from links_check import navigate
 from seat import ROOT, Seat, serve_fixtures
 from session_store import read_session
+
+BINARY = ROOT / "target/release/browser"
+# The test signer of the browser-cli repository.
+CLI_TESTS = ROOT.parents[1] / "cli/browser-cli/tests"
 
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -38,6 +44,9 @@ def cli_command(cli, seat, *args):
     env = dict(seat.env)
     env.pop("BROWSER_CLI_SESSION", None)
     env.pop("BROWSER_CLI_TAB", None)
+    if signer := getattr(seat, "signer", None):
+        # The stand-in signer comes first; `check` pins its key in the seat.
+        env["PATH"] = f"{signer.home}:{env['PATH']}"
     return subprocess.run(
         [cli, "--browser", "browser", *args],
         check=False,
@@ -294,7 +303,7 @@ def check_runtime_targets(cli, seat, path, out, origin, agent_ids):
         ]:
             result = cli_command(cli, seat, "--tab", str(tab["id"]), *action)
             require(
-                result.returncode != 0 and "Browser command failed" in result.stderr,
+                result.returncode != 0 and "unknown tab" in result.stderr,
                 f"Expected the browser to refuse {action} on tab {tab['id']}: {result}",
             )
     require(not denied.exists(), "Screenshot of an ordinary page was saved")
@@ -321,7 +330,10 @@ def check_private_exclusion(cli, seat, origin, expected_ids):
     require(all("/private.html" not in r["url"] for r in public), public)
 
 
-def check(out):
+def check(out, binary=BINARY, cli="browser-cli", cli_tests=CLI_TESTS):
+    sys.path.append(str(cli_tests))
+    from dummy_signer import Signer
+
     root = out / "web"
     root.mkdir(parents=True)
     write_fixtures(root)
@@ -330,8 +342,12 @@ def check(out):
     with serve_fixtures(root, handler=RequestHandler) as server:
         origin = f"http://localhost:{server.server_port}"
         write_restored_session(session_path, origin)
-        with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
-            cli = "browser-cli"
+        with (
+            tempfile.TemporaryDirectory() as signer_home,
+            Seat([str(binary)], out, scale=1) as seat,
+        ):
+            seat.signer = Signer(Path(signer_home))
+            seat.signer.pin(seat.env["XDG_CONFIG_HOME"], "browser")
             decoy = check_agent_scope(cli, seat, out)
             before = wait_for(
                 lambda: (
@@ -359,6 +375,10 @@ def check(out):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    check(parser.parse_args().out.resolve())
+    parser.add_argument("--binary", type=Path, default=BINARY)
+    parser.add_argument("--cli", default="browser-cli")
+    parser.add_argument("--cli-tests", type=Path, default=CLI_TESTS)
+    args = parser.parse_args()
+    check(args.out.resolve(), args.binary.resolve(), args.cli, args.cli_tests)
