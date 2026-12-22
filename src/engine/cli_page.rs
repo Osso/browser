@@ -1,7 +1,9 @@
 //! Wake a background target without mapping its surface or changing the active tab.
 use super::{
     ENPASS_WORLD, EngineState, EngineTab, Event, LoginBinding, TabId, ViewPasskeyState,
-    ViewPasskeys, send_event,
+    ViewPasskeys,
+    downloads::Downloads,
+    send_event,
     shared_view::{self, page_input},
 };
 use crate::{
@@ -113,6 +115,15 @@ impl EngineState {
         }
         if let SharedCommand::FailedRequests = command {
             let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
+            return;
+        }
+        if let SharedCommand::Downloads = command {
+            let downloads = entry.downloads.as_ref();
+            let _ = reply.send(
+                downloads
+                    .map(Downloads::to_json)
+                    .ok_or("unavailable".into()),
+            );
             return;
         }
         if let SharedCommand::EnpassFill {

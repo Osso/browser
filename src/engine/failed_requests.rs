@@ -18,7 +18,7 @@ struct Failure {
     error: Option<&'static str>,
 }
 
-fn public_url(raw: &str) -> Option<String> {
+pub(super) fn public_url(raw: &str) -> Option<String> {
     let mut url = Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;

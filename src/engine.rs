@@ -28,6 +28,7 @@ use wpe_webkit::{
 pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod cosmetic;
+mod downloads;
 mod failed_requests;
 mod file_chooser;
 mod host_root;
@@ -1527,6 +1528,8 @@ struct EngineTab {
     page_context_menu: page_context_menu::PageContextMenu,
     dialogs: Option<Rc<script_dialog::Dialogs>>,
     failed_requests: failed_requests::FailedRequests,
+    /// Only for a tab that browser-cli can drive.
+    downloads: Option<downloads::Downloads>,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
     /// browser-cli drives this tab while another tab is shown, so its view
@@ -2624,6 +2627,9 @@ impl OpenHooks {
         if cli_driven {
             shared_view::install_runtime(&web_view);
         }
+        let downloads = cli_driven
+            .then(|| glib::user_special_dir(glib::UserDirectory::Downloads))
+            .and_then(|directory| downloads::Downloads::connect(&web_view, directory));
         // Only tabs created by a signed CLI session can receive Agent replies.
         let dialogs = if agent {
             None
@@ -2646,6 +2652,7 @@ impl OpenHooks {
             page_context_menu,
             dialogs,
             failed_requests,
+            downloads,
             passkeys,
             passkey_router: self.passkey_router.clone(),
             renders_in_background: cli_driven,

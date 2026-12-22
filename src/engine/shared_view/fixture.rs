@@ -538,6 +538,7 @@ fn shared_document_fixture() {
         check_fields(&view, &origin).await;
         check_keys(&view, &origin).await;
         check_click_wait(&view, &origin).await;
+        crate::engine::downloads::tests::check_downloads().await;
         check_full_screenshot(&view, &origin).await;
         wait_for_load(&view, || {
             view.load_html("<title>next</title>", Some(&origin))
