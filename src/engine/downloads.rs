@@ -165,23 +165,47 @@ fn track(download: &Download, rows: &Rows, directory: Option<PathBuf>) {
         remove_incomplete(&row.path);
     });
     // WebKit also emits `finished` after `failed`.
-    download.connect_finished(move |_| {
+    download.connect_finished(move |download| {
         let mut row = row.borrow_mut();
         if row.state != State::InProgress {
             return;
         }
-        match fs::metadata(&row.path) {
-            Ok(file) => {
+        match complete_size(download, &row.path) {
+            Ok(bytes) => {
                 row.state = State::Finished;
-                row.bytes = file.len();
+                row.bytes = bytes;
             }
             Err(error) => {
-                log::warn!("finished download has no file: {error}");
                 row.state = State::Failed;
-                row.error = Some("the file is missing");
+                row.error = Some(error);
+                remove_incomplete(&row.path);
             }
         }
     });
+}
+
+/// WebKit reports success when the server closes the connection too early, so
+/// compare the file with the announced length. That length is of no use for a
+/// compressed response, because WebKit saves the decoded data.
+fn complete_size(download: &Download, path: &str) -> Result<u64, &'static str> {
+    let bytes = fs::metadata(path)
+        .map_err(|error| {
+            log::warn!("finished download has no file: {error}");
+            "the file is missing"
+        })?
+        .len();
+    let announced = download
+        .response()
+        .filter(|response| {
+            response
+                .http_headers()
+                .is_none_or(|headers| headers.one("Content-Encoding").is_none())
+        })
+        .map_or(0, |response| response.content_length());
+    if bytes < announced {
+        return Err("network");
+    }
+    Ok(bytes)
 }
 
 /// `data:` and `blob:` URLs hold page data, so only their scheme is listed.
