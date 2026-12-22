@@ -439,7 +439,7 @@ impl Browser {
     }
 
     /// The title that names the tab, and its own buttons, for accessibility.
-    pub(super) fn tab_title(&self, id: TabId) -> SharedString {
+    fn tab_title(&self, id: TabId) -> SharedString {
         self.tabs
             .get(&id)
             .map_or_else(SharedString::default, |tab| tab.display_title().clone())
@@ -451,47 +451,47 @@ impl Browser {
         id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let title = self.tab_title(id);
-        tab.role(Role::Tab)
-            .aria_label(title)
-            .aria_selected(id == self.active)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.tab_press(id, event, window, cx);
-                }),
+        let tab = tab
+            .role(Role::Tab)
+            .aria_label(self.tab_title(id))
+            .aria_selected(id == self.active);
+        tab.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_press(id, event, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_press(id, event, window, cx);
+            }),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            this.tab_click(id, event, window, cx)
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_middle_press(id, event, window, cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                this.tab_right_release(id, event, window, cx);
+            }),
+        )
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            this.extend_close_range(id, event, cx)
+        }))
+        .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
+            tab.on_drag(
+                self.tab_drag_payload(id),
+                drag_preview::render_drag_preview(cx),
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.tab_press(id, event, window, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.tab_click(id, event, window, cx)
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.tab_middle_press(id, event, window, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                    this.tab_right_release(id, event, window, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                this.extend_close_range(id, event, cx)
-            }))
-            .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
-                tab.on_drag(
-                    self.tab_drag_payload(id),
-                    drag_preview::render_drag_preview(cx),
-                )
-                .map(|row| self.register_tab_hover(row, id, cx))
-            })
+            .map(|row| self.register_tab_hover(row, id, cx))
+        })
     }
 
     pub(super) fn click_tab(

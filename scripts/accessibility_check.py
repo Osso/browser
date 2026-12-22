@@ -111,13 +111,13 @@ class Check:
         return value
 
     def elements(self) -> list[dict]:
-        return json.loads(self.seat.run(sys.executable, __file__, "client", "list"))
+        return json.loads(self.seat.run(sys.executable, "-B", __file__, "client", "list"))
 
     def find(self, role: str, name: str) -> dict | None:
         return next((e for e in self.elements() if (e["role"], e["name"]) == (role, name)), None)
 
     def press(self, role: str, name: str) -> None:
-        self.seat.run(sys.executable, __file__, "client", "press", role, name)
+        self.seat.run(sys.executable, "-B", __file__, "client", "press", role, name)
 
     def selected_tab(self) -> str | None:
         return next(
@@ -225,7 +225,7 @@ def check_site_information(check: Check) -> None:
     check.wait("a press on Site information opens it", popup)
     check.seat.key("Escape")
     check.wait("Escape closes it", lambda: not popup())
-    check.seat.run(sys.executable, __file__, "client", "focus", "button", "Site information")
+    check.seat.run(sys.executable, "-B", __file__, "client", "focus", "button", "Site information")
     check.seat.key("Return")
     check.wait("Enter on the focused button opens it", popup)
     check.seat.key("Escape")

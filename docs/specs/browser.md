@@ -336,6 +336,13 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features. Badge foreground and background accept literal named, hex, RGB and HSL colors, including alpha (`style_variables.rs`: `literal_colors_share_one_rgba_representation`).
 - [ ] A matching badge notification can switch to its tab.
 
+### Accessibility
+
+- [x] Each clickable control in Browser's own interface has a role and a name that says what it is or what a press does: tabs, toolbar, panels, menus, dialogs and settings, in both builds. A tab, its Close, Fold and audio buttons use the tab's title. Private windows use the same names, because the window title already shows the page title (`accessibility_check.py`: "each with a name").
+- [x] A press from an accessibility client acts as a mouse click on the control: a tab is selected, Back goes back, Site information opens (`accessibility_check.py`).
+- [x] A press on a control that a menu or a page dialog covers has no effect (`accessibility_check.py`: "behind the menu", "behind the dialog").
+- Web pages are on the accessibility bus as applications of their own, from WPE. Browser does not change them.
+
 ### Sidebar and panels
 
 - [x] Start with five tab panels, in order: Tabs, Reddit, Youtube, Globalcomix, Agent. Keep the first four panels' original IDs and existing default-container preferences (`prefs.rs`, `panel_layout.rs`).
