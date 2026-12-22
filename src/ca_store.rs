@@ -136,6 +136,7 @@ pub(crate) fn enter_browser_trust_namespace(automation: bool) -> Result<()> {
             (mounted.dev(), mounted.ino()) == (expected.dev(), expected.ino()),
             "Browser TLS module was not mounted"
         );
+        set_termination_action(libc::SIG_DFL)?;
         return Ok(());
     }
     let mut command = Command::new("/usr/bin/bwrap");
@@ -151,7 +152,21 @@ pub(crate) fn enter_browser_trust_namespace(automation: bool) -> Result<()> {
         .arg(exe)
         .arg(ENTERED)
         .args(env::args_os().skip(1));
+    // systemd signals the whole unit. Bwrap must outlive Browser to report its exit status.
+    set_termination_action(libc::SIG_IGN)?;
     Err(command.exec()).context("Launch browser with its scoped TLS module and CA anchors")
+}
+
+/// Ignored signals stay ignored across `exec`.
+fn set_termination_action(action: libc::sighandler_t) -> Result<()> {
+    // SAFETY: Both callers pass a predefined action, not a handler function.
+    let previous = unsafe { libc::signal(libc::SIGTERM, action) };
+    ensure!(
+        previous != libc::SIG_ERR,
+        "Set SIGTERM action: {}",
+        std::io::Error::last_os_error()
+    );
+    Ok(())
 }
 
 fn bind_browser_authorities(command: &mut Command) -> Result<()> {

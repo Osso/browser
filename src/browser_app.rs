@@ -228,16 +228,14 @@ pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
 }
 
 fn subscribe_lifecycle(cx: &mut App) -> Result<()> {
-    if crate::APP_ID == "browser" {
-        let mut signals = async_signal::Signals::new([async_signal::Signal::Term])
-            .context("register Browser shutdown signal")?;
-        cx.spawn(async move |cx| match signals.next().await {
-            Some(Ok(_)) => cx.update(|cx| cx.quit()),
-            Some(Err(error)) => log::error!("Browser shutdown signal: {error}"),
-            None => log::error!("Browser shutdown signal stream closed"),
-        })
-        .detach();
-    }
+    let mut signals = async_signal::Signals::new([async_signal::Signal::Term])
+        .context("register Browser shutdown signal")?;
+    cx.spawn(async move |cx| match signals.next().await {
+        Some(Ok(_)) => cx.update(|cx| cx.quit()),
+        Some(Err(error)) => log::error!("Browser shutdown signal: {error}"),
+        None => log::error!("Browser shutdown signal stream closed"),
+    })
+    .detach();
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -289,12 +287,11 @@ fn stop_window_views(id: WindowId, cx: &App) {
 }
 
 fn save_before_quit(cx: &mut App) {
-    let engine = cx.global::<BrowserApp>().engine.clone();
-    if let Some(engine) = &engine {
-        engine.exit_if_display_failed();
-    }
+    // Stopping the Agent unit also stops its compositor, so save before checking the display.
     session_store::write_open_windows(cx);
+    let engine = cx.global::<BrowserApp>().engine.clone();
     if let Some(engine) = engine {
+        engine.exit_if_display_failed();
         engine.shutdown();
     }
 }
