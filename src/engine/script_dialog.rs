@@ -77,12 +77,18 @@ impl Dialogs {
             waiting: RefCell::default(),
         });
         let navigation = dialogs.clone();
+        let displayed = RefCell::new(None);
         web.connect_load_changed(move |web, event| match event {
             LoadEvent::Started => navigation.invalidate(),
             LoadEvent::Committed => {
                 // ScriptDialog has no frame URI. Label the committed tab, never a provisional URL.
                 let origin = web.uri().as_deref().and_then(shared_view::origin);
+                displayed.replace(origin.clone());
                 navigation.origin.replace(origin);
+            }
+            // Without a commit since `Started`, the old document is still displayed.
+            LoadEvent::Finished if navigation.origin.borrow().is_none() => {
+                navigation.origin.replace(displayed.borrow().clone());
             }
             _ => {}
         });

@@ -369,7 +369,7 @@ pub(super) mod tests {
         }
     }
 
-    fn serve() -> String {
+    pub(in crate::engine) fn serve() -> String {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", server.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -395,6 +395,11 @@ pub(super) mod tests {
             ),
             "/archive.zip" => ("200 OK", "Content-Type: application/zip\r\n", 3, "zip"),
             "/cut.bin" => ("200 OK", "", 4000, "part"),
+            "/no-content" => ("204 No Content", "", 0, ""),
+            "/slow" => {
+                std::thread::sleep(Duration::from_millis(600));
+                ("200 OK", "Content-Type: text/plain\r\n", 4, "slow")
+            }
             "/missing.bin" => ("404 Not Found", "", 4, "none"),
             _ => ("200 OK", "Content-Type: text/plain\r\n", 4, "data"),
         };

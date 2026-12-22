@@ -906,11 +906,12 @@ fn bind_passkey_document(
     view: &WebView,
     state: &ViewPasskeyState,
     router: &PasskeyRouter,
+    origin: Option<String>,
 ) {
     let id = glib::uuid_string_random().to_string();
     let mut passkeys = state.borrow_mut();
     passkeys.invalidate_document(router);
-    passkeys.committed_origin = view.uri().as_deref().and_then(enpass::origin_of);
+    passkeys.committed_origin = origin;
     passkeys.document_id = Some(id.clone());
     router.borrow_mut().insert(
         id.clone(),
@@ -952,11 +953,23 @@ fn connect_enpass(
     let documents = router.clone();
     connect_passkey_messages(web_view, router, events.clone());
     let events = events.clone();
+    let displayed = RefCell::new(None);
     web_view.connect_load_changed(move |view, event| {
         use wpe_webkit::LoadEvent;
         match event {
             LoadEvent::Started => navigation.borrow_mut().invalidate_document(&documents),
-            LoadEvent::Committed => bind_passkey_document(tab, view, &navigation, &documents),
+            LoadEvent::Committed => {
+                let origin = view.uri().as_deref().and_then(enpass::origin_of);
+                displayed.replace(origin.clone());
+                bind_passkey_document(tab, view, &navigation, &documents, origin);
+            }
+            // A download, a 204 or a stopped load ends without a commit and keeps the old document.
+            LoadEvent::Finished if navigation.borrow().document_id.is_none() => {
+                let Some(origin) = displayed.borrow().clone() else {
+                    return;
+                };
+                bind_passkey_document(tab, view, &navigation, &documents, Some(origin));
+            }
             _ => return,
         }
         let eligible = navigation.borrow().committed_origin.is_some();
