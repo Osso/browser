@@ -14,15 +14,15 @@ from pathlib import Path
 from PIL import Image
 
 from config_check import filter_rows
-from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_VALUE_LEFT, PAGE_MIDDLE, seat_px
+from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_VALUE_LEFT, PAGE_MIDDLE, PAGE_X, PAGE_Y, seat_px
 from seat import Seat, TARGET
 
 HIGHLIGHT = "appearance.highlight"
 GOLD = "#e6b450"
 GREEN = "#5fd38a"
 BLUE = "#366ffb"
-# More than the focused address field has, less than the page's search field.
-MIN_PIXELS = 1300
+# The edge of the page's focused search field has more.
+MIN_PIXELS = 900
 # A focused field's edge is three parts accent to one part of the field's grey.
 FIELD_GREY = 30
 CHOICES = {
@@ -43,7 +43,9 @@ def field_edge(accent):
 
 def pixel_counts(image):
     with Image.open(image) as screen:
-        colors = screen.convert("RGB").getcolors(screen.width * screen.height)
+        # The address field above the page can show the accent too.
+        page = screen.convert("RGB").crop((PAGE_X, PAGE_Y, screen.width, screen.height))
+        colors = page.getcolors(page.width * page.height)
     return {
         accent: sum(count for count, color in colors
                     if all(abs(a - b) <= 2 for a, b in zip(color, field_edge(accent))))

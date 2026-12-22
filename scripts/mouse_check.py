@@ -11,13 +11,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from config_check import Checks, filter_rows, prefs, region_text
+from config_check import Checks, prefs, region_text
 from history_check import click_word
 from layout import (
     BACK,
-    CONFIG_SHORTCUT_ACTION,
-    CONFIG_SHORTCUT_EDIT,
-    CONFIG_SHORTCUT_REGION,
     FORWARD,
     GRID_INSET,
     MARGIN,
@@ -36,6 +33,7 @@ from layout import (
 )
 from PIL import Image
 from seat import TARGET, Seat, serve_fixtures
+from settings_check import open_shortcuts, record
 from sidebar_check import TABS, Check, digit, panel_button, require
 
 SHORTCUT = "shortcuts.activate_prev_active_tab"
@@ -64,20 +62,9 @@ def press(seat, button, point):
     seat._pointer(f"down {button}")
 
 
-def contains_text(image, box, text):
-    observed = region_text(image, box)
-    return text in observed, observed
-
-
 def edit_shortcut(seat, checks):
-    filter_rows(seat, SHORTCUT)
-    checks.check(seat, "shortcut-section-visible", lambda image: contains_text(image, CONFIG_SHORTCUT_REGION, "unbound"))
-    require(checks.results[-1]["ok"], "the shortcuts section was not visible")
-    seat.click(*CONFIG_SHORTCUT_ACTION)
-    seat.click(*CONFIG_SHORTCUT_EDIT)
-    seat.key("a", ("ctrl",))
-    seat.type("Alt+Shift+K")
-    seat.key("Return")
+    open_shortcuts(seat, "earlier tab in the history")
+    record(seat, "k", ("alt", "shift"))
     checks.check(seat, "shortcut-saved-in-profile", lambda _: (prefs(seat).get(SHORTCUT) == NEW_CHORD, repr(prefs(seat))))
     require(checks.results[-1]["ok"], "the new shortcut was not persisted")
 

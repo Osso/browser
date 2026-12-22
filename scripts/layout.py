@@ -281,25 +281,40 @@ PAGE_MIDDLE = (PAGE_X + (SCREEN_WIDTH - PAGE_X) // 2, 500)
 SIDEBAR_EMPTY = (FIRST_TAB_ROW[0], 500)
 SIDEBAR_HOVER = (FIRST_TAB_ROW[0], 300)
 
-CONFIG_FILTER = page_point(240, 32)
-CONFIG_ROW_ACTION = (SCREEN_WIDTH - seat_px(43), PAGE_Y + seat_px(165))
-# Page padding, table border and row padding; name and value share the
-# remaining width 3:2 after three gaps and the fixed type/action columns.
-CONFIG_CELL_INSET = seat_px(16 + 12) + 1
+# The settings panel: a page list, then the picked page's content, centered and
+# at most 720 wide with 24 of padding.
+CONFIG_PAGES_WIDTH = seat_px(200)
+CONFIG_PAGES = (PAGE_X, PAGE_Y, CONFIG_PAGES_WIDTH, seat_px(270))
+_CONFIG_ROOM = SCREEN_WIDTH - PAGE_INSET - PAGE_X - CONFIG_PAGES_WIDTH
+_CONFIG_COLUMN = min(seat_px(720), _CONFIG_ROOM)
+CONFIG_LEFT = PAGE_X + CONFIG_PAGES_WIDTH + (_CONFIG_ROOM - _CONFIG_COLUMN) // 2 + seat_px(24)
+CONFIG_RIGHT = CONFIG_LEFT + _CONFIG_COLUMN - 2 * seat_px(24)
+
+
+def config_page_button(index):
+    return PAGE_X + seat_px(60), PAGE_Y + seat_px(12 + 17 + 36 * index)
+
+
+CONFIG_FILTER = (CONFIG_LEFT + seat_px(200), PAGE_Y + seat_px(92))
+CONFIG_ROWS_TOP = PAGE_Y + seat_px(196)
+CONFIG_ROW_ACTION = (CONFIG_RIGHT - seat_px(27), CONFIG_ROWS_TOP + seat_px(34))
+# Table border and row padding; name and value share the remaining width 3:2
+# after three gaps and the fixed type/action columns.
+CONFIG_CELL_INSET = seat_px(12) + 1
 CONFIG_CELL_GAP = seat_px(12)
-CONFIG_FLEX_WIDTH = (SCREEN_WIDTH - PAGE_X - PAGE_INSET - 2 * CONFIG_CELL_INSET
+CONFIG_FLEX_WIDTH = (CONFIG_RIGHT - CONFIG_LEFT - 2 * CONFIG_CELL_INSET
                      - 3 * CONFIG_CELL_GAP - seat_px(82 + 88))
-CONFIG_VALUE_LEFT = PAGE_X + CONFIG_CELL_INSET + CONFIG_FLEX_WIDTH * 3 // 5 + CONFIG_CELL_GAP
+CONFIG_VALUE_LEFT = CONFIG_LEFT + CONFIG_CELL_INSET + CONFIG_FLEX_WIDTH * 3 // 5 + CONFIG_CELL_GAP
 CONFIG_VALUE_EDIT = (CONFIG_VALUE_LEFT + seat_px(37), CONFIG_ROW_ACTION[1])
-# The Shortcuts heading is two lines plus vertical padding.
-CONFIG_SHORTCUT_ROW_SHIFT = seat_px(52)
-CONFIG_SHORTCUT_ACTION = (CONFIG_ROW_ACTION[0], CONFIG_ROW_ACTION[1] + CONFIG_SHORTCUT_ROW_SHIFT)
-CONFIG_SHORTCUT_EDIT = (CONFIG_VALUE_EDIT[0], CONFIG_VALUE_EDIT[1] + CONFIG_SHORTCUT_ROW_SHIFT)
-CONFIG_SHORTCUT_REGION = (SIDEBAR_WIDTH, TAB_LIST_TOP, SCREEN_WIDTH, PAGE_Y + seat_px(300))
-CONFIG_GOOGLE_CHOICE = (CONFIG_VALUE_LEFT + seat_px(44), CONFIG_ROW_ACTION[1])
-CONFIG_WIKIPEDIA_CHOICE = (CONFIG_VALUE_LEFT + seat_px(168), CONFIG_ROW_ACTION[1])
-CONFIG_NAME_ROWS = (PAGE_X + seat_px(16), PAGE_Y + seat_px(137), CONFIG_VALUE_LEFT - 5, SCREEN_HEIGHT - 20)
+# The search engines take two lines; Wikipedia starts the second.
+CONFIG_GOOGLE_CHOICE = (CONFIG_VALUE_LEFT + seat_px(44), CONFIG_ROWS_TOP + seat_px(23))
+CONFIG_WIKIPEDIA_CHOICE = (CONFIG_VALUE_LEFT + seat_px(14), CONFIG_ROWS_TOP + seat_px(51))
+CONFIG_NAME_ROWS = (CONFIG_LEFT, CONFIG_ROWS_TOP, CONFIG_VALUE_LEFT - 5, SCREEN_HEIGHT - 20)
 CONFIG_VALUE_RIGHT = CONFIG_VALUE_LEFT + CONFIG_FLEX_WIDTH * 2 // 5
-CONFIG_VALUE_REGION = (CONFIG_VALUE_LEFT - 1, PAGE_Y + seat_px(137),
-                       CONFIG_VALUE_RIGHT, PAGE_Y + seat_px(194))
-CONFIG_ERROR_REGION = page_crop(16, 137, 480, 230)
+CONFIG_VALUE_REGION = (CONFIG_VALUE_LEFT - 1, CONFIG_ROWS_TOP,
+                       CONFIG_VALUE_RIGHT, CONFIG_ROWS_TOP + seat_px(57))
+CONFIG_ERROR_REGION = (CONFIG_LEFT, CONFIG_ROWS_TOP, CONFIG_VALUE_LEFT - 5, CONFIG_ROWS_TOP + seat_px(130))
+# The key of the first action found on the Shortcuts page.
+SHORTCUT_SEARCH = CONFIG_FILTER
+SHORTCUT_FIRST_KEY = (CONFIG_RIGHT - seat_px(38), PAGE_Y + seat_px(203))
+SHORTCUT_ROWS = (CONFIG_LEFT, PAGE_Y + seat_px(76), CONFIG_RIGHT, SCREEN_HEIGHT - 20)
