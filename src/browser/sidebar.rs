@@ -18,7 +18,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
-use crate::browser::controls::sidebar_palette;
+use crate::browser::controls::{on_accessible_press, sidebar_palette};
 use crate::engine::TabId;
 use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
@@ -451,7 +451,16 @@ impl Browser {
         id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        tab.on_mouse_down(
+        let tab = tab
+            .role(Role::Tab)
+            .aria_label(self.tab_title(id))
+            .aria_selected(id == self.active);
+        // As a mouse click, the press could reach the tab's audio, fold or close button.
+        on_accessible_press(
+            tab,
+            cx.listener(move |this, _: &(), window, cx| this.activate_clicked_tab(id, window, cx)),
+        )
+        .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 this.tab_press(id, event, window, cx);
@@ -632,6 +641,7 @@ impl Browser {
                 body.child(urgent_dot().left(scaled_px(11.)))
             })
             .child(self.render_close_button(id, cx))
+            .children(self.render_accessible_close(id, cx))
             .children(self.tab_indicator(tab, row.panel));
         self.style_tab_search_result(id, body)
     }
@@ -643,30 +653,11 @@ impl Browser {
         result_style(body, matched, selected, self.sidebar_appearance.accent())
     }
 
-    /// The tab as accessibility clients see it. They press the centre of an element, which on a
-    /// whole tab can be its audio, fold or close button. All three end above the close
-    /// button's bottom margin, so this strip is clear at any indent. The press is a mouse
-    /// click, so the tab's own handlers receive it.
-    fn accessible_tab(&self, id: TabId, active: bool) -> Stateful<Div> {
-        div()
-            .id(("accessible-tab", id as usize))
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .w_full()
-            .h(scaled_px(style::CLOSE_MARGIN))
-            .role(Role::Tab)
-            .aria_label(self.tab_title(id))
-            .aria_selected(active)
-            .on_click(|_, _, _| {})
-    }
-
     fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool, cx: &App) -> Div {
         let appearance = &self.sidebar_appearance;
         div()
             .relative()
             .rounded(scaled_px(appearance.radius))
-            .child(self.accessible_tab(id, active))
             .when(appearance.plain && !active, |plate| {
                 plate.bg(appearance.toolbar_bg())
             })
@@ -825,8 +816,6 @@ impl Browser {
         let size = appearance.first_line_height() - style::CLOSE_MARGIN * 2.0;
         let button = div()
             .id(("close", id as usize))
-            .role(Role::Button)
-            .aria_label(format!("Close {}", self.tab_title(id)))
             .absolute()
             .top(scaled_px(style::CLOSE_MARGIN))
             .right(scaled_px(style::CLOSE_MARGIN))
@@ -864,6 +853,30 @@ impl Browser {
                     }
                 }),
             )
+    }
+
+    /// The Close button for accessibility clients. The visible one takes no clicks while the
+    /// pointer is elsewhere, so this one has the press action and nothing for the mouse.
+    fn render_accessible_close(&self, id: TabId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let appearance = &self.sidebar_appearance;
+        if !appearance.has_close_button() {
+            return None;
+        }
+        let size = appearance.first_line_height() - style::CLOSE_MARGIN * 2.0;
+        let button = div()
+            .id(("accessible-close", id as usize))
+            .role(Role::Button)
+            .aria_label(format!("Close {}", self.tab_title(id)))
+            .absolute()
+            .top(scaled_px(style::CLOSE_MARGIN))
+            .right(scaled_px(style::CLOSE_MARGIN))
+            .size(scaled_px(size));
+        Some(on_accessible_press(
+            button,
+            cx.listener(move |this, _: &(), window, cx| {
+                this.close_tab_from_pointer(id, window, cx)
+            }),
+        ))
     }
 
     fn tab_drag_payload(&self, id: TabId) -> DraggedTab {

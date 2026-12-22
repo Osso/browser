@@ -72,6 +72,7 @@ def describe(atspi, node) -> dict:
         "selected": node.get_state_set().contains(atspi.StateType.SELECTED),
         "actions": action.get_n_actions() if action else 0,
         "centre": [box.x + box.width // 2, box.y + box.height // 2] if box else None,
+        "height": box.height if box else 0,
     }
 
 
@@ -187,6 +188,45 @@ def check_close(check: Check, tab: str) -> None:
     check.press("button", f"Close {tab}")
     check.wait("a press on Close closes the tab", lambda: not check.find("page tab", tab))
     check.unchanged("closing another tab keeps the selected one", "Alpha")
+
+
+def check_hidden_close(check: Check, tab: str) -> None:
+    """After a key press the hover ends, so a mouse click selects the tab under a hidden Close."""
+    check.press("page tab", "Alpha")
+    check.wait_selected("Alpha is selected before the click", "Alpha")
+    check.seat.move(*check.find("button", f"Close {tab}")["centre"])
+    time.sleep(0.5)
+    check.seat.key("Escape")
+    time.sleep(0.5)
+    check.seat._pointer("click left")
+    check.wait_selected("a click where Close is hidden selects the tab", tab)
+
+
+def check_scrolled_tab(check: Check) -> None:
+    """Scrolls the list until its last visible tab is cut by the edge, then presses that tab."""
+    for number in range(24):
+        check.seat.key("t", ("ctrl",))
+        time.sleep(0.3)
+        check.seat.navigate(f"{check.origin}/Row{number}")
+        time.sleep(0.3)
+    check.wait_selected("the list is longer than the window", "Row23")
+    check.press("page tab", "Alpha")
+    check.wait_selected("the pinned tab is selected", "Alpha")
+    limit = check.find("button", "New tab")["centre"][1] - check.find("button", "New tab")["height"] // 2
+    x = check.find("page tab", "Row10")["centre"][0]
+    check.seat.move(x, limit - 150)
+    for _ in range(12):
+        tabs = [e for e in check.elements() if e["role"] == "page tab" and e["name"].startswith(("Row", "Bravo"))]
+        cut = [e for e in tabs if e["centre"][1] + 1 < limit < e["centre"][1] + e["height"] // 2 - 2]
+        if cut:
+            break
+        check.seat.scroll(-1)
+        time.sleep(0.5)
+    else:
+        raise AssertionError(f"no tab is cut at {limit}: {tabs}")
+    print(f"   cut at {limit}: {cut[0]}")
+    check.press("page tab", cut[0]["name"])
+    check.wait_selected("a press on a partly visible tab selects it", cut[0]["name"])
 
 
 # What each opener shows that is not there before.
@@ -317,9 +357,12 @@ def main() -> None:
                 check_pinned_tab(check)
                 if not options.flat:
                     check_behind_dialog(check)
-                check_close(check, "Bravo" if options.flat else "Question")
+                hidden = "Bravo" if options.flat else "Question"
+                check_hidden_close(check, hidden)
+                check_close(check, hidden)
                 if not options.flat:
                     check_panels(check)
+                check_scrolled_tab(check)
         finally:
             server.shutdown()
     print("PASS")

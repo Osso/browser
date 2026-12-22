@@ -106,11 +106,14 @@ impl SidebarAppearance {
         insert_character_wrap_points(&title).into()
     }
 
+    pub fn has_close_button(&self) -> bool {
+        !matches!(self.typography.close, CloseButton::None)
+    }
+
     pub fn close_button(&self, button: Stateful<Div>) -> Stateful<Div> {
         match self.typography.close {
             CloseButton::Always => button,
-            // An invisible element gets no clicks, so accessibility clients could not press it.
-            CloseButton::Hover => button.opacity(0.).group_hover("tab-row", |s| s.opacity(1.)),
+            CloseButton::Hover => button.invisible().group_hover("tab-row", |s| s.visible()),
             CloseButton::None => button.hidden(),
         }
     }
