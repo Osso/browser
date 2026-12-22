@@ -367,9 +367,6 @@ fn answer(reply: &SyncSender<Result<String, String>>, result: Result<String, Str
 }
 
 fn committed_origin(web_view: &WebView) -> Result<String, String> {
-    if web_view.is_loading() {
-        return Err("page is loading; committed origin is not available".into());
-    }
     let uri = web_view
         .uri()
         .ok_or_else(|| "page has no committed URI".to_owned())?;
