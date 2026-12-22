@@ -702,18 +702,20 @@ def open_request_tab(seat, url, name):
     navigate(seat, url)
     page = wait_text(seat, name + '-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
+    return page
 
 
-def abort_request_tab(seat, index, name):
+def abort_request_tab(seat, index, name, page):
+    """Find the button in `page`, a screenshot from before the dialog opened."""
     focus(seat, 'browser')
     seat.click(*tab_row(index))
     seat.move(*PAGE_MIDDLE)  # The tab preview covers the Abort button.
-    page = wait_text(seat, name + '-pending', 'Waiting for approval')
+    wait_text(seat, name + '-pending', 'Waiting for approval')
     click_word(seat, page, 'Abort')
 
 
 def check_browser_cap(seat, fixture_url, second_url):
-    open_request_tab(seat, fixture_url, 'cap-first')
+    page = open_request_tab(seat, fixture_url, 'cap-first')
     request_pair(seat, 'cap-first', fixture_url)
     (first_dialog,) = windows_of(seat, PASSKEY_APP)
     focus_page_beside_dialog(seat)
@@ -725,13 +727,13 @@ def check_browser_cap(seat, fixture_url, second_url):
 
     # The vault answers one connection at a time. The second prompt must
     # appear after cancelling the first, proving that both slots were in use.
-    abort_request_tab(seat, 1, 'cap-first')
+    abort_request_tab(seat, 1, 'cap-first', page)
     wait_dialog_closed(seat, 'cap-first-prompt-closed', first_dialog['id'])
     wait_pair_prompt(seat, 'cap-second-prompt', second_url, code)
     # The second prompt takes focus immediately after the first aborts.
     focus_page_beside_dialog(seat)
     wait_text(seat, 'cap-first-aborted', 'AbortError')
-    abort_request_tab(seat, 2, 'cap-second')
+    abort_request_tab(seat, 2, 'cap-second', page)
     wait_dialog_closed(seat, 'cap-second-prompt-closed')
     require_no_dialog(seat, 'cap-no-third-prompt')
     focus(seat, 'browser')
@@ -746,7 +748,7 @@ def check_browser_cap(seat, fixture_url, second_url):
     click_word(seat, page, 'Request')
     request_pair(seat, 'cap-retry', fixture_url)
     focus_page_beside_dialog(seat)
-    abort_request_tab(seat, 3, 'cap-retry')
+    abort_request_tab(seat, 3, 'cap-retry', page)
     wait_dialog_closed(seat, 'cap-retry-prompt-closed')
     focus(seat, 'browser')
     wait_text(seat, 'cap-retry-aborted', 'AbortError')
