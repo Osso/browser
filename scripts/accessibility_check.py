@@ -212,12 +212,15 @@ def check_scrolled_tab(check: Check) -> None:
     check.wait_selected("the list is longer than the window", "Row23")
     check.press("page tab", "Alpha")
     check.wait_selected("the pinned tab is selected", "Alpha")
-    limit = check.find("button", "New tab")["centre"][1] - check.find("button", "New tab")["height"] // 2
+    # The list ends at the New tab button below it, or at the window if the button is above.
+    button = check.find("button", "New tab")
+    button_top = button["centre"][1] - button["height"] // 2
+    limit = button_top if button_top > check.find("page tab", "Row10")["centre"][1] else check.seat.size[1]
     x = check.find("page tab", "Row10")["centre"][0]
     check.seat.move(x, limit - 150)
     for _ in range(12):
         tabs = [e for e in check.elements() if e["role"] == "page tab" and e["name"].startswith(("Row", "Bravo"))]
-        cut = [e for e in tabs if e["centre"][1] + 1 < limit < e["centre"][1] + e["height"] // 2 - 2]
+        cut = [e for e in tabs if 4 - e["height"] // 2 < limit - e["centre"][1] < e["height"] // 2 - 2]
         if cut:
             break
         check.seat.scroll(-1)
