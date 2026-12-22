@@ -266,7 +266,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
     use std::{
         io::{Read as _, Write as _},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         time::Duration,
     };
 
@@ -349,41 +349,35 @@ pub(super) mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", server.local_addr().unwrap());
         std::thread::spawn(move || {
-            for mut socket in server.incoming().map(Result::unwrap) {
-                let mut request = [0; 4096];
-                let length = socket.read(&mut request).unwrap();
-                let request = String::from_utf8_lossy(&request[..length]).into_owned();
-                let path = request.split(' ').nth(1).unwrap_or_default();
-                let (status, headers, body) = match path.split('?').next().unwrap() {
-                    "/attachment" => (
-                        "200 OK",
-                        "Content-Disposition: attachment; filename=\"../../late.bin\"\r\nContent-Length: 4\r\n",
-                        "late",
-                    ),
-                    "/archive.zip" => (
-                        "200 OK",
-                        "Content-Type: application/zip\r\nContent-Length: 3\r\n",
-                        "zip",
-                    ),
-                    "/cut.bin" => (
-                        "200 OK",
-                        "Content-Type: application/octet-stream\r\nContent-Length: 4000\r\n",
-                        "part",
-                    ),
-                    "/missing.bin" => ("404 Not Found", "Content-Length: 4\r\n", "none"),
-                    _ => (
-                        "200 OK",
-                        "Content-Type: text/plain\r\nContent-Length: 4\r\n",
-                        "data",
-                    ),
-                };
-                let _ = write!(
-                    socket,
-                    "HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n{body}"
-                );
+            for socket in server.incoming().map(Result::unwrap) {
+                // WebKit also opens connections that it does not use yet.
+                std::thread::spawn(move || answer(socket));
             }
         });
         origin
+    }
+
+    fn answer(mut socket: TcpStream) {
+        let mut request = [0; 4096];
+        let length = socket.read(&mut request).unwrap_or_default();
+        let request = String::from_utf8_lossy(&request[..length]).into_owned();
+        let path = request.split([' ', '?']).nth(1).unwrap_or_default();
+        let (status, headers, length, body) = match path {
+            "/attachment" => (
+                "200 OK",
+                "Content-Disposition: attachment; filename=\"../../late.bin\"\r\n",
+                4,
+                "late",
+            ),
+            "/archive.zip" => ("200 OK", "Content-Type: application/zip\r\n", 3, "zip"),
+            "/cut.bin" => ("200 OK", "", 4000, "part"),
+            "/missing.bin" => ("404 Not Found", "", 4, "none"),
+            _ => ("200 OK", "Content-Type: text/plain\r\n", 4, "data"),
+        };
+        let _ = write!(
+            socket,
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
     }
 
     async fn settled_rows(downloads: &Downloads, count: usize) -> Vec<Value> {
