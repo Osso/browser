@@ -76,12 +76,18 @@ def open_side_by_side(seat):
     (right,) = set(ids) - {left}
     for window_id in (left, right):
         action(seat, "set-window-width", "--id", str(window_id), "50%")
+    # Two half-width windows fit once niri scrolls back to the left one. A window
+    # outside the view has no position.
+    focus_window(seat, left)
     wait_for(
         lambda: (
-            [window_center(browser_window(seat, i))[0] for i in (left, right)]
-            == [320, 960]
+            [
+                browser_window(seat, i)["layout"]["tile_pos_in_workspace_view"]
+                for i in (left, right)
+            ]
+            == [[0, 0], [640, 0]]
         ),
-        "two half-width windows",
+        "two windows side by side",
     )
     return left, right
 
