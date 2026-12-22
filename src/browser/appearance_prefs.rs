@@ -5,7 +5,16 @@ use super::{PrefEntry, boolean, choice, integer, text};
 #[path = "config_backup.rs"]
 mod backup;
 
+pub(crate) const HIGHLIGHT: &str = "appearance.highlight";
+pub(crate) const HIGHLIGHT_BLUE: &str = "blue";
+
 pub(super) const ENTRIES: &[PrefEntry] = &[
+    choice(
+        HIGHLIGHT,
+        "system",
+        &["system", HIGHLIGHT_BLUE],
+        "Highlight color of buttons, focus and selection: follow the system palette, or always use blue.",
+    ),
     boolean(
         "sidebar.show_scrollbar",
         false,

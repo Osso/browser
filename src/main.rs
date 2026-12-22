@@ -65,8 +65,8 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            initialize_app(cx);
             let profile = profile.take().expect("one profile");
+            initialize_app(profile.prefs.clone(), cx);
             #[cfg(feature = "panels")]
             let desktop = desktop.take();
             cx.spawn(async move |cx| {
@@ -137,11 +137,11 @@ fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
     }
 }
 
-fn initialize_app(cx: &mut App) {
+fn initialize_app(prefs: Rc<RefCell<prefs::Prefs>>, cx: &mut App) {
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::global_mut(cx).font_size = browser::style::rem_size();
-    browser::style::follow_accent(cx);
+    browser::style::follow_accent(prefs, cx);
     browser::bind_keys(cx);
 }
 

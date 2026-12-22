@@ -137,7 +137,7 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 }
 
 #[path = "browser/appearance_prefs.rs"]
-mod appearance;
+pub(crate) mod appearance;
 #[cfg(feature = "bookmarks")]
 mod bookmarks;
 

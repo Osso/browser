@@ -7,7 +7,7 @@
 
 mod noctalia;
 
-pub(crate) use noctalia::follow_accent;
+pub(crate) use noctalia::{apply_highlight, follow_accent};
 use std::sync::OnceLock;
 
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};

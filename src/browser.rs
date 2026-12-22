@@ -82,6 +82,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
+use crate::prefs::appearance::HIGHLIGHT;
 use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 #[cfg(feature = "bookmarks")]
@@ -895,6 +896,7 @@ impl Browser {
                     .for_each(|tab| tab.adornments.unread = false);
             }
             "session.restore" => self.session_changed(cx),
+            HIGHLIGHT => style::apply_highlight(&self.prefs.borrow(), cx),
             _ => (),
         }
         browser_app::refresh_preferences(cx);
