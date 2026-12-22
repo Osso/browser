@@ -166,8 +166,15 @@ impl Browser {
                 let _ = reply.send(Ok(tab.title.to_string()));
             }
             SharedCommand::Back | SharedCommand::Forward | SharedCommand::Reload => {
+                let navigates = match command {
+                    SharedCommand::Back => tab.can_back,
+                    SharedCommand::Forward => tab.can_forward,
+                    _ => true,
+                };
                 self.wake_tab(id, window, cx);
-                self.set_page_stopped(id, false, cx);
+                if navigates {
+                    self.set_page_stopped(id, false, cx);
+                }
                 self.engine.send(match command {
                     SharedCommand::Back => Command::Back(id),
                     SharedCommand::Forward => Command::Forward(id),

@@ -48,6 +48,18 @@ def is_loaded(sessions, tab):
     return next(row["loaded"] for row in sessions.rows("a") if row["id"] == tab)
 
 
+def check_action_reply(sessions, tab):
+    """An action ends before the request times out, so it cannot act after the reply."""
+    for command, argument in (
+        ("click", "#missing"),
+        ("check", "#missing"),
+        ("select", json.dumps({"target": "#missing", "value": "a"})),
+    ):
+        reply = sessions.reply("a", command, tab, argument)
+        assert "target not found" in reply.get("error", ""), (command, reply)
+    print("PASS actions on a page with a stalled resource end before the timeout")
+
+
 def check_tab_in_use(sessions, tab):
     """A mark in the page is lost if the tab sleeps and wakes between two reads."""
     sessions.call("a", "eval", tab, "document.body.dataset.mark = 'kept'")
@@ -69,6 +81,9 @@ def check_crash(sessions, tab, processes, url):
         lambda reply: reply == crashed,
         "the crash was not reported",
     )
+    for command in ("back", "forward"):
+        sessions.call("a", command, tab)
+        assert sessions.reply("a", "title", tab) == crashed, command
     sessions.call("a", "open", tab, url)
     sessions.wait_title("a", tab, "Probe")
     print("PASS a crashed page is reported, and open ends that state")
@@ -96,6 +111,7 @@ def check(out: Path, app: str, binary: Path, renderer: str):
         print("PASS a page with a stalled resource is readable")
         processes = page_processes(seat) - before
         assert processes, "the CLI tab has no page process of its own"
+        check_action_reply(sessions, tab)
         check_tab_in_use(sessions, tab)
         check_crash(sessions, tab, processes, url)
         wait_for(

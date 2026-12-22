@@ -60,6 +60,12 @@ impl Drop for AgentFillReply {
     }
 }
 
+/// How long a page command waits for a document.
+const DOCUMENT_WAIT: Duration = Duration::from_secs(3);
+/// Actions that then retry their target for three seconds wait less for a page to finish
+/// loading. Otherwise they could act after the caller got a timeout.
+const RETRIED_LOAD_WAIT: Duration = Duration::from_secs(1);
+
 struct AgentFill {
     tab: TabId,
     id: String,
@@ -156,7 +162,7 @@ impl EngineState {
 
     /// Replies through the events, so that the window knows every tab the click opened.
     fn click_when_ready(&self, tab: TabId, entry: &EngineTab, target: String, reply: CliReply) {
-        let ready = ready_document(&entry.web_view, &entry.passkeys);
+        let ready = ready_document(&entry.web_view, &entry.passkeys, RETRIED_LOAD_WAIT);
         let dialogs = entry.dialogs.clone();
         let events = self.events.clone();
         let tab_ids = self.tab_ids.clone();
@@ -184,7 +190,7 @@ impl EngineState {
 }
 
 fn press_when_ready(entry: &EngineTab, key: String, reply: CliReply) {
-    let ready = ready_document(&entry.web_view, &entry.passkeys);
+    let ready = ready_document(&entry.web_view, &entry.passkeys, DOCUMENT_WAIT);
     let dialogs = entry.dialogs.clone();
     glib::MainContext::default().spawn_local(async move {
         let pressed = async {
@@ -201,7 +207,7 @@ pub(super) fn dispatch_when_ready(
     command: SharedCommand,
     reply: CliReply,
 ) {
-    let ready = ready_document(view, state);
+    let ready = ready_document(view, state, load_wait(&command));
     glib::MainContext::default().spawn_local(async move {
         match ready.await {
             Ok((view, origin)) => shared_view::execute(&view, &origin, command, reply),
@@ -210,25 +216,35 @@ pub(super) fn dispatch_when_ready(
     });
 }
 
-/// Waits up to three seconds for a loaded web document, and returns its view and origin.
-/// After that, a displayed document is enough: one stalled resource can keep a page loading.
+fn load_wait(command: &SharedCommand) -> Duration {
+    match command {
+        SharedCommand::Hover(_) | SharedCommand::Check(..) | SharedCommand::Select(..) => {
+            RETRIED_LOAD_WAIT
+        }
+        _ => DOCUMENT_WAIT,
+    }
+}
+
+/// Waits for a loaded web document, and returns its view and origin. After `load_wait`, a
+/// displayed document is enough: one stalled resource can keep a page loading.
 fn ready_document(
     view: &WebView,
     state: &super::ViewPasskeyState,
+    load_wait: Duration,
 ) -> impl Future<Output = Result<(WebView, String), String>> + 'static {
     let web_view = view.downgrade();
     let document = Rc::downgrade(state);
     async move {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let start = Instant::now();
         while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
-            let timed_out = Instant::now() >= deadline;
-            if (timed_out || !view.is_loading())
+            let waited = start.elapsed();
+            if (waited >= load_wait || !view.is_loading())
                 && state.borrow().document_id.is_some()
                 && let Some(origin) = view.uri().as_deref().and_then(shared_view::origin)
             {
                 return Ok((view, origin));
             }
-            if timed_out {
+            if waited >= DOCUMENT_WAIT {
                 break;
             }
             glib::timeout_future(Duration::from_millis(40)).await;
