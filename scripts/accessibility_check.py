@@ -34,7 +34,7 @@ def client(arguments: list[str]) -> None:
     import gi
 
     gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
+    from gi.repository import Atspi, GLib
 
     def walk(node):
         yield node
@@ -49,10 +49,16 @@ def client(arguments: list[str]) -> None:
     own = [app for app in apps if app and "AccessKit" in app.get_toolkit_name()]
     if not own:
         print("applications:", [(a.get_name(), a.get_toolkit_name()) for a in apps if a], file=sys.stderr)
-    nodes = [node for app in own for node in walk(app)]
     if arguments == ["list"]:
-        print(json.dumps([describe(Atspi, node) for node in nodes]))
-        return
+        for attempt in range(5):
+            try:
+                print(json.dumps([describe(Atspi, node) for app in own for node in walk(app)]))
+                return
+            except GLib.GError as error:  # An element went away during the walk.
+                print(f"list, attempt {attempt}: {error}", file=sys.stderr)
+                time.sleep(0.2)
+        sys.exit("the elements did not stay long enough to list them")
+    nodes = [node for app in own for node in walk(app)]
     verb, role, name = arguments
     found = [node for node in nodes if (node.get_role_name(), node.get_name()) == (role, name)]
     if not found:
@@ -116,6 +122,9 @@ class Check:
 
     def find(self, role: str, name: str) -> dict | None:
         return next((e for e in self.elements() if (e["role"], e["name"]) == (role, name)), None)
+
+    def popup_open(self) -> bool:
+        return any(e["role"] == "dialog" for e in self.elements())
 
     def press(self, role: str, name: str) -> None:
         self.seat.run(sys.executable, "-B", __file__, "client", "press", role, name)
@@ -182,11 +191,14 @@ def check_main_view(check: Check) -> None:
 
 
 def check_close(check: Check, tab: str) -> None:
-    """The Close button is transparent while the pointer is not over its tab."""
+    """Close is not shown, because the press on Site information puts the pointer there."""
     check.press("page tab", "Alpha")
     check.wait_selected("Alpha is selected", "Alpha")
+    check.press("button", "Site information")
+    check.wait("Site information is open", check.popup_open)
     check.press("button", f"Close {tab}")
     check.wait("a press on Close closes the tab", lambda: not check.find("page tab", tab))
+    check.wait("the same press closes Site information", lambda: not check.popup_open())
     check.unchanged("closing another tab keeps the selected one", "Alpha")
 
 
@@ -253,6 +265,15 @@ def check_panels(check: Check) -> None:
             check.press("button", "Cancel")
 
 
+def check_press_closes_history(check: Check) -> None:
+    content = PANELS["History subpanel"]
+    check.press("button", "History subpanel")
+    check.wait("the History subpanel is open", lambda: check.find(*content))
+    check.press("page tab", "Alpha")
+    check.wait("a press on a tab closes it", lambda: not check.find(*content))
+    check.wait_selected("the same press selects the tab", "Alpha")
+
+
 def check_presses(check: Check) -> None:
     check.press("page tab", "Alpha")
     check.wait_selected("a press on a tab selects it", "Alpha")
@@ -283,18 +304,15 @@ def menu_rows(check: Check) -> list[dict]:
 
 
 def check_site_information(check: Check) -> None:
-    def popup() -> bool:
-        return any(e["role"] == "dialog" for e in check.elements())
-
     check.press("button", "Site information")
-    check.wait("a press on Site information opens it", popup)
+    check.wait("a press on Site information opens it", check.popup_open)
     check.seat.key("Escape")
-    check.wait("Escape closes it", lambda: not popup())
+    check.wait("Escape closes it", lambda: not check.popup_open())
     check.seat.run(sys.executable, "-B", __file__, "client", "focus", "button", "Site information")
     check.seat.key("Return")
-    check.wait("Enter on the focused button opens it", popup)
+    check.wait("Enter on the focused button opens it", check.popup_open)
     check.seat.key("Escape")
-    check.wait("Escape closes it again", lambda: not popup())
+    check.wait("Escape closes it again", lambda: not check.popup_open())
 
 
 def choose(check: Check, tab: str, role: str, name: str) -> None:
@@ -364,6 +382,7 @@ def main() -> None:
                 check_hidden_close(check, hidden)
                 check_close(check, hidden)
                 if not options.flat:
+                    check_press_closes_history(check)
                     check_panels(check)
                 check_scrolled_tab(check)
         finally:

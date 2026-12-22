@@ -1,6 +1,6 @@
 //! Browser's use of the shared gpui-widgets surfaces, and presses by accessibility clients.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, Textarea};
@@ -58,11 +58,15 @@ pub(super) fn sidebar_palette(appearance: &SidebarAppearance, surface: Rgba, cx:
     }
 }
 
-/// Runs `listener` when an accessibility client presses `element`, unless something covers all
-/// of it. Without this, GPUI turns the press into a mouse click, which a child can take.
-pub(super) fn on_accessible_press(
-    element: Stateful<Div>,
-    listener: impl Fn(&(), &mut Window, &mut App) + 'static,
+/// What accessibility clients see and press of a control whose own area has other buttons, or
+/// takes no clicks while it is not shown. Put it after those buttons, so that it gets a click first.
+/// A press is a mouse click that only `listener` receives, so open popups see it as well. The
+/// user's own clicks pass through.
+pub(super) fn accessible_control(
+    id: impl Into<ElementId>,
+    role: Role,
+    name: impl Into<SharedString>,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let hitbox = Rc::new(RefCell::new(None::<Hitbox>));
     let drawn = hitbox.clone();
@@ -72,31 +76,56 @@ pub(super) fn on_accessible_press(
         },
         |_, _, _, _| {},
     )
-    .absolute()
-    .top_0()
-    .left_0()
     .size_full();
-    element
+    let pressed = Rc::new(Cell::new(false));
+    let press = pressed.clone();
+    div()
+        .id(id)
+        .absolute()
+        .role(role)
+        .aria_label(name)
         .child(track)
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            let reachable = hitbox
-                .borrow()
-                .as_ref()
-                .is_some_and(|hitbox| is_reachable(hitbox, window));
-            if reachable {
-                listener(&(), window, cx);
+            let hitbox = hitbox.borrow().clone();
+            let Some(position) = hitbox.and_then(|hitbox| reachable_point(&hitbox, window)) else {
+                return;
+            };
+            press.set(true);
+            click_at(position, window, cx);
+            press.set(false);
+        })
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if pressed.take() {
+                cx.stop_propagation();
+                listener(event, window, cx);
             }
         })
 }
 
-/// Whether the pointer could reach the element at the centre or near an edge of its visible part.
-fn is_reachable(hitbox: &Hitbox, window: &Window) -> bool {
-    const FRACTIONS: [f32; 3] = [0.5, 1. / 6., 5. / 6.];
-    let visible = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-    FRACTIONS.iter().any(|y| {
-        FRACTIONS.iter().any(|x| {
-            let offset = point(visible.size.width * *x, visible.size.height * *y);
-            hitbox.is_hovered_at(visible.origin + offset, window)
-        })
-    })
+/// A point where the pointer reaches `hitbox`, if nothing covers all of it. It looks at each row
+/// of the window, because GPUI can scroll a drawn list without telling the hitbox's owner.
+fn reachable_point(hitbox: &Hitbox, window: &Window) -> Option<Point<Pixels>> {
+    let rows = f32::from(window.viewport_size().height) as usize;
+    (0..rows)
+        .flat_map(|row| [0.5, 1. / 6., 5. / 6.].map(|x| (x, row as f32 + 0.5)))
+        .map(|(x, y)| point(hitbox.bounds.origin.x + hitbox.bounds.size.width * x, px(y)))
+        .find(|position| hitbox.is_hovered_at(*position, window))
+}
+
+fn click_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    };
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }

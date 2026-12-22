@@ -18,7 +18,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
-use crate::browser::controls::{on_accessible_press, sidebar_palette};
+use crate::browser::controls::{accessible_control, sidebar_palette};
 use crate::engine::TabId;
 use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
@@ -451,52 +451,54 @@ impl Browser {
         id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let tab = tab
-            .role(Role::Tab)
-            .aria_label(self.tab_title(id))
-            .aria_selected(id == self.active);
-        // As a mouse click, the press could reach the tab's audio, fold or close button.
-        on_accessible_press(
-            tab,
-            cx.listener(move |this, _: &(), window, cx| this.activate_clicked_tab(id, window, cx)),
+        let accessible_tab = accessible_control(
+            ("accessible-tab", id as usize),
+            Role::Tab,
+            self.tab_title(id),
+            cx.listener(move |this, _, window, cx| this.activate_clicked_tab(id, window, cx)),
         )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_press(id, event, window, cx);
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_press(id, event, window, cx);
-            }),
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.tab_click(id, event, window, cx)
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.tab_middle_press(id, event, window, cx);
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.tab_right_release(id, event, window, cx);
-            }),
-        )
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            this.extend_close_range(id, event, cx)
-        }))
-        .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
-            tab.on_drag(
-                self.tab_drag_payload(id),
-                drag_preview::render_drag_preview(cx),
+        .aria_selected(id == self.active)
+        .top_0()
+        .left_0()
+        .size_full();
+        tab.child(accessible_tab)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_press(id, event, window, cx);
+                }),
             )
-            .map(|row| self.register_tab_hover(row, id, cx))
-        })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_press(id, event, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.tab_click(id, event, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tab_middle_press(id, event, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                    this.tab_right_release(id, event, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.extend_close_range(id, event, cx)
+            }))
+            .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
+                tab.on_drag(
+                    self.tab_drag_payload(id),
+                    drag_preview::render_drag_preview(cx),
+                )
+                .map(|row| self.register_tab_hover(row, id, cx))
+            })
     }
 
     pub(super) fn click_tab(
@@ -855,28 +857,25 @@ impl Browser {
             )
     }
 
-    /// The Close button for accessibility clients. The visible one takes no clicks while the
-    /// pointer is elsewhere, so this one has the press action and nothing for the mouse.
+    /// The Close button for accessibility clients, which can press it while it is not shown.
     fn render_accessible_close(&self, id: TabId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let appearance = &self.sidebar_appearance;
         if !appearance.has_close_button() {
             return None;
         }
         let size = appearance.first_line_height() - style::CLOSE_MARGIN * 2.0;
-        let button = div()
-            .id(("accessible-close", id as usize))
-            .role(Role::Button)
-            .aria_label(format!("Close {}", self.tab_title(id)))
-            .absolute()
-            .top(scaled_px(style::CLOSE_MARGIN))
-            .right(scaled_px(style::CLOSE_MARGIN))
-            .size(scaled_px(size));
-        Some(on_accessible_press(
-            button,
-            cx.listener(move |this, _: &(), window, cx| {
-                this.close_tab_from_pointer(id, window, cx)
-            }),
-        ))
+        let button = accessible_control(
+            ("accessible-close", id as usize),
+            Role::Button,
+            format!("Close {}", self.tab_title(id)),
+            cx.listener(move |this, _, window, cx| this.close_tab_from_pointer(id, window, cx)),
+        );
+        Some(
+            button
+                .top(scaled_px(style::CLOSE_MARGIN))
+                .right(scaled_px(style::CLOSE_MARGIN))
+                .size(scaled_px(size)),
+        )
     }
 
     fn tab_drag_payload(&self, id: TabId) -> DraggedTab {
