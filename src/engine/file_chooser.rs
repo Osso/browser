@@ -89,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires WPE headless graphics"]
+    #[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
     fn page_file_input_receives_the_picked_file_and_cancel_selects_none() {
         glib::MainContext::default().block_on(async {
             let dir = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();

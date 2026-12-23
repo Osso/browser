@@ -62,7 +62,7 @@ async fn page_result(delay: Duration, approve: bool) -> String {
 }
 
 #[test]
-#[ignore = "requires WPE headless graphics; waits past the 10 s WebKit idle release"]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics; waits past the 10 s WebKit idle release"]
 fn passkey_replies_keep_their_type_after_webkit_releases_its_idle_context() {
     glib::MainContext::default().block_on(async {
         for delay in [Duration::ZERO, Duration::from_secs(11)] {

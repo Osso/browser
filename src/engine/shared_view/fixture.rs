@@ -553,7 +553,7 @@ async fn keep_document_after_uncommitted_load() {
 }
 
 #[test]
-#[ignore = "requires WPE headless graphics and local networking"]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics and local networking"]
 fn shared_document_fixture() {
     glib::MainContext::default().block_on(async {
         let origin = serve();

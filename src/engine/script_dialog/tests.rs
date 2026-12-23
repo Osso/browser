@@ -204,7 +204,7 @@ async fn exercise_dialogs() {
 }
 
 #[test]
-#[ignore = "requires WPE headless graphics"]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
 fn script_dialogs_require_explicit_replies_on_visible_user_tabs() {
     glib::MainContext::default().block_on(async {
         let timeout = glib::timeout_future(Duration::from_secs(10));

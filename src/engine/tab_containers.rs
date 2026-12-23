@@ -340,7 +340,7 @@ sites = ["bank.example"]
     /// which redirects to a parent-domain site of another container (auth.groundcover.com
     /// redirecting to groundcover.com). The blocked redirect must still route.
     #[test]
-    #[ignore = "requires WPE headless graphics and local networking"]
+    #[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics and local networking"]
     fn blocked_redirect_after_a_committed_page_routes_to_its_site() {
         use crate::engine::page_context_menu::tests::{fixture_view, wait_for_load};
         use std::io::{Read, Write};

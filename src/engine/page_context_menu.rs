@@ -321,7 +321,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a WPE headless graphics device"]
+    #[ignore = "run with scripts/wpe_test.py; requires a WPE headless graphics device"]
     fn actual_webkit_menu_preserves_dom_cancellation_and_native_action_lifecycle() {
         glib::MainContext::default().block_on(async {
             let view = fixture_view();

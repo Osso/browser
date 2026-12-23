@@ -3447,7 +3447,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires WPE headless graphics"]
+    #[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
     fn address_fill_matches_mistral_controls_and_consumes_one_click() {
         use futures::StreamExt as _;
         use page_context_menu::tests::{fixture_view_with, wait_for_load};
