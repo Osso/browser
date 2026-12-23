@@ -48,8 +48,13 @@
     'button-exec-handler': execCopyWithHandler,
     'button-exec-canceled': token => {
       if (token.endsWith('first')) return execCopy(token);
-      document.addEventListener('copy', e => e.preventDefault(), {once: true});
-      execCopy(token);
+      const cancel = e => e.preventDefault();
+      document.addEventListener('copy', cancel);
+      try {
+        execCopy(token);
+      } finally {
+        document.removeEventListener('copy', cancel);
+      }
     },
     'button-delayed': async token => {
       await new Promise(resolve => setTimeout(resolve, 300));
