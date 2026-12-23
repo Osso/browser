@@ -181,12 +181,18 @@ impl Browser {
         progress: Progress,
         cx: &mut Context<Self>,
     ) {
-        let title = match progress {
-            Progress::Running => "Downloading".into(),
-            Progress::Finished => "Download finished".into(),
-            Progress::Failed(reason) => format!("Download failed: {reason}"),
+        let (title, detail) = match progress {
+            Progress::Running => ("Downloading", name),
+            Progress::Finished => ("Download finished", name),
+            Progress::Failed("network") => ("Download failed", format!("Network error: {name}")),
+            Progress::Failed(reason) => ("Download failed", format!("{name}: {reason}")),
         };
-        self.enqueue_sidebar_notice(title, name, NoticeAction::Download(id, progress), cx);
+        self.enqueue_sidebar_notice(
+            title.into(),
+            detail,
+            NoticeAction::Download(id, progress),
+            cx,
+        );
     }
 
     pub(super) fn replace_download_notice(
@@ -366,6 +372,10 @@ impl Browser {
     fn sidebar_notice_card(&self, notice: &Notice, cx: &mut Context<Self>) -> Stateful<Div> {
         let appearance = &self.sidebar_appearance;
         let id = notice.id;
+        let failed = matches!(
+            notice.action,
+            NoticeAction::Download(_, Progress::Failed(_))
+        );
         v_flex()
             .id(("sidebar-notice", id))
             .occlude()
@@ -386,7 +396,8 @@ impl Browser {
             .child(
                 div()
                     .text_size(appearance.tab_font() * 0.84)
-                    .truncate()
+                    // The reason of a failure must stay readable.
+                    .when(!failed, |detail| detail.truncate())
                     .child(notice.detail.clone()),
             )
             .when(notice.action.in_progress(), |card| {

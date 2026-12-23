@@ -18,11 +18,11 @@ from session_store import database_path, read_session
 from sidebar_check import words
 
 BODY = b"synthetic download " * 1000
-SLOW_SECONDS = 4
+SLOW_SECONDS = 10
 LINK = page_point(100, 60)
 SIDEBAR = (0, 0, PAGE_X, SCREEN_HEIGHT)
 PAGE_AREA = (PAGE_X, 0, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT)
-WINDOW = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
+TOP = (0, 0, SCREEN_WIDTH, 160)
 PAGE = """<!doctype html><title>Start page</title><style>body{margin:0}
 a{display:block;width:600px;height:200px;font-size:40px}</style>%s"""
 WRITTEN = """<a href="#" onclick="const w=window.open('');w.document.write('<title>Written</title>'
@@ -76,7 +76,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_error(404)
 
 
-def wait_for(predicate, description, timeout=12):
+def wait_for(predicate, description, timeout=25):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if result := predicate():
@@ -160,7 +160,7 @@ def displayed_page(probe):
 def failure(probe):
     probe.open("/blank?cut.bin")
     probe.seat.click(*LINK)
-    probe.notice("Download failed", "cut.bin")
+    probe.notice("Download failed", "Network error", "cut.bin")
     probe.wait_urls(["/blank?cut.bin"], "the blank tab closed")
     time.sleep(7)
     probe.notice("Download failed", "cut.bin")
@@ -172,8 +172,8 @@ def hidden_sidebar(probe):
     probe.seat.key("e", ("ctrl",))
     time.sleep(0.5)
     probe.seat.click(200, LINK[1])
-    probe.notice("Downloading", "built.pdf", area=WINDOW)
-    probe.notice("Download finished", "built.pdf", area=WINDOW)
+    probe.notice("Downloading", "built.pdf", area=TOP)
+    probe.notice("Download finished", "built.pdf", area=TOP)
     probe.wait_saved("built.pdf")
 
 

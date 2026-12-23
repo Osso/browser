@@ -149,7 +149,10 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 - [x] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Both builds list `attach`, `failed_requests`, `runtime_console`, `runtime_exceptions`, `select`, `check`, `uncheck`, `hover` and `scroll`. A listed command does not grant access to a tab, file or credential.
 - [ ] `failed_requests` with a tab ID and an empty string `argument` returns a JSON array encoded as text. For that tab's current navigation, keep up to 256 completed HTTP(S) resource failures: HTTP status 400 or higher, or a network or TLS failure. Cancellation alone is not a failure. Start an empty list on navigation and ignore late callbacks from earlier navigations. This is not a persistent network log.
 - [ ] In an Agent tab, download a response that WebKit cannot display, also without an attachment header.
-- [ ] Save a download from an Agent tab in the user's XDG download directory, under the server's file name without any directory part or leading dot. If the name is taken, add a number. Never replace or open a file. Without a configured download directory, the download fails. Ordinary desktop tabs keep WebKit's own handling.
+- [ ] Save a download from an Agent tab in the user's XDG download directory, under the server's file name without any directory part or leading dot. If the name is taken, add a number. Never replace or open a file. Without a configured download directory, the download fails.
+- [ ] Ordinary desktop tabs, also in private windows, save downloads by the same rules. `downloads` answers `unavailable` for them (`cli_page.rs`).
+- [x] A sidebar notice shows each download of an ordinary tab as it runs, finishes or fails. A failure gives the reason and stays until dismissed. Without the sidebar, the notice is above the page (`desktop_downloads_check.py`).
+- [x] If the first load of an ordinary tab becomes a download, close the tab, unless it is pinned, the last tab, or a popup that a script wrote content into. If a page is already displayed, the page and its address stay (`desktop_downloads_check.py`).
 - [ ] `downloads` with an empty string `argument` returns a JSON array encoded as text: the newest 32 downloads of the tab, oldest first. Each row has `id`, `url`, `path`, `state` (`in_progress`, `finished` or `failed`), `bytes` and `error`. An ID is a string that is unique in the tab. URLs omit user information, query and fragment; `data:` and `blob:` URLs show only the scheme. `path` is empty until WebKit asks for a destination. The list survives navigation, but not tab sleep.
 - [ ] `finished` means that the complete file is at `path`, and `bytes` is its size. A file shorter than the announced `Content-Length` is a failure; for a compressed or chunked response, Browser relies on WebKit to report an early end. After a failure, remove the incomplete file; `error` is a fixed text without page data.
 - [ ] Each row has `url` without credentials, query or fragment; `method` (empty if unknown); nullable `status`; and `error` (`null`, `network` or `tls`). Do not include headers or bodies. `[]` means no failures have been recorded for this navigation. An invalid or inaccessible tab returns an error instead.
@@ -755,7 +758,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - `src/shared_tab.rs` and `src/shared_cli_peer.rs` — socket commands, caller checks and capability discovery.
 - `src/engine/failed_requests.rs` — per-navigation resource failure records.
-- `src/engine/downloads.rs` — downloads of Agent tabs.
+- `src/engine/downloads.rs`, `src/browser/downloads.rs` — downloads, and their notices for ordinary tabs.
 - `src/engine.rs`, `src/engine/shared_view.rs` and `assets/runtime_capture.js` — capture installation, runtime reads and bounded document records.
 - `src/shared_tab/capability.rs` and `src/shared_tab/pin.rs` — per-request Pi capability verification and the pinned server key.
 - `src/shared_tab/upload.rs` — reading caller-named files for `attach`.
@@ -909,7 +912,8 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 ## Out of scope
 
 - WebGPU: needs a WebKit build with a WebGPU backend
-- Downloads in ordinary desktop tabs: not in the current scope
+- Download management: no list, pause, resume or cancel for ordinary tabs. Quitting during a download leaves an incomplete `.wkdownload` file.
+- Displaying PDFs in the browser: they are saved instead.
 - Cross-profile transfer is out of scope. Native text and URL drops are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
