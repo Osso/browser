@@ -72,6 +72,19 @@ def check_tab_in_use(sessions, tab):
     print(f"PASS a CLI tab in use stays awake for {IN_USE_SECONDS} s")
 
 
+def check_woken_tab(sessions, tab):
+    def frames():
+        read = "+document.body.dataset.frames"
+        return int(sessions.call("a", "eval", tab, read))
+
+    first = frames()
+    time.sleep(3)
+    assert is_loaded(sessions, tab), "the woken CLI tab slept again at once"
+    drawn = frames() - first
+    assert drawn > 30, f"the woken page ran {drawn} animation frames in 3 s"
+    print(f"PASS a woken CLI tab stays awake and runs animation frames ({drawn} in 3 s)")
+
+
 def check_crash(sessions, tab, processes, url):
     for pid in processes:
         os.kill(pid, signal.SIGKILL)
@@ -122,10 +135,7 @@ def check(out: Path, app: str, binary: Path, renderer: str):
         )
         print("PASS an unused CLI tab sleeps although its load never finishes")
         sessions.wait_title("a", tab, "Probe")
-        sessions.call("a", "eval", tab, "document.title")
-        time.sleep(3)
-        assert is_loaded(sessions, tab), "the woken CLI tab slept again at once"
-        print("PASS a woken CLI tab stays awake")
+        check_woken_tab(sessions, tab)
 
 
 if __name__ == "__main__":
