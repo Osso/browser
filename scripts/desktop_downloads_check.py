@@ -24,8 +24,8 @@ SIDEBAR = (0, 0, PAGE_X, SCREEN_HEIGHT)
 PAGE_AREA = (PAGE_X, 0, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT)
 WINDOW = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
 PAGE = """<!doctype html><title>Start page</title><style>body{margin:0}
-a{display:block;width:600px;height:200px;font-size:40px}</style>%s<h1>Fixture</h1>"""
-WRITTEN = """<a href="#" onclick="const w=open('');w.document.write('<title>Written</title>'
+a{display:block;width:600px;height:200px;font-size:40px}</style>%s"""
+WRITTEN = """<a href="#" onclick="const w=window.open('');w.document.write('<title>Written</title>'
 +'<p>Written page');w.location='/attached.pdf';return false">write</a>"""
 
 
@@ -101,7 +101,8 @@ class Probe:
     def open(self, path):
         navigate(self.seat, self.origin + path)
         self.wait_urls([path], f"{path} is open")
-        self.wait_text(PAGE_AREA, "Fixture")
+        self.wait_text(SIDEBAR, "Start page")
+        time.sleep(0.5)  # the first frame follows the title
 
     def wait_urls(self, paths, description):
         expected = [self.origin + path for path in paths]
@@ -117,8 +118,8 @@ class Probe:
         def shown():
             self.shots += 1
             image = self.seat.screenshot(f"notice-{self.shots}")
-            text = " ".join(word for word, *_ in words(image, area, factor=3, psm=11))
-            return all(word in text for word in expected)
+            text = "".join(word for word, *_ in words(image, area, factor=3, psm=11))
+            return all(item.replace(" ", "") in text for item in expected)
 
         wait_for(shown, f"text {expected}")
 
@@ -180,7 +181,7 @@ def written_popup(probe):
     probe.open("/written")
     probe.seat.click(*LINK)
     probe.notice("Download finished", "built.pdf")
-    probe.wait_text(PAGE_AREA, "Written", "page")
+    probe.wait_text(PAGE_AREA, "Written page")
     assert len(probe.urls()) == 2, probe.urls()
 
 
