@@ -59,7 +59,7 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
     URL,
     innerWidth: 800,
     innerHeight: 600,
-    getComputedStyle: (node) => ({ display: "block", visibility: "visible", opacity: "1", backgroundColor: node.backgroundColor ?? "transparent" }),
+    getComputedStyle: (node) => ({ display: "block", visibility: "visible", opacity: node.opacity ?? "1", backgroundColor: node.backgroundColor ?? "transparent" }),
     addEventListener(name, fn) { (windowListeners[name] ??= []).push(fn); },
     queueMicrotask,
     globalThis: null,
@@ -211,6 +211,28 @@ test("the button uses a light contrast surface over a dark input", () => {
   const button = env.button;
   assert.equal(button.style.background, "#f8fafc");
   assert.equal(button.style.color, "#17212b");
+});
+
+test("a field focused during a fade-in gets the button when it becomes visible", () => {
+  for (const name of ["animationend", "transitionend", "pointerdown"]) {
+    const env = setup();
+    const input = new Input("password", { opacity: "0" });
+    focus(env, input);
+    assert.equal(env.host?.style.display ?? "none", "none");
+    input.opacity = "1";
+    for (const fn of env.listeners[name] ?? []) fn({ target: input });
+    assert.equal(env.host?.style.display, "block", name);
+    assert.equal(env.button.getAttribute("aria-label"), "Open Enpass logins");
+    activate(env);
+    assert.equal(env.context.__enpassFillTarget, input);
+  }
+});
+
+test("an animation does not show a button without a focused login field", () => {
+  const env = setup();
+  focus(env, new Input("search"));
+  for (const fn of env.listeners.animationend ?? []) fn({});
+  assert.equal(env.host?.style.display ?? "none", "none");
 });
 
 test("scroll does not restore the button after the field loses focus", async () => {

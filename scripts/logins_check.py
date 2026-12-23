@@ -249,6 +249,23 @@ def check_inline_key(seat, label, screenshot_name, ready_text):
     return inline_key_center(field)
 
 
+def wait_inline_key(seat, screenshot_name, label, x, y):
+    deadline = time.monotonic() + 5
+    while True:
+        focused = seat.screenshot(f"{screenshot_name}-focused-key")
+        with Image.open(focused) as screenshot:
+            region = screenshot.convert("RGB").crop((x - 12, y - 12, x + 12, y + 12))
+            # The app mark has a violet dot; a dark button or the old key cannot pass.
+            if any(
+                b > 150 and b - r > 70 and b - g > 60
+                for r, g, b in region.get_flattened_data()
+            ):
+                break
+        assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
+        time.sleep(0.1)
+    print(f"PASS {screenshot_name}: inline key visible in {focused}", flush=True)
+
+
 def focus_inline_field(seat, label, screenshot_name, ready_text, *, bounds=None):
     name = f"{screenshot_name}-before-focus"
     if bounds is None:
@@ -264,20 +281,7 @@ def focus_inline_field(seat, label, screenshot_name, ready_text, *, bounds=None)
         field = left + dx, top + dy, right + dx, bottom + dy
     x, y = inline_key_center(field)
     seat.click(x, y)
-    deadline = time.monotonic() + 5
-    while True:
-        focused = seat.screenshot(f"{screenshot_name}-focused-key")
-        with Image.open(focused) as screenshot:
-            region = screenshot.convert("RGB").crop((x - 12, y - 12, x + 12, y + 12))
-            # The app mark has a violet dot; a dark button or the old key cannot pass.
-            if any(
-                b > 150 and b - r > 70 and b - g > 60
-                for r, g, b in region.get_flattened_data()
-            ):
-                break
-        assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
-        time.sleep(0.1)
-    print(f"PASS {screenshot_name}: inline key visible in {focused}", flush=True)
+    wait_inline_key(seat, screenshot_name, label, x, y)
     return field
 
 
@@ -347,8 +351,29 @@ def check_combined(seat, origin, fake):
     check_filled_page(seat, "combined-filled")
 
 
+def check_fade_in(seat):
+    """The page focuses its field while the field is still invisible. Nothing clicks it."""
+    with tempfile.TemporaryDirectory() as directory:
+        page = Path(directory) / "logins-fade.html"
+        page.write_text(
+            (FIXTURES / "logins-username.html")
+            .read_text()
+            .replace("<input", "<input autofocus")
+            + """<style>
+                @keyframes rise { 0% { opacity: 0 } }
+                label { animation: rise 0.42s 0.28s both }
+            </style>"""
+        )
+        with serve_fixtures(page.parent) as server:
+            navigate(seat, f"http://localhost:{server.server_address[1]}/{page.name}")
+            image = wait_text(seat, "fade-in", "Email")
+            x, y = inline_key_center(inline_field_bounds(seat, image, "Email"))
+            wait_inline_key(seat, "fade-in", "Email", x, y)
+
+
 def check_inline(seat, origin, fake):
     check_combined(seat, origin, fake)
+    check_fade_in(seat)
     check_username(seat, origin, fake)
     # Leave too little space below the field for the two-account list.
     with tempfile.TemporaryDirectory() as directory:

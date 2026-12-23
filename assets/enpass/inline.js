@@ -12,7 +12,9 @@
     if (postMessage) {
       let host = null;
       let button = null;
+      // The focused field. It can still be invisible, for example during a fade-in.
       let markedInput = null;
+      let markedLabel = "";
       let visible = false;
       const iconSize = 24;
       const rightInset = 8;
@@ -234,6 +236,7 @@
         }
         mountButton(markedInput);
         adaptButtonToInput(markedInput);
+        button.setAttribute("aria-label", markedLabel);
         host.style.left = `${Math.max(0, Math.min(innerWidth - iconSize, rect.right - iconSize - rightInset))}px`;
         host.style.top = `${Math.max(0, Math.min(innerHeight - iconSize, rect.top + (rect.height - iconSize) / 2))}px`;
         host.style.display = "block";
@@ -257,14 +260,9 @@
           return;
         }
         const address = addressTarget(target);
-        if ((address || isLoginField(target)) && visibleFieldRect(target)) {
-          markedInput = target;
-          position();
-          button?.setAttribute("aria-label", address ? "Fill address from Enpass" : "Open Enpass logins");
-        } else {
-          markedInput = null;
-          hide();
-        }
+        markedInput = address || isLoginField(target) ? target : null;
+        markedLabel = address ? "Fill address from Enpass" : "Open Enpass logins";
+        position();
       }
 
       function onBlur(event) {
@@ -284,6 +282,10 @@
       doc.addEventListener("focusout", onBlur, true);
       addEventListener("scroll", position, true);
       addEventListener("resize", position);
+      // These can show or move the focused field without a new focus.
+      for (const name of ["animationend", "transitionend", "pointerdown"]) {
+        doc.addEventListener(name, position, true);
+      }
     }
   }
 }
