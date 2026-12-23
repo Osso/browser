@@ -346,9 +346,19 @@ impl Drop for CopyClipboard {
     }
 }
 
-/// The plain text of a copy that a page has just completed.
+thread_local! {
+    /// Change count of the last clipboard content that was exported.
+    static EXPORTED_CHANGE: Cell<Option<i64>> = const { Cell::new(None) };
+}
+
+/// The plain text of a copy that a page reports as complete. WebKit also
+/// reports success for a canceled copy, which leaves older content in place.
 pub fn copied_text(display: &wpe_platform::Display) -> Option<String> {
-    external_plain_text(&display.clipboard()?)
+    let clipboard = display.clipboard()?;
+    if EXPORTED_CHANGE.get() == Some(clipboard.change_count()) {
+        return None;
+    }
+    external_plain_text(&clipboard)
 }
 
 fn external_plain_text(clipboard: &Clipboard) -> Option<String> {
@@ -362,6 +372,7 @@ fn external_plain_text(clipboard: &Clipboard) -> Option<String> {
     if text.is_empty() || text.contains('\0') {
         return None;
     }
+    EXPORTED_CHANGE.set(Some(clipboard.change_count()));
     Some(text.to_owned())
 }
 
