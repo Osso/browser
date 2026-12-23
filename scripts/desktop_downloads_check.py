@@ -11,16 +11,20 @@ import threading
 import time
 from pathlib import Path
 
-from layout import ROOT, page_point
+from layout import PAGE_X, ROOT, SCREEN_HEIGHT, SCREEN_WIDTH, page_point
 from links_check import navigate
 from seat import FixtureServer, Seat
 from session_store import database_path, read_session
+from sidebar_check import words
 
 BODY = b"synthetic download " * 1000
 SLOW_SECONDS = 4
 LINK = page_point(100, 60)
+SIDEBAR = (0, 0, PAGE_X, SCREEN_HEIGHT)
+PAGE_AREA = (PAGE_X, 0, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT)
+WINDOW = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
 PAGE = """<!doctype html><title>Start page</title><style>body{margin:0}
-a{display:block;width:600px;height:200px;font-size:40px}</style>%s"""
+a{display:block;width:600px;height:200px;font-size:40px}</style>%s<h1>Fixture</h1>"""
 WRITTEN = """<a href="#" onclick="const w=open('');w.document.write('<title>Written</title>'
 +'<p>Written page');w.location='/attached.pdf';return false">write</a>"""
 
@@ -97,6 +101,7 @@ class Probe:
     def open(self, path):
         navigate(self.seat, self.origin + path)
         self.wait_urls([path], f"{path} is open")
+        self.wait_text(PAGE_AREA, "Fixture")
 
     def wait_urls(self, paths, description):
         expected = [self.origin + path for path in paths]
@@ -105,14 +110,17 @@ class Probe:
         except AssertionError as error:
             raise AssertionError(f"{error}; tabs={self.urls()}") from None
 
-    def notice(self, *expected):
+    def notice(self, *expected, area=None):
+        self.wait_text(area or SIDEBAR, *expected)
+
+    def wait_text(self, area, *expected):
         def shown():
             self.shots += 1
             image = self.seat.screenshot(f"notice-{self.shots}")
-            text = " ".join(self.seat.text(image).split())
+            text = " ".join(word for word, *_ in words(image, area, factor=3, psm=11))
             return all(word in text for word in expected)
 
-        wait_for(shown, f"notice {expected}")
+        wait_for(shown, f"text {expected}")
 
     def files(self):
         return {p.name: p.stat().st_size for p in self.saved.glob("*")}
@@ -163,8 +171,8 @@ def hidden_sidebar(probe):
     probe.seat.key("e", ("ctrl",))
     time.sleep(0.5)
     probe.seat.click(200, LINK[1])
-    probe.notice("Downloading", "built.pdf")
-    probe.notice("Download finished", "built.pdf")
+    probe.notice("Downloading", "built.pdf", area=WINDOW)
+    probe.notice("Download finished", "built.pdf", area=WINDOW)
     probe.wait_saved("built.pdf")
 
 
@@ -172,7 +180,7 @@ def written_popup(probe):
     probe.open("/written")
     probe.seat.click(*LINK)
     probe.notice("Download finished", "built.pdf")
-    probe.notice("Written page")
+    probe.wait_text(PAGE_AREA, "Written", "page")
     assert len(probe.urls()) == 2, probe.urls()
 
 

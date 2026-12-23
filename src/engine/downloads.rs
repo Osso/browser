@@ -52,18 +52,24 @@ impl Reporter {
             id: NEXT_REPORT.fetch_add(1, Ordering::Relaxed),
         };
         report.send(row);
-        self.report_blank_tab(view);
+        let displayed = view
+            .back_forward_list()
+            .and_then(|list| list.current_item());
+        match displayed.and_then(|item| item.uri()) {
+            Some(uri) => self.restore_address(uri.into()),
+            None => self.report_blank_tab(view),
+        }
         report
+    }
+
+    /// A typed address replaced the one of the page that stays displayed.
+    fn restore_address(&self, uri: String) {
+        let event = Event::Uri { tab: self.tab, uri };
+        send_page_identity(&self.events, event, self.private);
     }
 
     /// The first load of this tab became the download, so the tab has nothing to show.
     fn report_blank_tab(&self, view: &WebView) {
-        let committed = view
-            .back_forward_list()
-            .and_then(|list| list.current_item());
-        if committed.is_some() {
-            return;
-        }
         let reporter = self.clone();
         // A script can write into a popup that never loaded a document.
         view.evaluate_javascript(
