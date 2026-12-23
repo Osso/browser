@@ -22,9 +22,38 @@
       report(e);
     });
   }
+  function execCopy(token) {
+    const source = document.createElement('textarea');
+    source.value = token;
+    document.body.append(source);
+    source.select();
+    const copied = document.execCommand('copy');
+    source.remove();
+    if (!copied) throw new DOMException('copy refused', 'NotAllowedError');
+  }
+  function execCopyWithHandler(token) {
+    document.addEventListener('copy', e => {
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', token);
+    }, {once: true});
+    execCopy('Text that the copy handler replaces');
+  }
+  const copyWays = {
+    'button-copy': token => navigator.clipboard.writeText(token),
+    'button-write': token => navigator.clipboard.write([new ClipboardItem({
+      'text/plain': new Blob([token], {type: 'text/plain'}),
+      'text/html': new Blob([`<b>${token}</b>`], {type: 'text/html'})
+    })]),
+    'button-exec': execCopy,
+    'button-exec-handler': execCopyWithHandler,
+    'button-delayed': async token => {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await navigator.clipboard.writeText(token);
+    }
+  };
   async function writeCopyToken(token) {
     try {
-      await navigator.clipboard.writeText(token);
+      await copyWays[mode](token);
       return 'copied';
     } catch (error) {
       return error.name;
@@ -36,7 +65,7 @@
     handler.postMessage('forged');
     return 'posted';
   }
-  if (mode === 'button-copy') {
+  if (mode in copyWays) {
     const tokens = params.getAll('token');
     field.textContent = 'Copy text';
     field.addEventListener('click', async e => {
@@ -70,7 +99,7 @@
       report(e);
     });
   }
-  if (mode === 'button-copy') {
+  if (mode in copyWays) {
     field.click();
   } else {
     report();

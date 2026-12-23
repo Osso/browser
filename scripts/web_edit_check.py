@@ -29,6 +29,10 @@ CASES = {
     "copy": "Juniper page text",
     "canceled-copy": "Juniper page text",
     "button-copy": "Website copy sample",
+    "button-write": "Website rich copy sample",
+    "button-exec": "Website legacy copy sample",
+    "button-exec-handler": "Website copy handler sample",
+    "button-delayed": "Website delayed copy sample",
 }
 UNRELATED_CLIPBOARD = "Unrelated clipboard text"
 FIELD = page_point(100, 136)
@@ -272,7 +276,7 @@ def run_case(binary, out, server, mode, text, renderer):
             seat.wait_for_window("browser")
             url = f"http://127.0.0.1:{server.server_port}/web-edit.html?case={mode}"
             try:
-                if mode == "button-copy":
+                if mode.startswith("button-"):
                     check_button_copy(seat, url, text, state)
                 else:
                     navigate(seat, url)
