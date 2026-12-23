@@ -1,29 +1,38 @@
-// Installed in the top frame before page scripts. Keep the per-view prefix and
+// Installed in the top frame before page scripts. Keep the per-view token and
 // native methods private: the page can call the message handler directly.
-(prefix => {
+(token => {
   'use strict';
-  const clipboard = navigator.clipboard;
-  if (!clipboard?.writeText) return;
   const handler = window.webkit.messageHandlers.browserCopy;
   const publish = handler.postMessage.bind(handler);
-  const write = Clipboard.prototype.writeText;
   const apply = Reflect.apply;
   const then = Promise.prototype.then;
   const hasFocus = document.hasFocus.bind(document);
-  const phase = Object.getOwnPropertyDescriptor(Event.prototype, 'eventPhase').get;
-  let click;
-  window.addEventListener('click', event => {
-    if (event.isTrusted) click = event;
-  }, true);
-
-  Clipboard.prototype.writeText = function writeText(text) {
-    const result = apply(write, this, arguments);
-    if (this !== clipboard || typeof text !== 'string' || !click || !apply(phase, click, [])) {
-      return result;
-    }
-    // Never publish a rejected WebKit write or read the display-wide pasteboard.
-    return apply(then, result, [() => {
-      if (hasFocus()) publish(prefix + text);
-    }]);
+  const activation = navigator.userActivation;
+  const isActive = Object.getOwnPropertyDescriptor(UserActivation.prototype, 'isActive').get;
+  const userActed = () => apply(isActive, activation, []);
+  // The engine reads the text that WebKit wrote, so this sends no page text.
+  const publishIfFocused = () => {
+    if (hasFocus()) publish(token);
   };
-})('__BROWSER_COPY_PREFIX__');
+
+  const execCommand = Document.prototype.execCommand;
+  Document.prototype.execCommand = function (command) {
+    const name = `${command}`.toLowerCase();
+    const allowed = (name === 'copy' || name === 'cut') && userActed();
+    const done = apply(execCommand, this, arguments);
+    if (done && allowed) publishIfFocused();
+    return done;
+  };
+
+  // WebKit exposes the Clipboard API only to secure pages.
+  if (!navigator.clipboard) return;
+  for (const method of ['write', 'writeText']) {
+    const write = Clipboard.prototype[method];
+    Clipboard.prototype[method] = function () {
+      const allowed = userActed();
+      const result = apply(write, this, arguments);
+      // Never publish a write that WebKit rejected.
+      return allowed ? apply(then, result, [publishIfFocused]) : result;
+    };
+  }
+})('__BROWSER_COPY_TOKEN__');

@@ -346,6 +346,11 @@ impl Drop for CopyClipboard {
     }
 }
 
+/// The plain text of a copy that a page has just completed.
+pub fn copied_text(display: &wpe_platform::Display) -> Option<String> {
+    external_plain_text(&display.clipboard()?)
+}
+
 fn external_plain_text(clipboard: &Clipboard) -> Option<String> {
     // The WPE content stores text separately from its arbitrary MIME byte map.
     // Read via the clipboard so both forms use WPE's native format conversion.

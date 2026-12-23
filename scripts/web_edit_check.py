@@ -32,6 +32,7 @@ CASES = {
     "button-write": "Website rich copy sample",
     "button-exec": "Website legacy copy sample",
     "button-exec-handler": "Website copy handler sample",
+    "button-exec-canceled": "Website canceled copy sample",
     "button-delayed": "Website delayed copy sample",
 }
 UNRELATED_CLIPBOARD = "Unrelated clipboard text"
@@ -176,12 +177,12 @@ def require_unchanged_clipboard(seat, marker):
     deadline = time.monotonic() + 1
     while time.monotonic() < deadline:
         assert clipboard_matches(seat, marker), (
-            "programmatic click or forged message changed the private clipboard"
+            "an unauthorized or canceled copy changed the private clipboard"
         )
         time.sleep(0.15)
 
 
-def check_button_copy(seat, url, text, state):
+def check_button_copy(seat, mode, url, text, state):
     nonce = uuid4().hex
     programmatic, first, retry = (
         f"{text} {nonce} {attempt}" for attempt in ("programmatic", "first", "retry")
@@ -197,8 +198,16 @@ def check_button_copy(seat, url, text, state):
         require_unchanged_clipboard(seat, marker)
 
     for attempt, token in (("first", first), ("retry", retry)):
-        with clipboard(seat, f"Prior clipboard {nonce} {attempt}"):
+        prior = f"Prior clipboard {nonce} {attempt}"
+        with clipboard(seat, prior):
             seat.click(*FIELD)
+            if mode == "button-exec-canceled" and attempt == "retry":
+                wait_for(
+                    lambda: event(state(), "click", copyToken=token),
+                    "canceled copy completed",
+                )
+                require_unchanged_clipboard(seat, prior)
+                continue
             wait_for(
                 lambda: event(state(), "click", copyToken=token, copyResult="copied"),
                 f"trusted {attempt} click completed its clipboard write",
@@ -277,7 +286,7 @@ def run_case(binary, out, server, mode, text, renderer):
             url = f"http://127.0.0.1:{server.server_port}/web-edit.html?case={mode}"
             try:
                 if mode.startswith("button-"):
-                    check_button_copy(seat, url, text, state)
+                    check_button_copy(seat, mode, url, text, state)
                 else:
                     navigate(seat, url)
                     check_case(seat, mode, text, state)

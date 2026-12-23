@@ -2678,25 +2678,19 @@ fn connect_page_copy(tab: TabId, view: &WebView, events: &UnboundedSender<Event>
     let manager = view
         .user_content_manager()
         .expect("WebView content manager");
-    let prefix = glib::uuid_string_random().to_string();
-    let source = include_str!("../assets/page-copy.js").replace("__BROWSER_COPY_PREFIX__", &prefix);
+    let display = view
+        .wpe_view()
+        .and_then(|view| view.display())
+        .expect("WebView display");
+    let token = glib::uuid_string_random().to_string();
+    let source = include_str!("../assets/page-copy.js").replace("__BROWSER_COPY_TOKEN__", &token);
     let tx = events.clone();
     manager.connect_script_message_received(Some("browserCopy"), move |_, value| {
-        let Some(json) = value.to_json(0) else { return };
-        let Ok(message) = serde_json::from_str::<String>(&json) else {
+        if !value.is_string() || value.to_str() != token {
             return;
-        };
-        let Some(text) = message.strip_prefix(&prefix) else {
-            return;
-        };
-        if !text.is_empty() && !text.contains('\0') {
-            send_event(
-                &tx,
-                Event::PageCopiedText {
-                    tab,
-                    text: text.to_owned(),
-                },
-            );
+        }
+        if let Some(text) = wpe_display::copied_text(&display) {
+            send_event(&tx, Event::PageCopiedText { tab, text });
         }
     });
     if !manager.register_script_message_handler("browserCopy", None) {
