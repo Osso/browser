@@ -10,7 +10,7 @@ use super::window_picker::WindowPicker;
 use super::{Browser, NewWindow, SidebarView, TabState, ViewLifecycle, is_internal_url};
 use crate::browser_app::{self, BrowserWindow, StartWindow};
 use crate::containers::ContainerId;
-use crate::engine::{Command, Event, TabId};
+use crate::engine::{Command, Event, TabId, downloads::Progress};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
 use crate::tabs::{Drop, PanelId, Placement, TabTree};
@@ -211,7 +211,13 @@ impl Browser {
         match event {
             Event::Opened { opener, .. } => self.tabs.contains_key(opener),
             Event::Closed(tab) => self.page.read(cx).has_tab_surface(*tab),
+            // The window that shows the running download also gets its result.
+            Event::Download { id, .. } if self.running_downloads.contains(id) => true,
+            Event::Download { tab, progress, .. } => {
+                *progress == Progress::Running && self.tabs.contains_key(tab)
+            }
             Event::CloseRequested(tab)
+            | Event::BlankTabDownloaded(tab)
             | Event::ControlledViewClosing(tab)
             | Event::Unloaded(tab)
             | Event::CliClicked { tab, .. }

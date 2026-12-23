@@ -1,4 +1,4 @@
-//! Downloads that the page of an Agent tab starts. Other tabs keep WebKit's own handling.
+//! Downloads that a page starts. Agent tabs list them for browser-cli; ordinary tabs report them to the user.
 
 use std::{
     cell::{Cell, RefCell},
@@ -7,8 +7,10 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
+use futures::channel::mpsc::UnboundedSender;
 use glib::object::{Cast as _, ObjectExt as _};
 use serde::Serialize;
 use wpe_webkit::{
@@ -16,13 +18,95 @@ use wpe_webkit::{
     ResponsePolicyDecision, WebView, WebViewExt as _,
 };
 
-use super::failed_requests::public_url;
+use super::{Event, TabId, failed_requests::public_url, send_event, send_page_identity};
 
 const MAX_ROWS: usize = 32;
 /// Leaves room for a number and for WebKit's suffix in a 255-byte file name.
 const MAX_NAME_BYTES: usize = 200;
 /// WebKit writes to this name beside the destination, then renames the file.
 const PARTIAL_SUFFIX: &str = ".wkdownload";
+
+/// IDs stay unique when a tab sleeps, moves or closes during a download.
+static NEXT_REPORT: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Running,
+    Finished,
+    Failed(&'static str),
+}
+
+/// Tells the user about the downloads of an ordinary tab.
+#[derive(Clone)]
+pub(super) struct Reporter {
+    pub(super) tab: TabId,
+    pub(super) events: UnboundedSender<Event>,
+    /// Keeps file names out of the log.
+    pub(super) private: bool,
+}
+
+impl Reporter {
+    fn start(&self, view: &WebView, row: &Row) -> Report {
+        let report = Report {
+            reporter: self.clone(),
+            id: NEXT_REPORT.fetch_add(1, Ordering::Relaxed),
+        };
+        report.send(row);
+        self.report_blank_tab(view);
+        report
+    }
+
+    /// The first load of this tab became the download, so the tab has nothing to show.
+    fn report_blank_tab(&self, view: &WebView) {
+        let committed = view
+            .back_forward_list()
+            .and_then(|list| list.current_item());
+        if committed.is_some() {
+            return;
+        }
+        let reporter = self.clone();
+        // A script can write into a popup that never loaded a document.
+        view.evaluate_javascript(
+            "!document.body?.hasChildNodes()",
+            None,
+            None,
+            gio::Cancellable::NONE,
+            move |blank| match blank {
+                Ok(blank) if blank.to_boolean() => {
+                    send_event(&reporter.events, Event::BlankTabDownloaded(reporter.tab));
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!("inspect tab {} for a download: {error}", reporter.tab),
+            },
+        );
+    }
+}
+
+struct Report {
+    reporter: Reporter,
+    id: u64,
+}
+
+impl Report {
+    fn send(&self, row: &Row) {
+        let progress = match row.state {
+            State::InProgress => Progress::Running,
+            State::Finished => Progress::Finished,
+            State::Failed => Progress::Failed(row.error.unwrap_or("network")),
+        };
+        match progress {
+            Progress::Failed(reason) => log::warn!("download {} failed: {reason}", self.id),
+            _ => log::info!("download {}: {progress:?}", self.id),
+        }
+        let event = Event::Download {
+            tab: self.reporter.tab,
+            id: self.id,
+            name: row.name(),
+            progress,
+        };
+        send_page_identity(&self.reporter.events, event, self.reporter.private);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +124,16 @@ struct Row {
     state: State,
     bytes: u64,
     error: Option<&'static str>,
+}
+
+impl Row {
+    /// The saved name, or the address until WebKit asks for a destination.
+    fn name(&self) -> String {
+        match Path::new(&self.path).file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => self.url.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -73,19 +167,33 @@ pub(super) struct Downloads {
     rows: Rc<Rows>,
     session: NetworkSession,
     started: Option<glib::SignalHandlerId>,
+    listed: bool,
 }
 
 impl Downloads {
-    /// Saves to `directory`; without one, each download fails.
-    pub(super) fn connect(view: &WebView, directory: Option<PathBuf>) -> Option<Self> {
+    /// Saves to `directory`; without one, each download fails. Without a
+    /// `reporter`, browser-cli can list the downloads.
+    pub(super) fn connect(
+        view: &WebView,
+        directory: Option<PathBuf>,
+        reporter: Option<Reporter>,
+    ) -> Option<Self> {
         let session = view.network_session()?;
         let rows = Rc::new(Rows::default());
         let tab_rows = rows.clone();
         let tab_view = view.downgrade();
+        let listed = reporter.is_none();
         let started = session.connect_download_started(move |_, download| {
-            let source = download.web_view();
-            if source.is_some() && source == tab_view.upgrade() {
-                track(download, &tab_rows, directory.clone());
+            let Some(source) = download.web_view() else {
+                return;
+            };
+            if Some(&source) == tab_view.upgrade().as_ref() {
+                let url = download.request().and_then(|request| request.uri());
+                let row = tab_rows.add(url.as_deref().map(listed_url).unwrap_or_default());
+                let report = reporter
+                    .as_ref()
+                    .map(|reporter| reporter.start(&source, &row.borrow()));
+                track(download, row, directory.clone(), report);
             }
         });
         view.connect_decide_policy(|_, decision, _| download_undisplayable(decision));
@@ -93,7 +201,13 @@ impl Downloads {
             rows,
             session,
             started: Some(started),
+            listed,
         })
+    }
+
+    /// The downloads of an ordinary tab belong to the user, not to browser-cli.
+    pub(super) fn is_listed(&self) -> bool {
+        self.listed
     }
 
     pub(super) fn to_json(&self) -> String {
@@ -124,11 +238,15 @@ fn download_undisplayable(decision: &PolicyDecision) -> bool {
 }
 
 /// The signal handlers own the row, so a download can finish after its tab closed.
-fn track(download: &Download, rows: &Rows, directory: Option<PathBuf>) {
-    let url = download.request().and_then(|request| request.uri());
-    let row = rows.add(url.as_deref().map(listed_url).unwrap_or_default());
-
+fn track(
+    download: &Download,
+    row: Rc<RefCell<Row>>,
+    directory: Option<PathBuf>,
+    report: Option<Report>,
+) {
+    let report = Rc::new(report);
     let target = row.clone();
+    let named = report.clone();
     download.connect_decide_destination(move |download, suggested| {
         let reserved = directory
             .as_deref()
@@ -145,6 +263,9 @@ fn track(download: &Download, rows: &Rows, directory: Option<PathBuf>) {
                 download.set_allow_overwrite(true);
                 download.set_destination(&path);
                 target.borrow_mut().path = path;
+                if let Some(report) = &*named {
+                    report.send(&target.borrow());
+                }
             }
             Err(error) => {
                 target.borrow_mut().error = Some(error);
@@ -167,21 +288,27 @@ fn track(download: &Download, rows: &Rows, directory: Option<PathBuf>) {
     // WebKit also emits `finished` after `failed`.
     download.connect_finished(move |download| {
         let mut row = row.borrow_mut();
-        if row.state != State::InProgress {
-            return;
+        if row.state == State::InProgress {
+            settle(download, &mut row);
         }
-        match complete_size(download, &row.path) {
-            Ok(bytes) => {
-                row.state = State::Finished;
-                row.bytes = bytes;
-            }
-            Err(error) => {
-                row.state = State::Failed;
-                row.error = Some(error);
-                remove_incomplete(&row.path);
-            }
+        if let Some(report) = &*report {
+            report.send(&row);
         }
     });
+}
+
+fn settle(download: &Download, row: &mut Row) {
+    match complete_size(download, &row.path) {
+        Ok(bytes) => {
+            row.state = State::Finished;
+            row.bytes = bytes;
+        }
+        Err(error) => {
+            row.state = State::Failed;
+            row.error = Some(error);
+            remove_incomplete(&row.path);
+        }
+    }
 }
 
 /// WebKit reports success when the server closes the connection too early, so
@@ -425,7 +552,7 @@ pub(super) mod tests {
         let directory = empty_directory("downloads-fixture");
         let origin = serve();
         let view = fixture_view();
-        let downloads = Downloads::connect(&view, Some(directory.clone())).unwrap();
+        let downloads = Downloads::connect(&view, Some(directory.clone()), None).unwrap();
         wait_for_load(&view, || {
             view.load_html("<title>Downloads</title>", Some(&origin))
         })
@@ -488,7 +615,7 @@ pub(super) mod tests {
         fs::remove_dir_all(&directory).unwrap();
 
         let unconfigured = fixture_view();
-        let downloads = Downloads::connect(&unconfigured, None).unwrap();
+        let downloads = Downloads::connect(&unconfigured, None, None).unwrap();
         wait_for_load(&unconfigured, || {
             unconfigured.load_uri(&format!("{origin}/file"))
         })

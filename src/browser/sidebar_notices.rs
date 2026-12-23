@@ -15,7 +15,7 @@ use super::style::{self, scaled_px};
 #[cfg(feature = "bookmarks")]
 use crate::bookmarks::DeletedBookmarks;
 use crate::browser::controls::sidebar_palette;
-use crate::engine::{Command, TabId};
+use crate::engine::{Command, TabId, downloads::Progress};
 
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(5555);
 const INDETERMINATE_MARKER_WIDTH: f32 = 0.28;
@@ -42,11 +42,20 @@ enum NoticeAction {
     Select(TabId),
     CancelFaviconClear(Arc<AtomicBool>),
     StopReload,
+    Download(u64, Progress),
 }
 
 impl NoticeAction {
     fn in_progress(&self) -> bool {
-        matches!(self, Self::CancelFaviconClear(_) | Self::StopReload)
+        matches!(
+            self,
+            Self::CancelFaviconClear(_) | Self::StopReload | Self::Download(_, Progress::Running)
+        )
+    }
+
+    /// A failed download stays until the user dismisses it.
+    fn expires(&self) -> bool {
+        !self.in_progress() && !matches!(self, Self::Download(_, Progress::Failed(_)))
     }
 }
 
@@ -165,6 +174,47 @@ impl Browser {
         }
     }
 
+    pub(super) fn show_download_notice(
+        &mut self,
+        id: u64,
+        name: String,
+        progress: Progress,
+        cx: &mut Context<Self>,
+    ) {
+        let title = match progress {
+            Progress::Running => "Downloading".into(),
+            Progress::Finished => "Download finished".into(),
+            Progress::Failed(reason) => format!("Download failed: {reason}"),
+        };
+        self.enqueue_sidebar_notice(title, name, NoticeAction::Download(id, progress), cx);
+    }
+
+    pub(super) fn replace_download_notice(
+        &mut self,
+        id: u64,
+        name: String,
+        progress: Progress,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(running) = self.download_notice(id).map(|notice| notice.id) {
+            self.dismiss_sidebar_notice(running, cx);
+        }
+        self.show_download_notice(id, name, progress, cx);
+    }
+
+    pub(super) fn rename_download_notice(&mut self, id: u64, name: String, cx: &mut Context<Self>) {
+        if let Some(notice) = self.download_notice(id) {
+            notice.detail = name;
+            cx.notify();
+        }
+    }
+
+    fn download_notice(&mut self, id: u64) -> Option<&mut Notice> {
+        self.sidebar_notices.items.iter_mut().find(
+            |notice| matches!(notice.action, NoticeAction::Download(download, _) if download == id),
+        )
+    }
+
     fn enqueue_sidebar_notice(
         &mut self,
         title: String,
@@ -173,7 +223,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> usize {
         let id = self.sidebar_notices.next_id;
-        let timed = !action.in_progress();
+        let timed = action.expires();
         self.sidebar_notices.next_id += 1;
         self.sidebar_notices.items.push(Notice {
             id,
@@ -217,7 +267,7 @@ impl Browser {
             .sidebar_notices
             .items
             .iter()
-            .filter(|notice| !notice.action.in_progress())
+            .filter(|notice| notice.action.expires())
         {
             self.schedule_sidebar_notice_expiry(notice.id, cx);
         }
@@ -257,6 +307,7 @@ impl Browser {
             NoticeAction::Select(_) => (),
             NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
             NoticeAction::StopReload => self.stop_queued_reloads(),
+            NoticeAction::Download(..) => (),
         }
         cx.notify();
     }
@@ -282,6 +333,21 @@ impl Browser {
                         .map(|notice| self.render_sidebar_notice(notice, cx)),
                 ),
         )
+    }
+
+    /// Download notices above the page, for a window without its sidebar.
+    pub(super) fn render_download_notices(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let cards = self
+            .sidebar_notices
+            .items
+            .iter()
+            .filter(|notice| matches!(notice.action, NoticeAction::Download(..)))
+            .map(|notice| self.render_sidebar_notice(notice, cx))
+            .collect::<Vec<_>>();
+        (!cards.is_empty()).then(|| v_flex().p(scaled_px(5.)).gap(scaled_px(4.)).children(cards))
     }
 
     fn render_sidebar_notice(&self, notice: &Notice, cx: &mut Context<Self>) -> AnyElement {
@@ -341,6 +407,7 @@ impl Browser {
             NoticeAction::Select(_) => None,
             NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
             NoticeAction::StopReload => Some("Stop"),
+            NoticeAction::Download(..) => None,
         };
         h_flex()
             .justify_end()
@@ -406,7 +473,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
-    use super::{NoticeAction, close_notice_details};
+    use super::{NoticeAction, Progress, close_notice_details};
 
     #[test]
     fn running_operation_notices_do_not_expire() {
@@ -416,6 +483,17 @@ mod tests {
 
         assert!(!NoticeAction::Restore(vec![8, 13]).in_progress());
         assert!(!NoticeAction::Select(21).in_progress());
+    }
+
+    #[test]
+    fn only_a_finished_download_notice_expires() {
+        for (progress, expires) in [
+            (Progress::Running, false),
+            (Progress::Finished, true),
+            (Progress::Failed("network"), false),
+        ] {
+            assert_eq!(NoticeAction::Download(1, progress).expires(), expires);
+        }
     }
 
     #[test]

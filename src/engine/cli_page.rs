@@ -124,7 +124,7 @@ impl EngineState {
             return;
         }
         if let SharedCommand::Downloads = command {
-            let downloads = entry.downloads.as_ref();
+            let downloads = entry.downloads.as_ref().filter(|list| list.is_listed());
             let _ = reply.send(
                 downloads
                     .map(Downloads::to_json)

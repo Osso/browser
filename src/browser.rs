@@ -30,6 +30,7 @@ mod commands;
 mod config_page;
 mod controls;
 mod copy_tabs;
+mod downloads;
 mod history_actions;
 #[cfg(feature = "history")]
 mod history_panel;
@@ -320,6 +321,7 @@ pub struct Browser {
     tab_hover: tab_preview::TabHover,
     tab_badges: tab_adornments::BadgeRules,
     sidebar_notices: sidebar_notices::SidebarNotices,
+    running_downloads: HashSet<u64>,
     prefs: Rc<RefCell<Prefs>>,
     #[cfg(feature = "history")]
     history: Rc<RefCell<History>>,
@@ -420,6 +422,7 @@ impl Browser {
             tab_hover: tab_preview::TabHover::default(),
             tab_badges,
             sidebar_notices: sidebar_notices::SidebarNotices::default(),
+            running_downloads: HashSet::new(),
             prefs,
             #[cfg(feature = "history")]
             history,
@@ -560,6 +563,10 @@ impl Browser {
                 self.route_tab_to_panel(tab, window, cx);
             }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
+            Event::Download {
+                id, name, progress, ..
+            } => self.update_download(id, name, progress, cx),
+            Event::BlankTabDownloaded(tab) => self.close_download_tab(tab, window, cx),
             Event::ControlledViewClosing(tab) => self.retire_controlled_tab(tab, window, cx),
             Event::Navigation {
                 tab,
@@ -1683,6 +1690,9 @@ impl Browser {
             .h_full()
             .min_w_0()
             .child(self.toolbar.clone())
+            .when(!self.commands.sidebar_open, |this| {
+                this.children(self.render_download_notices(cx))
+            })
             .when(self.private, |this| {
                 this.child(private_windows::private_badge())
             })

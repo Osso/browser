@@ -28,7 +28,7 @@ use wpe_webkit::{
 pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod cosmetic;
-mod downloads;
+pub(crate) mod downloads;
 mod failed_requests;
 mod file_chooser;
 mod host_root;
@@ -299,6 +299,15 @@ pub enum Event {
         container: Option<ContainerId>,
     },
     CloseRequested(TabId),
+    /// A download of an ordinary tab. It can outlive the tab.
+    Download {
+        tab: TabId,
+        id: u64,
+        name: String,
+        progress: downloads::Progress,
+    },
+    /// The first load of the tab became a download, so the tab has no page.
+    BlankTabDownloaded(TabId),
     ControlledViewClosing(TabId),
     SessionHistory {
         tab: TabId,
@@ -2641,9 +2650,15 @@ impl OpenHooks {
         if cli_driven {
             shared_view::install_runtime(&web_view);
         }
-        let downloads = cli_driven
+        let reports_downloads = !agent && !self.automation;
+        let reporter = reports_downloads.then(|| downloads::Reporter {
+            tab,
+            events: self.events.clone(),
+            private: self.ephemeral(),
+        });
+        let downloads = (cli_driven || reports_downloads)
             .then(|| glib::user_special_dir(glib::UserDirectory::Downloads))
-            .and_then(|directory| downloads::Downloads::connect(&web_view, directory));
+            .and_then(|directory| downloads::Downloads::connect(&web_view, directory, reporter));
         // Only tabs created by a signed CLI session can receive Agent replies.
         let dialogs = if agent {
             None
