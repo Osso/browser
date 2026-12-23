@@ -40,6 +40,8 @@ from enpass_check import (
 from layout import (
     ADDRESS_RIGHT,
     PAGE_MIDDLE,
+    PAGE_X,
+    PAGE_Y,
     ROOT,
     STAR_SIZE,
     STAR_X,
@@ -362,12 +364,16 @@ def check_fade_in(seat):
             + """<style>
                 @keyframes rise { 0% { opacity: 0 } }
                 label { animation: rise 0.42s 0.28s both }
+                input { position: fixed; box-sizing: border-box;
+                    left: 100px; top: 240px; width: 300px; height: 40px }
             </style>"""
         )
         with serve_fixtures(page.parent) as server:
             navigate(seat, f"http://localhost:{server.server_address[1]}/{page.name}")
-            image = wait_text(seat, "fade-in", "Email")
-            x, y = inline_key_center(inline_field_bounds(seat, image, "Email"))
+            wait_text(seat, "fade-in", "Waiting for credentials")
+            # The focus ring hides the label from OCR, so the field has a fixed place.
+            left, top = PAGE_X + 100, PAGE_Y + 240
+            x, y = inline_key_center((left, top, left + 300, top + 40))
             wait_inline_key(seat, "fade-in", "Email", x, y)
 
 
