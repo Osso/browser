@@ -361,6 +361,7 @@ def check_fade_in(seat):
             (FIXTURES / "logins-username.html")
             .read_text()
             .replace("<input", "<input autofocus")
+            .replace("Username login step", "Fade-in login step")
             + """<style>
                 @keyframes rise { 0% { opacity: 0 } }
                 label { animation: rise 0.42s 0.28s both }
@@ -370,7 +371,7 @@ def check_fade_in(seat):
         )
         with serve_fixtures(page.parent) as server:
             navigate(seat, f"http://localhost:{server.server_address[1]}/{page.name}")
-            wait_text(seat, "fade-in", "Waiting for credentials")
+            wait_text(seat, "fade-in", "Fade-in login step")
             # The focus ring hides the label from OCR, so the field has a fixed place.
             left, top = PAGE_X + 100, PAGE_Y + 240
             x, y = inline_key_center((left, top, left + 300, top + 40))
