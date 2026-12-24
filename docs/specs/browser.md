@@ -170,8 +170,8 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 - [x] When a page in a desktop tab, normal or private, asks for the microphone, the camera or both, a bar above the page names the site of the tab and the devices, with **Block** and **Allow**. The bar does not take the keyboard focus. The page gets nothing until the user selects **Allow** (`media_permission_check.py`).
 - [x] **Block** refuses the request. So does leaving the page, closing the tab or putting it to sleep without an answer.
 - [x] A request in a background tab waits there until the user opens that tab.
-- [ ] The answer holds until the page is loaded again. Browser does not store it.
-- [ ] After **Allow**, a page can hold an audio and video call (WebRTC).
+- [x] The answer holds until the page is loaded again. Browser does not store it.
+- [x] After **Allow**, a page can hold an audio and video call (WebRTC).
 - [x] Requests to share the screen are refused. Agent tabs refuse all these requests.
 
 ### File attachment

@@ -26,6 +26,8 @@ COMMON = {
 HALCYON = {
     "halcyon/lib/libWPEWebKit-2.0.so.1": 0o644,
     "halcyon/lib/libwpe_webgpu_native.so": 0o644,
+    "halcyon/lib/librice-io.so.0": 0o644,
+    "halcyon/lib/librice-proto.so.0": 0o644,
     "halcyon/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so": 0o644,
     "halcyon/libexec/wpe-webkit-2.0/WPEWebProcess": 0o755,
     "halcyon/libexec/wpe-webkit-2.0/WPENetworkProcess": 0o755,
