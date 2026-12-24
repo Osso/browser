@@ -9,7 +9,7 @@ use std::{
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, UnixFDList};
+use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, UnixFDList};
 use glib::object::ObjectType as _;
 use glib::translate::{FromGlibPtrFull as _, from_glib_full};
 use glib::variant::{Handle, ToVariant as _};
@@ -103,32 +103,9 @@ async fn request(
     let sender = bus.unique_name().unwrap_or_default();
     let sender = sender.trim_start_matches(':').replace('.', "_");
     let path = format!("{PORTAL_PATH}/request/{sender}/{token}");
-    // The answer can arrive before the reply to the call.
-    let (answered, mut answer) = mpsc::unbounded();
-    let _response = bus.subscribe_to_signal(
-        Some(PORTAL),
-        Some(REQUEST),
-        Some("Response"),
-        Some(&path),
-        None,
-        DBusSignalFlags::NONE,
-        move |signal| drop(answered.unbounded_send(signal.parameters.clone())),
-    );
-    let (stopped, mut portal_stopped) = mpsc::unbounded();
-    let _owner = bus.subscribe_to_signal(
-        Some("org.freedesktop.DBus"),
-        Some("org.freedesktop.DBus"),
-        Some("NameOwnerChanged"),
-        None,
-        Some(PORTAL),
-        DBusSignalFlags::NONE,
-        move |signal| {
-            let owner = signal.parameters.get::<(String, String, String)>();
-            if owner.is_some_and(|(_, old, _)| !old.is_empty()) {
-                drop(stopped.unbounded_send(()));
-            }
-        },
-    );
+    // Before the call, because the answer can arrive before the reply.
+    let (_response, mut answer) = responses(bus, &path);
+    let (_owner, mut portal_stopped) = portal_stops(bus);
     let options = VariantDict::new(None);
     options.insert("handle_token", &token);
     bus.call_with_unix_fd_list_future(
@@ -155,6 +132,44 @@ async fn request(
         Some(_) => Err("no printer is available".into()),
         None => Err("the print dialog stopped".into()),
     }
+}
+
+/// The answers to one request, while the subscription lives.
+fn responses(
+    bus: &DBusConnection,
+    path: &str,
+) -> (SignalSubscription, mpsc::UnboundedReceiver<Variant>) {
+    let (answered, answers) = mpsc::unbounded();
+    let subscription = bus.subscribe_to_signal(
+        Some(PORTAL),
+        Some(REQUEST),
+        Some("Response"),
+        Some(path),
+        None,
+        DBusSignalFlags::NONE,
+        move |signal| drop(answered.unbounded_send(signal.parameters.clone())),
+    );
+    (subscription, answers)
+}
+
+/// Tells when the portal leaves the bus, because its open requests get no answer then.
+fn portal_stops(bus: &DBusConnection) -> (SignalSubscription, mpsc::UnboundedReceiver<()>) {
+    let (stopped, stops) = mpsc::unbounded();
+    let subscription = bus.subscribe_to_signal(
+        Some("org.freedesktop.DBus"),
+        Some("org.freedesktop.DBus"),
+        Some("NameOwnerChanged"),
+        None,
+        Some(PORTAL),
+        DBusSignalFlags::NONE,
+        move |signal| {
+            let owner = signal.parameters.get::<(String, String, String)>();
+            if owner.is_some_and(|(_, old, _)| !old.is_empty()) {
+                drop(stopped.unbounded_send(()));
+            }
+        },
+    );
+    (subscription, stops)
 }
 
 /// An unnamed file, so that no copy of the page stays on the disk.
