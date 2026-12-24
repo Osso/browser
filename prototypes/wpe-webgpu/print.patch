@@ -1,9 +1,18 @@
 --- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
-@@ -332,6 +332,15 @@
+@@ -24,6 +24,7 @@
+ #include "DrawingAreaProxy.h"
+ #include "GeolocationPermissionRequestProxy.h"
+ #include "NotificationPermissionRequest.h"
++#include "WebFrameProxy.h"
+ #include "WebKitDeviceInfoPermissionRequestPrivate.h"
+ #include "WebKitFileChooserRequestPrivate.h"
+ #include "WebKitGeolocationPermissionRequestPrivate.h"
+@@ -331,6 +332,15 @@
+         completionHandler();
      }
  #endif
- 
++
 +#if PLATFORM(WPE)
 +    void printFrame(WebPageProxy&, WebFrameProxy& frame, const WebCore::FloatSize&, CompletionHandler<void()>&& completionHandler) final
 +    {
@@ -12,10 +21,9 @@
 +        completionHandler();
 +    }
 +#endif
-+
+ 
      bool canRunModal() const final { return true; }
  
-     void runModal(WebPageProxy&) final
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -33,6 +33,7 @@
