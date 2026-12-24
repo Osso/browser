@@ -8,7 +8,7 @@
 //! neither side polls the other.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -17,6 +17,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
+use glib::subclass::SignalId;
 use gpui_kit::{Bounds, CursorStyle, Pixels, WindowAppearance, WindowId, point, px};
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
@@ -37,6 +38,7 @@ mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
 pub use page_context_menu::PageContextMenuRow;
+mod print;
 pub(crate) mod script_dialog;
 mod session_history;
 mod sessions;
@@ -139,6 +141,7 @@ pub enum Command {
     Forward(TabId),
     Reload(TabId),
     ReloadBypassCache(TabId),
+    Print(TabId),
     Zoom(TabId, f64),
     TrustRejectedCertificate {
         tab: TabId,
@@ -308,6 +311,12 @@ pub enum Event {
     },
     /// The first load of the tab became a download, so the tab has no page.
     BlankTabDownloaded(TabId),
+    /// The page called `window.print()`.
+    PrintRequested(TabId),
+    PrintFailed {
+        tab: TabId,
+        reason: String,
+    },
     ControlledViewClosing(TabId),
     SessionHistory {
         tab: TabId,
@@ -1718,6 +1727,8 @@ struct EngineState {
     automation: bool,
     automation_opener: Rc<std::cell::Cell<Option<TabId>>>,
     automation_waiting: Rc<RefCell<Vec<TabId>>>,
+    /// Tabs with an open print dialog, or a page that is being drawn.
+    printing: Rc<RefCell<HashSet<TabId>>>,
     paste_clipboard: Option<wpe_display::PasteClipboard>,
     copy_clipboard: Option<wpe_display::CopyClipboard>,
 }
@@ -1901,6 +1912,7 @@ impl EngineState {
             automation,
             automation_opener,
             automation_waiting,
+            printing: Rc::default(),
             paste_clipboard: None,
             copy_clipboard: None,
         };
@@ -2058,6 +2070,7 @@ impl EngineState {
             Command::ReloadBypassCache(tab) => {
                 self.with_tab(tab, |t| t.web_view.reload_bypass_cache())
             }
+            Command::Print(tab) => self.print(tab),
             Command::Zoom(tab, factor) => self.with_tab(tab, |t| {
                 if let Err(error) = t.zoom.adjust(&t.web_view, factor) {
                     log::error!("Save site zoom: {error:#}");
@@ -2354,6 +2367,24 @@ impl EngineState {
             }
             None => {}
         }
+    }
+
+    /// A tab has only one print dialog at a time.
+    fn print(&self, tab: TabId) {
+        self.with_tab(tab, |t| {
+            if !self.printing.borrow_mut().insert(tab) {
+                return;
+            }
+            let (printing, events) = (self.printing.clone(), self.events.clone());
+            let page = print::print_page(t.web_view.clone());
+            glib::MainContext::ref_thread_default().spawn_local(async move {
+                if let Err(reason) = page.await {
+                    log::warn!("print tab {tab}: {reason}");
+                    send_event(&events, Event::PrintFailed { tab, reason });
+                }
+                printing.borrow_mut().remove(&tab);
+            });
+        });
     }
 
     fn with_tab(&self, tab: TabId, f: impl FnOnce(&EngineTab)) {
@@ -2739,6 +2770,7 @@ fn connect_signals(
     });
     if crate::APP_ID == "browser" && !hooks.automation {
         connect_page_copy(tab, web_view, events);
+        connect_print_request(tab, web_view, events);
     }
     connect_navigation_signals(tab, web_view, events, private);
     if !private {
@@ -2769,6 +2801,19 @@ fn connect_signals(
             send_event(&tx, Event::CloseRequested(tab));
         }
     })
+}
+
+/// Only the patched engine has this signal (`prototypes/wpe-webgpu/print.patch`).
+fn connect_print_request(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    const SIGNAL: &str = "print-requested";
+    if SignalId::lookup(SIGNAL, web_view.type_()).is_none() {
+        return;
+    }
+    let events = events.clone();
+    web_view.connect_local(SIGNAL, false, move |_| {
+        send_event(&events, Event::PrintRequested(tab));
+        None
+    });
 }
 
 fn connect_navigation_signals(

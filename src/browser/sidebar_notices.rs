@@ -43,6 +43,7 @@ enum NoticeAction {
     CancelFaviconClear(Arc<AtomicBool>),
     StopReload,
     Download(u64, Progress),
+    PrintFailed,
 }
 
 impl NoticeAction {
@@ -53,9 +54,16 @@ impl NoticeAction {
         )
     }
 
-    /// A failed download stays until the user dismisses it.
+    fn failed(&self) -> bool {
+        matches!(
+            self,
+            Self::Download(_, Progress::Failed(_)) | Self::PrintFailed
+        )
+    }
+
+    /// A failure stays until the user dismisses it.
     fn expires(&self) -> bool {
-        !self.in_progress() && !matches!(self, Self::Download(_, Progress::Failed(_)))
+        !self.in_progress() && !self.failed()
     }
 }
 
@@ -195,6 +203,15 @@ impl Browser {
         );
     }
 
+    pub(super) fn show_print_failure(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.enqueue_sidebar_notice(
+            "Printing failed".into(),
+            reason,
+            NoticeAction::PrintFailed,
+            cx,
+        );
+    }
+
     pub(super) fn replace_download_notice(
         &mut self,
         id: u64,
@@ -313,7 +330,7 @@ impl Browser {
             NoticeAction::Select(_) => (),
             NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
             NoticeAction::StopReload => self.stop_queued_reloads(),
-            NoticeAction::Download(..) => (),
+            NoticeAction::Download(..) | NoticeAction::PrintFailed => (),
         }
         cx.notify();
     }
@@ -341,16 +358,18 @@ impl Browser {
         )
     }
 
-    /// Download notices above the page, for a window without its sidebar.
-    pub(super) fn render_download_notices(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    /// Download and print notices above the page, for a window without its sidebar.
+    pub(super) fn render_page_notices(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let cards = self
             .sidebar_notices
             .items
             .iter()
-            .filter(|notice| matches!(notice.action, NoticeAction::Download(..)))
+            .filter(|notice| {
+                matches!(
+                    notice.action,
+                    NoticeAction::Download(..) | NoticeAction::PrintFailed
+                )
+            })
             .map(|notice| self.render_sidebar_notice(notice, cx))
             .collect::<Vec<_>>();
         (!cards.is_empty()).then(|| v_flex().p(scaled_px(5.)).gap(scaled_px(4.)).children(cards))
@@ -372,10 +391,7 @@ impl Browser {
     fn sidebar_notice_card(&self, notice: &Notice, cx: &mut Context<Self>) -> Stateful<Div> {
         let appearance = &self.sidebar_appearance;
         let id = notice.id;
-        let failed = matches!(
-            notice.action,
-            NoticeAction::Download(_, Progress::Failed(_))
-        );
+        let failed = notice.action.failed();
         v_flex()
             .id(("sidebar-notice", id))
             .occlude()
@@ -418,7 +434,7 @@ impl Browser {
             NoticeAction::Select(_) => None,
             NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
             NoticeAction::StopReload => Some("Stop"),
-            NoticeAction::Download(..) => None,
+            NoticeAction::Download(..) | NoticeAction::PrintFailed => None,
         };
         h_flex()
             .justify_end()

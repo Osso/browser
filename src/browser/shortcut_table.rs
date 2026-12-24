@@ -56,6 +56,7 @@ fn table() -> Vec<Shortcut> {
             ("forward", ["alt-right"], "Forward", GoForward),
             ("reload", ["f5", "ctrl-r"], "Reload", Reload),
             ("reload_bypass_cache", ["ctrl-shift-r", "ctrl-f5"], "Reload without the cache", ReloadBypassCache),
+            ("print_page", ["ctrl-p"], "Print", PrintPage),
             ("zoom_in", ["ctrl-+", "ctrl-="], "Zoom in", ZoomIn),
             ("zoom_out", ["ctrl--"], "Zoom out", ZoomOut),
         ],

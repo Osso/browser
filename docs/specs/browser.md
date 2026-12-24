@@ -157,6 +157,14 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 - [ ] `finished` means that the complete file is at `path`, and `bytes` is its size. A file shorter than the announced `Content-Length` is a failure; for a compressed or chunked response, Browser relies on WebKit to report an early end. After a failure, remove the incomplete file; `error` is a fixed text without page data.
 - [ ] Each row has `url` without credentials, query or fragment; `method` (empty if unknown); nullable `status`; and `error` (`null`, `network` or `tls`). Do not include headers or bodies. `[]` means no failures have been recorded for this navigation. An invalid or inaccessible tab returns an error instead.
 
+### Printing
+
+- [ ] `Ctrl+P` in a desktop window, normal or private, opens the desktop's print dialog for the active page, also when the page has the keyboard focus. The shortcut can be changed.
+- [ ] The printed document has all pages of the main frame, laid out for the paper and orientation chosen in the dialog, with selectable text. Margins are at least 10 mm, unless the page sets its own with `@page`.
+- [ ] `window.print()` in the main frame of the active tab does the same. It has no effect in a background tab, in a subframe, or in an Agent tab.
+- [ ] A tab has only one print dialog at a time.
+- [ ] Canceling prints nothing and shows nothing. If printing fails, a sidebar notice gives the reason and stays until dismissed. Without the sidebar, the notice is above the page.
+
 ### File attachment
 
 - [x] `attach` takes a tab ID, browser `instance` and a JSON string argument `{"target":"#file","files":["/absolute/path"]}`. The signed capability authorizes these exact paths; no person selects or confirms files. Browser reads each path with its own filesystem access and follows symbolic links. Accept 1 to 16 regular files with at most 16 MiB in total, read within five seconds. Use each path's base name as the file name. Errors are `file path must be absolute`, `file unavailable`, `too many files`, `files exceed size limit` and `file count does not match field` (`upload.rs` tests).
@@ -758,6 +766,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - `src/shared_tab.rs` and `src/shared_cli_peer.rs` — socket commands, caller checks and capability discovery.
 - `src/engine/failed_requests.rs` — per-navigation resource failure records.
+- `src/engine/print.rs` — the print portal and the PDF of a page. The [engine patch](../wiki/systems/engine.md#printing) draws it.
 - `src/engine/downloads.rs`, `src/browser/downloads.rs` — downloads, and their notices for ordinary tabs.
 - `src/engine.rs`, `src/engine/shared_view.rs` and `assets/runtime_capture.js` — capture installation, runtime reads and bounded document records.
 - `src/shared_tab/capability.rs` and `src/shared_tab/pin.rs` — per-request Pi capability verification and the pinned server key.
@@ -914,6 +923,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Download management: no list, pause, resume or cancel for ordinary tabs. Quitting during a download leaves an incomplete `.wkdownload` file.
 - Displaying PDFs in the browser: they are saved instead.
+- Print preview.
 - Cross-profile transfer is out of scope. Native text and URL drops are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces

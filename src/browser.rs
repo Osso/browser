@@ -127,6 +127,7 @@ actions!(
         GoForward,
         Reload,
         ReloadBypassCache,
+        PrintPage,
         ZoomIn,
         ZoomOut,
         CopyTabUrl,
@@ -567,6 +568,12 @@ impl Browser {
                 id, name, progress, ..
             } => self.update_download(id, name, progress, cx),
             Event::BlankTabDownloaded(tab) => self.close_download_tab(tab, window, cx),
+            // A page in the background must not open a dialog.
+            Event::PrintRequested(tab) if tab == self.active => {
+                self.engine.send(Command::Print(tab));
+            }
+            Event::PrintRequested(_) => {}
+            Event::PrintFailed { reason, .. } => self.show_print_failure(reason, cx),
             Event::ControlledViewClosing(tab) => self.retire_controlled_tab(tab, window, cx),
             Event::Navigation {
                 tab,
@@ -1610,6 +1617,9 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &ReloadBypassCache, _, _| {
                 this.engine.send(Command::ReloadBypassCache(this.active));
             }))
+            .on_action(cx.listener(|this, _: &PrintPage, _, _| {
+                this.engine.send(Command::Print(this.active));
+            }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, _| {
                 this.engine.send(Command::Zoom(this.active, 1.2))
             }))
@@ -1691,7 +1701,7 @@ impl Browser {
             .min_w_0()
             .child(self.toolbar.clone())
             .when(!self.commands.sidebar_open, |this| {
-                this.children(self.render_download_notices(cx))
+                this.children(self.render_page_notices(cx))
             })
             .when(self.private, |this| {
                 this.child(private_windows::private_badge())

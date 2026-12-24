@@ -218,6 +218,8 @@ impl Browser {
             }
             Event::CloseRequested(tab)
             | Event::BlankTabDownloaded(tab)
+            | Event::PrintRequested(tab)
+            | Event::PrintFailed { tab, .. }
             | Event::ControlledViewClosing(tab)
             | Event::Unloaded(tab)
             | Event::CliClicked { tab, .. }
