@@ -63,6 +63,7 @@ PAGES = {
     "/microphone": "ask({audio: true})",
     "/camera": "ask({video: true})",
     "/both": "ask({audio: true, video: true})",
+    "/twice": "ask({audio: true}).then(() => ask({audio: true}))",
     "/later": "setTimeout(() => ask({audio: true}), 4000)",
     "/screen": "onclick = () => navigator.mediaDevices.getDisplayMedia({video: true})"
     ".then(() => report({shared: true}), e => report({error: e.name}))",
@@ -164,6 +165,16 @@ def block(probe):
     assert probe.wait_result() == {"error": "NotAllowedError"}, Handler.reports
 
 
+def until_reload(probe):
+    probe.open("/twice")
+    probe.wait_question("microphone")
+    probe.answer("Allow")
+    wait_for(lambda: len(probe.results()) == 2, "the second request needs no answer")
+    assert all(result["tracks"] == ["audio:live"] for result in probe.results()), Handler.reports
+    probe.seat.key("r", ("ctrl",))
+    probe.wait_question("microphone")
+
+
 def navigation(probe):
     probe.open("/camera")
     probe.wait_question("camera")
@@ -211,6 +222,7 @@ CASES = {
     "allow-camera": allow_camera,
     "allow-both": allow_both,
     "block": block,
+    "until-reload": until_reload,
     "navigation": navigation,
     "background-tab": background_tab,
     "private-window": private_window,
