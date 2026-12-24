@@ -167,7 +167,7 @@ class Probe:
         assert len(pages) > 2 and all("Line" in page for page in pages), pages
         assert "Only on paper" in pages[0] and "button" not in pages[0], pages[0]
         images = output("pdfimages", "-list", str(self.out / "printed.pdf"))
-        assert "jpeg" in images, images
+        assert re.search(r"image +96 +96 ", images), images
         return pages
 
 
