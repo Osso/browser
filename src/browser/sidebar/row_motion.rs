@@ -115,14 +115,13 @@ impl RowMotion {
         !self.opened.is_empty() || !self.closed.is_empty()
     }
 
-    /// How far a motion is, from 0 to 1, slowing down towards its end.
+    /// How far a motion is, from 0 to 1.
     fn progress(&self, started: Instant) -> f32 {
         let Some(now) = self.now else {
             return 1.;
         };
         let elapsed = now.duration_since(started).as_secs_f32();
-        let left = 1. - (elapsed / self.duration.as_secs_f32()).min(1.);
-        1. - left.powi(3)
+        ease_in_out((elapsed / self.duration.as_secs_f32()).min(1.))
     }
 
     /// The part of its height an opened row has, while it grows.
@@ -207,28 +206,31 @@ impl Browser {
         let body = div()
             .relative()
             .w_full()
+            .pb(scaled_px(appearance.row_gap()))
             .child(favicon)
             .child(self.render_tab_title(row.id, Some(&row.tab), false));
-        self.moving_row(part)
+        self.moving_row(part, body)
             .pl(scaled_px(row.level as f32 * style::INDENT))
-            .child(body)
     }
 
     /// Clips and fades an opened row while it grows.
     pub(super) fn grow_opened_row(&self, id: TabId, row: Div) -> Div {
         match self.row_motion.opened_part(id) {
-            Some(part) => self.moving_row(part).child(row),
+            Some(part) => self.moving_row(part, row),
             None => row,
         }
     }
 
-    fn moving_row(&self, part: f32) -> Div {
+    /// Shows the upper part of a row. The negative margin keeps the row's own
+    /// height, which GPUI rounds, so the rows below do not jump at full height.
+    fn moving_row(&self, part: f32, row: Div) -> Div {
+        let hidden = self.sidebar_appearance.row_pitch() * (1. - part);
         div()
             .w_full()
             .flex_none()
-            .h(scaled_px(self.sidebar_appearance.row_pitch() * part))
             .overflow_hidden()
             .opacity(part)
+            .child(row.mb(scaled_px(-hidden)))
     }
 }
 
@@ -290,7 +292,7 @@ mod tests {
         assert_eq!(fixture.motion.opened_part(3), Some(0.));
         assert_eq!(fixture.motion.extra_rows(), -1.);
         fixture.draw(0, &[1, 3, 2], 60);
-        assert_eq!(fixture.motion.opened_part(3), Some(0.875));
+        assert_eq!(fixture.motion.opened_part(3), Some(0.5));
         fixture.draw(0, &[1, 3, 2], 110);
         assert!(!fixture.motion.is_moving());
         assert_eq!(fixture.motion.extra_rows(), 0.);
@@ -306,7 +308,7 @@ mod tests {
         fixture.close(3);
         fixture.draw(0, &[1], 60);
         assert_eq!(fixture.closed_above(), [None, None]);
-        assert_eq!(fixture.motion.extra_rows(), 1.125);
+        assert_eq!(fixture.motion.extra_rows(), 1.5);
         fixture.draw(0, &[1], 170);
         assert!(!fixture.motion.is_moving());
     }
