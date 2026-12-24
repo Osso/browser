@@ -394,6 +394,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
 - [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control and active highlight
+- [x] When a tab opens, its row grows and fades in. When a tab closes, its row shrinks and fades out. The rows below and the new-tab button move with it, also in a scrolled list. Folding, moving tabs and switching panels stay instant. `sidebar.animations` turns the motion off and `sidebar.animation_speed` sets its time: 120, 160 or 200 ms (`row_motion_check.py`; `sidebar/row_motion.rs` unit tests).
 - [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
 - [x] Middle-click closes a row; the close button appears on hover and closes a row (`smoke.py`: "middle-click closes a tab"; `sidebar_check.py`: `close_button`, `close_parents`)
 - [x] Drag a tree tab into the pinned grid above the tree; its favicon tile selects the page (`sidebar_check.py`: `pin`)
@@ -861,6 +862,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `src/engine/site_connection.rs` — unit tests for SHA-256 DER fingerprint formatting, exact failed-URI/fingerprint matching, and unbracketed IPv6 hosts.
 - `scripts/presenter_lifetime_check.py` — private seat; the registry count does not grow after startup during resize and tab churn, and DMA-BUF and FD counts stay bounded.
 - `scripts/presenter_failure_check.py` — private seat; a broken Wayland connection exits nonzero with one resource diagnostic.
+- `scripts/row_motion_check.py` — private seat; films the sidebar while tabs open and close, with animations on and off.
 - `scripts/settings_check.py` — private seat; settings pages, recorded, refused and conflicting shortcuts, and the live interface size.
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
 - `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, numbered panel-local pins, new-tab button placement, History bottom, and keyboard menus.
