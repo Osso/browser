@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REGION = (SIDEBAR_WIDTH, 520)
 SECONDS = 1.2
 STAGGER = 0.01
+CAMERAS = 3
 
 
 def grab(seat):
@@ -40,15 +41,15 @@ def button_bottom(frame):
 
 
 def film(seat, phase, action):
-    """Runs the action and returns (seconds, button position) for each frame."""
+    """Runs the action and returns (seconds, button position, camera) for each frame."""
     frames = []
     start = time.monotonic()
 
-    def record():
+    def record(camera):
         while (at := time.monotonic() - start) < SECONDS:
-            frames.append((at, grab(seat)))
+            frames.append((at, grab(seat), camera))
 
-    cameras = [threading.Thread(target=record) for _ in range(3)]
+    cameras = [threading.Thread(target=record, args=(number,)) for number in range(CAMERAS)]
     for camera in cameras:
         camera.start()
         time.sleep(STAGGER)
@@ -56,21 +57,21 @@ def film(seat, phase, action):
     for camera in cameras:
         camera.join()
     frames.sort(key=lambda frame: frame[0])
-    for at, frame in frames:
-        (seat.out / f"{phase}-{round(at * 1000):04}.ppm").write_bytes(frame)
-    return [(at, button_bottom(frame)) for at, frame in frames]
+    for at, frame, camera in frames:
+        (seat.out / f"{phase}-{round(at * 1000):04}-{camera}.ppm").write_bytes(frame)
+    return [(at, button_bottom(frame), camera) for at, frame, camera in frames]
 
 
 def describe(track):
-    steps = [track[0]]
-    for at, y in track[1:]:
+    steps = [track[0][:2]]
+    for at, y, _ in track[1:]:
         if y != steps[-1][1]:
             steps.append((at, y))
     return " ".join(f"{round(at * 1000)}ms:{y}" for at, y in steps)
 
 
 def check_track(name, track, rows, smooth):
-    positions = [y for _, y in track]
+    positions = [y for _, y, _ in track]
     first, last = positions[0], positions[-1]
     print(f"  {name}: {len(track)} frames, {describe(track)}", flush=True)
     assert abs(last - first - rows * TAB_PITCH) <= 2, f"{name} moved {last - first} px"
@@ -79,10 +80,10 @@ def check_track(name, track, rows, smooth):
         assert not between, f"{name} stops at {sorted(between)}"
         return
     assert len(between) >= 3, f"{name} jumps: {sorted(set(positions))}"
-    # Three cameras overlap, so neighbouring frames can swap by a pixel or two.
-    direction = 1 if rows > 0 else -1
-    backwards = max((a - b) * direction for a, b in zip(positions, positions[1:]))
-    assert backwards <= 4, f"{name} moves back by {backwards} px"
+    # The cameras overlap, so only the frames of one camera have a sure order.
+    for camera in range(CAMERAS):
+        own = [y for _, y, number in track if number == camera]
+        assert own == sorted(own, reverse=rows < 0), f"{name} moves back: {own}"
 
 
 def open_and_close(seat, smooth):
