@@ -44,6 +44,21 @@ Use the source, native library and patches above with a fresh CMake build direct
 
 Use `DESTDIR="$T/image" cmake --build "$T/build" -j5 --target install` to write the image under the checkout, not to the live prefix. The [RM desktop build](../../docs/specs/browser.md#rm-deployment) takes the engine files from `target/halcyon-engine/image/home/osso/.local/libexec/browser/halcyon/`. The local probes above still use `$T/prefix` and do not deploy Browser.
 
+### WebRTC
+
+The image also needs `-DENABLE_WEB_RTC=ON -DUSE_GSTREAMER_WEBRTC=ON -DUSE_LIBRICE=ON`. Without LibRice, WebKit opens call sockets in the web process, whose sandbox has no network. Arch has no LibRice package, so build [LibRice](https://github.com/ystreet/librice) 0.4.3 first. Unpack the tag `v0.4.3` in `$T/librice-0.4.3`:
+
+```sh
+H=/home/osso/.local/libexec/browser/halcyon
+cargo install cargo-c --locked --root "$T/tools" --target-dir "$T/tools/build"
+cd "$T/librice-0.4.3"
+PATH="$T/tools/bin:$PATH" cargo cinstall --release --locked -p rice-proto -p rice-io \
+  --no-default-features --features rice-proto/openssl --library-type cdylib \
+  --prefix "$H" --libdir "$H/lib" --destdir "$T/rice"
+```
+
+In both files of `$T/rice$H/lib/pkgconfig`, put `$T/rice` before the prefix, and set `PKG_CONFIG_PATH` to that directory for CMake. After the install step, copy `librice-io.so.0` and `librice-proto.so.0` from `$T/rice$H/lib` to `$T/image$H/lib`; `deploy.sh` takes them from there.
+
 ## Offscreen texture test
 
 The texture slice supports single-layer, single-mip, single-sample 2D RGBA8/BGRA8 unorm, RGBA8 unorm-sRGB and RGBA16float textures. BGRA8 unorm-sRGB is also supported as an ordinary texture and render target. Canvas textures may declare the matching sRGB view; ordinary textures do not declare alternate view formats. Views are full 2D views with one mip, one layer and all aspects.

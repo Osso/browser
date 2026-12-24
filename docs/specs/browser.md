@@ -165,6 +165,15 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 - [x] A tab has only one print dialog at a time.
 - [x] Canceling prints nothing and shows nothing. If printing fails, a sidebar notice gives the reason and stays until dismissed. Without the sidebar, the notice is above the page.
 
+### Microphone and camera
+
+- [x] When a page in a desktop tab, normal or private, asks for the microphone, the camera or both, a bar above the page names the site of the tab and the devices, with **Block** and **Allow**. The bar does not take the keyboard focus. The page gets nothing until the user selects **Allow** (`media_permission_check.py`).
+- [x] **Block** refuses the request. So does leaving the page, closing the tab or putting it to sleep without an answer.
+- [x] A request in a background tab waits there until the user opens that tab.
+- [ ] The answer holds until the page is loaded again. Browser does not store it.
+- [ ] After **Allow**, a page can hold an audio and video call (WebRTC).
+- [x] Requests to share the screen are refused. Agent tabs refuse all these requests.
+
 ### File attachment
 
 - [x] `attach` takes a tab ID, browser `instance` and a JSON string argument `{"target":"#file","files":["/absolute/path"]}`. The signed capability authorizes these exact paths; no person selects or confirms files. Browser reads each path with its own filesystem access and follows symbolic links. Accept 1 to 16 regular files with at most 16 MiB in total, read within five seconds. Use each path's base name as the file name. Errors are `file path must be absolute`, `file unavailable`, `too many files`, `files exceed size limit` and `file count does not match field` (`upload.rs` tests).
@@ -833,6 +842,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- `scripts/media_permission_check.py` — microphone and camera with WebKit's mock devices: question, allow, block, navigation, background tab, private window, screen sharing and a call between two peers in one page. Not covered: real devices, and a call through a STUN or TURN server.
 - `scripts/print_check.py` — printing against a fake print portal: pages, text, paper, margins, private window, `window.print()`, cancel and failure. `src/engine/print.rs` has unit tests for paper and margins. Not covered: a job on a real printer, and the page when the portal stops.
 - `src/shared_tab.rs` and `src/shared_tab/capability/tests.rs` — unpinned refusal, missing, mismatched, replayed and foreign-key capabilities, and exact operation hashing.
 - Agent dialog checks (pending acceptance): [`src/shared_tab.rs`](../../src/shared_tab.rs) tests argument parsing, capability discovery and forwarding of the signed session. [`src/engine/script_dialog/tests.rs`](../../src/engine/script_dialog/tests.rs) has an ignored WPE fixture for native and Agent dialog replies; it does not exercise socket targeting or session ownership. [`scripts/agent_dialog_check.py`](../../scripts/agent_dialog_check.py) is the installed-CLI smoke driver for both builds. It checks inspection, replies and stale IDs, not rejection of a different session or Browser instance.

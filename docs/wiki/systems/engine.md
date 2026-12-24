@@ -539,6 +539,25 @@ prints. With an engine without the patch, printing fails with a notice.
 `PreparePrint` of the desktop portal asks for the paper first, because the page
 layout depends on it. `Print` then sends the PDF with the token of that answer.
 
+## Microphone and camera
+
+WebKit sends `permission-request` when a page calls `getUserMedia()`, one
+request at a time for each page, and denies what nobody answers.
+[media_permission.rs](../../../src/engine/media_permission.rs) passes the
+request to the window, which keeps it in the state of its tab. Dropping it, on
+navigation, sleep or close, denies it. WebKit remembers an answer until the page
+is loaded again.
+
+Capture runs in the web process through GStreamer: `v4l2src` for cameras and
+`pulsesrc` for microphones. WebKit's sandbox gives that process the video
+devices that existed when it started. WPE does not use the Camera portal.
+
+Calls need an engine built with WebRTC and LibRice
+([build](../../../prototypes/wpe-webgpu/README.md#webrtc)). LibRice moves the
+sockets to the network process, because the web process has no network. The host
+needs the GStreamer elements `webrtcbin`, `opusenc` and `vp8enc`
+(`gst-plugins-bad`, `gst-plugins-base`, `gst-plugins-good`).
+
 ## GPU features and video
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.
