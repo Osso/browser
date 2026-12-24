@@ -301,7 +301,9 @@ impl Browser {
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);
         self.forget_idle_sleep_tab(id);
-        self.tabs.remove(&id);
+        if let Some(tab) = self.tabs.remove(&id) {
+            self.row_motion.tab_closed(id, &tab);
+        }
         self.schedule_idle_sleep(cx);
         #[cfg(feature = "panels")]
         {

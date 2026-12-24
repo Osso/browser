@@ -157,7 +157,9 @@ pub(super) fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -
 mod drag_preview;
 mod new_tab;
 mod pinned;
+mod row_motion;
 mod tab_rows;
+pub(super) use row_motion::RowMotion;
 pub(super) use tab_rows::{TAB_LIST_OVERDRAW, reveal_tab_list_item};
 
 impl Browser {

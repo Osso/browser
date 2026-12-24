@@ -124,7 +124,8 @@ impl Browser {
             0.
         };
         let footer = footer + bar;
-        let height = scaled_px(rows.len() as f32 * row_pitch + footer);
+        let row_count = rows.len() as f32 + self.row_motion.extra_rows();
+        let height = scaled_px(row_count * row_pitch + footer);
         let visible_preview = inline.filter(|&id| rows.iter().any(|row| row.id == id));
         let preview = visible_preview.and_then(|id| self.inline_hover_height(id));
         height + preview.map_or(px(0.), |height| height + scaled_px(appearance.margin))
@@ -143,18 +144,37 @@ impl Browser {
                 .inline
                 .filter(|&id| id == row.id)
                 .and_then(|id| self.render_inline_hover(id, cx));
-            return v_flex()
+            let item = v_flex()
                 .w_full()
                 .items_stretch()
                 .gap(margin)
                 .pb(scaled_px(self.sidebar_appearance.row_gap()))
                 .child(self.render_tab_row(&visible.rows, *row, in_sweep, cx))
-                .children(preview)
+                .children(preview);
+            return v_flex()
+                .w_full()
+                .children(self.render_closed_rows(Some(row.id)))
+                .child(self.grow_opened_row(row.id, item))
                 .into_any_element();
         }
+        let below_rows = (index == visible.rows.len()).then(|| self.render_closed_rows(None));
+        v_flex()
+            .w_full()
+            .children(below_rows.into_iter().flatten())
+            .child(self.render_list_footer(visible, index, cx))
+            .into_any_element()
+    }
+
+    /// The new-tab bar, if it is in the list, and the area below the rows.
+    fn render_list_footer(
+        &self,
+        visible: &VisibleRows,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if visible.embedded_bar && index == visible.rows.len() {
             return div()
-                .pb(margin)
+                .pb(scaled_px(self.sidebar_appearance.margin))
                 .child(self.render_new_tab_bar(cx))
                 .into_any_element();
         }

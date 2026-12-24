@@ -109,7 +109,7 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
     boolean(
         "sidebar.animations",
         true,
-        "Animate sidebar indicators and popups.",
+        "Animate sidebar indicators, popups, and the rows of opened and closed tabs.",
     ),
     choice(
         "sidebar.animation_speed",

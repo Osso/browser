@@ -309,6 +309,7 @@ pub struct Browser {
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
+    row_motion: sidebar::RowMotion,
     sidebar_transfer_drag: bool,
     drag_hover: Option<DragHover>,
     tab_drag: Option<tab_drag::TabDrag>,
@@ -411,6 +412,7 @@ impl Browser {
             #[cfg(feature = "panels")]
             nav_popups: NavPopups::default(),
             drop_marker: None,
+            row_motion: sidebar::RowMotion::default(),
             sidebar_transfer_drag: false,
             drag_hover: None,
             tab_drag: None,
@@ -1600,6 +1602,7 @@ impl Render for Browser {
             appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
         self.resize_tab_rows(&appearance);
         self.sidebar_appearance = appearance;
+        self.advance_row_motion(window);
         self.sync_window(window);
         self.place_config_page(window, cx);
         let root = h_flex()
