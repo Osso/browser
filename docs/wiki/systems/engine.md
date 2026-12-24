@@ -526,6 +526,19 @@ row, more than 100 LCD fringe pixels on the opaque row, and transparent-row ink
 (sum of `255 − green` per pixel) within ±10% of the opaque row. It records both
 rows in `results.json` but does not require zero fringes on the transparent row.
 
+## Printing
+
+Upstream WPE cannot print: WebKit compiles its PDF drawing only for GTK and
+Apple. [print.patch](../../../prototypes/wpe-webgpu/print.patch) adds
+`webkit_web_view_print_to_pdf()`, which lays out the main frame for a paper size
+and draws all its pages with Skia, and the signal `print-requested` for
+`window.print()`. Browser links to the system's WPE WebKit, so
+[print.rs](../../../src/engine/print.rs) finds the functions with `dlsym` when it
+prints. With an engine without the patch, printing fails with a notice.
+
+`PreparePrint` of the desktop portal asks for the paper first, because the page
+layout depends on it. `Print` then sends the PDF with the token of that answer.
+
 ## GPU features and video
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.

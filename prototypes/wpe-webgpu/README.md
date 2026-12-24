@@ -20,6 +20,7 @@ patch -d "$S" -p1 < "$P/canvas-context.patch"
 patch -d "$S" -p1 < "$P/unsupported-ipc.patch"
 patch -d "$S" -p1 < "$P/default-device-request.patch"
 patch -d "$S" -p1 < "$P/transparent-text.patch"
+patch -d "$S" -p1 < "$P/print.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
