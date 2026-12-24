@@ -39,6 +39,7 @@ mod history_panel;
 mod history_panel;
 mod login_start;
 mod logins;
+mod media_permission;
 mod mouse;
 mod panel_commands;
 mod panel_manager;
@@ -180,6 +181,7 @@ struct TabState {
     page_stopped: bool,
     playing: bool,
     capturing: bool,
+    media_permission: Option<crate::engine::media_permission::Request>,
     muted: bool,
     media_paused: bool,
     requested_media_pause: Option<bool>,
@@ -513,8 +515,14 @@ impl Browser {
                 self.update_tab(tab, |state| state.site_connection = connection);
                 self.sync_site_connection(tab, cx);
             }
-            Event::PageStopped { tab } => self.set_page_stopped(tab, true, cx),
-            Event::PageStarted { tab } => self.set_page_stopped(tab, false, cx),
+            Event::PageStopped { tab } => {
+                self.update_tab(tab, |state| state.media_permission = None);
+                self.set_page_stopped(tab, true, cx);
+            }
+            Event::PageStarted { tab } => {
+                self.update_tab(tab, |state| state.media_permission = None);
+                self.set_page_stopped(tab, false, cx);
+            }
             Event::Loading { tab, loading } => {
                 if loading && self.page_menu_is_for(tab) {
                     self.close_tab_menu(cx);
@@ -590,6 +598,9 @@ impl Browser {
             }
             Event::ScriptDialog { tab, request } => {
                 self.update_script_dialog(tab, request, window, cx);
+            }
+            Event::MediaPermission { tab, request } => {
+                self.ask_media_permission(tab, request, cx);
             }
             Event::PasskeyChooser { tab, request } => {
                 self.update_passkey_chooser(tab, request, window, cx);
@@ -1703,6 +1714,7 @@ impl Browser {
             .when(!self.commands.sidebar_open, |this| {
                 this.children(self.render_page_notices(cx))
             })
+            .children(self.render_media_permission(cx))
             .when(self.private, |this| {
                 this.child(private_windows::private_badge())
             })

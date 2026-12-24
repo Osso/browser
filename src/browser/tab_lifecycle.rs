@@ -127,6 +127,7 @@ impl Browser {
         self.update_tab(id, |tab| {
             tab.view = ViewLifecycle::Unloaded;
             tab.page_stopped = false;
+            tab.media_permission = None;
             tab.site_connection = Default::default();
         });
     }
@@ -317,6 +318,7 @@ impl Browser {
             | Event::SessionHistory { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }
+            | Event::MediaPermission { tab, .. }
             | Event::PasskeyChooser { tab, .. }
             | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }

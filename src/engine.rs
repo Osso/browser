@@ -34,6 +34,7 @@ mod failed_requests;
 mod file_chooser;
 mod host_root;
 mod inline_favicon;
+pub(crate) mod media_permission;
 mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
@@ -343,6 +344,10 @@ pub enum Event {
     Cursor {
         tab: TabId,
         cursor: CursorStyle,
+    },
+    MediaPermission {
+        tab: TabId,
+        request: media_permission::Request,
     },
     PasskeyChooser {
         tab: TabId,
@@ -2771,6 +2776,7 @@ fn connect_signals(
     if crate::APP_ID == "browser" && !hooks.automation {
         connect_page_copy(tab, web_view, events);
         connect_print_request(tab, web_view, events);
+        media_permission::connect(tab, web_view, events);
     }
     connect_navigation_signals(tab, web_view, events, private);
     if !private {

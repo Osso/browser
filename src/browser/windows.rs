@@ -237,6 +237,7 @@ impl Browser {
             | Event::Navigation { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }
+            | Event::MediaPermission { tab, .. }
             | Event::PasskeyChooser { tab, .. }
             | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }
