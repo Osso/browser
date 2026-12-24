@@ -159,11 +159,11 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 
 ### Printing
 
-- [ ] `Ctrl+P` in a desktop window, normal or private, opens the desktop's print dialog for the active page, also when the page has the keyboard focus. The shortcut can be changed.
-- [ ] The printed document has all pages of the main frame, laid out for the paper and orientation chosen in the dialog, with selectable text. Margins are at least 10 mm, unless the page sets its own with `@page`.
-- [ ] `window.print()` in the main frame of the active tab does the same. It has no effect in a background tab, in a subframe, or in an Agent tab.
-- [ ] A tab has only one print dialog at a time.
-- [ ] Canceling prints nothing and shows nothing. If printing fails, a sidebar notice gives the reason and stays until dismissed. Without the sidebar, the notice is above the page.
+- [x] `Ctrl+P` in a desktop window, normal or private, opens the desktop's print dialog for the active page, also when the page has the keyboard focus. The shortcut can be changed (`print_check.py`).
+- [x] The printed document has all pages of the main frame, laid out for the paper and orientation chosen in the dialog, with selectable text. Margins are at least 10 mm, unless the page sets its own with `@page`.
+- [x] `window.print()` in the main frame of the active tab does the same. It has no effect in a background tab, in a subframe, or in an Agent tab.
+- [x] A tab has only one print dialog at a time.
+- [x] Canceling prints nothing and shows nothing. If printing fails, a sidebar notice gives the reason and stays until dismissed. Without the sidebar, the notice is above the page.
 
 ### File attachment
 
@@ -833,6 +833,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- `scripts/print_check.py` — printing against a fake print portal: pages, text, paper, margins, private window, `window.print()`, cancel and failure. `src/engine/print.rs` has unit tests for paper and margins. Not covered: a job on a real printer, and the page when the portal stops.
 - `src/shared_tab.rs` and `src/shared_tab/capability/tests.rs` — unpinned refusal, missing, mismatched, replayed and foreign-key capabilities, and exact operation hashing.
 - Agent dialog checks (pending acceptance): [`src/shared_tab.rs`](../../src/shared_tab.rs) tests argument parsing, capability discovery and forwarding of the signed session. [`src/engine/script_dialog/tests.rs`](../../src/engine/script_dialog/tests.rs) has an ignored WPE fixture for native and Agent dialog replies; it does not exercise socket targeting or session ownership. [`scripts/agent_dialog_check.py`](../../scripts/agent_dialog_check.py) is the installed-CLI smoke driver for both builds. It checks inspection, replies and stale IDs, not rejection of a different session or Browser instance.
 - `scripts/tab_owner_check.py` — two signed sessions in one browser: listing, refused commands, a page-opened tab with a dialog, and owners after a restart, for both builds, and a page-opened tab that a setting moves out of the Agent panel in the full build. `src/session/database_tests.rs` checks a database without the owner column.
