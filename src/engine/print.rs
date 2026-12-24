@@ -69,7 +69,7 @@ pub(super) async fn print_page(view: WebView) -> Result<(), String> {
     let bus = gio::bus_get_future(gio::BusType::Session)
         .await
         .map_err(|error| error.to_string())?;
-    let no_choices = || VariantDict::new(None).end();
+    let no_choices = || VariantDict::new(None);
     let ask = |options| ("", &title, no_choices(), no_choices(), options).to_variant();
     let Some(answer) = request(&bus, "PreparePrint", ask, None).await? else {
         return Ok(());
@@ -82,12 +82,11 @@ pub(super) async fn print_page(view: WebView) -> Result<(), String> {
 
     let pdf = draw_pdf(&view, &paper).await?;
     let document = UnixFDList::from_array([spool(&pdf).map_err(|error| error.to_string())?]);
-    let send = |options: Variant| {
-        let options = VariantDict::new(Some(&options));
+    let send = |options: VariantDict| {
         if let Some(token) = token {
             options.insert("token", token);
         }
-        ("", &title, Handle(0), options.end()).to_variant()
+        ("", &title, Handle(0), options).to_variant()
     };
     request(&bus, "Print", send, Some(&document)).await?;
     Ok(())
@@ -97,7 +96,7 @@ pub(super) async fn print_page(view: WebView) -> Result<(), String> {
 async fn request(
     bus: &DBusConnection,
     method: &str,
-    parameters: impl FnOnce(Variant) -> Variant,
+    parameters: impl FnOnce(VariantDict) -> Variant,
     files: Option<&UnixFDList>,
 ) -> Result<Option<VariantDict>, String> {
     let token = format!("browser_{}", glib::random_int());
@@ -137,7 +136,7 @@ async fn request(
         PORTAL_PATH,
         "org.freedesktop.portal.Print",
         method,
-        Some(&parameters(options.end())),
+        Some(&parameters(options)),
         Some(VariantTy::new("(o)").expect("valid type")),
         DBusCallFlags::NONE,
         -1,
