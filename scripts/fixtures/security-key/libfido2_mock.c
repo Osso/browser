@@ -99,10 +99,10 @@ int fido_assert_set_uv(fido_assert_t *assertion, fido_opt_t uv) {
     real_set_uv = (set_option_fn)dlsym(RTLD_NEXT, "fido_assert_set_uv");
   }
   record_call("set_uv");
-  if (assertion == NULL || real_set_uv == NULL || uv != FIDO_OPT_TRUE) {
+  if (assertion == NULL || real_set_uv == NULL || uv == FIDO_OPT_FALSE) {
     return FIDO_ERR_INVALID_ARGUMENT;
   }
-  atomic_store(&uv_required, 1);
+  atomic_store(&uv_required, uv == FIDO_OPT_TRUE);
   return real_set_uv(assertion, uv);
 }
 
