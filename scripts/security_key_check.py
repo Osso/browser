@@ -273,7 +273,7 @@ def check_cancellations(seat, page, origin, log):
 def check_registration(seat, page, origin, log, mock_log):
     focus_app(seat, "browser")
     click_text(seat, page, "Register")
-    chooser = wait_chooser(seat, "registration-chooser", origin)
+    chooser = wait_page(seat, "registration-chooser", "Save a passkey")
     click_chooser_label(seat, chooser, "USB security key")
     wait_dialog(seat, "Security key", ["touch it"], "registration-prompt")
     touch = seat.out / "touch"

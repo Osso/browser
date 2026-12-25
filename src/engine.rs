@@ -1224,7 +1224,7 @@ impl ViewPasskeys {
             || !matches!(waiting.page.ceremony, enpass::Ceremony::Get { .. })
             || origin.as_deref() != Some(&waiting.page.document_origin)
         {
-            let subject = passkey_subject(view, &waiting.page);
+            let subject = passkey_subject(&waiting.page);
             refuse_passkey(
                 waiting.respond,
                 &subject,
@@ -1246,14 +1246,8 @@ impl ViewPasskeys {
     }
 }
 
-/// Names the request in the log. A private tab leaves no site in the journal.
-fn passkey_subject(view: &WebView, page: &enpass::PageRequest) -> String {
-    if view
-        .network_session()
-        .is_some_and(|session| session.is_ephemeral())
-    {
-        return "a private tab".into();
-    }
+/// Names the request in the log. Private tabs have no passkey bridge.
+fn passkey_subject(page: &enpass::PageRequest) -> String {
     let app_id = if page.app_id.is_some() {
         "with"
     } else {
@@ -1297,7 +1291,7 @@ fn start_passkey_request(
     events: &UnboundedSender<Event>,
 ) {
     let WaitingPasskey { id, page, respond } = waiting;
-    let subject = passkey_subject(view, &page);
+    let subject = passkey_subject(&page);
     let mut passkeys = state.borrow_mut();
     if passkeys.pending.is_some() || passkeys.conditional.is_some() || passkeys.agent_fill.is_some()
     {
