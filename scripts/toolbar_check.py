@@ -7,6 +7,7 @@ Use a fresh OUT_DIR for each run. Screenshots, log and results stay there.
 """
 
 import argparse
+import base64
 import io
 import json
 import re
@@ -29,6 +30,7 @@ from layout import (
     SEARCH_ROW,
     SIDEBAR_EMPTY,
     STYLE,
+    SUGGESTIONS,
     page_crop,
 )
 from seat import RangeHandler, Seat, read_image_text, serve_fixtures
@@ -36,6 +38,16 @@ from seat import RangeHandler, Seat, read_image_text, serve_fixtures
 PAGE_HEADING = page_crop(2, 5, 540, 100)
 LOADING_EVENT = re.compile(r"Loading \{ tab: (\d+), loading: (true|false) \}")
 ICON_SIZE = STYLE["TOOLBAR_NAV_ICON"]
+FAVICON_COLOR = (255, 0, 255)
+
+
+def solid_png(color):
+    data = io.BytesIO()
+    Image.new("RGB", (32, 32), color).save(data, "PNG")
+    return "data:image/png;base64," + base64.b64encode(data.getvalue()).decode()
+
+
+FAVICON = solid_png(FAVICON_COLOR)
 
 
 class DelayedPage:
@@ -153,7 +165,8 @@ def icon_brightness(image: Path, center):
 def fixtures(directory: Path):
     for name, title in [("alpha", "Alpha Fixture"), ("beta", "Beta Fixture")]:
         (directory / f"toolbar-{name}.html").write_text(
-            f"<!doctype html><title>{title}</title><h1>{title.upper()}</h1>"
+            f'<!doctype html><title>{title}</title><link rel="icon" href="{FAVICON}">'
+            f"<h1>{title.upper()}</h1>"
         )
     for name in ("reload", "reopen"):
         (directory / f"toolbar-{name}.html").write_text(f"""<!doctype html>
@@ -352,7 +365,7 @@ class ToolbarCheck:
         self.type_address(prefix)
 
         def probe():
-            text = ocr(self.snapshot(), HISTORY_ROW, psm=7)
+            text = ocr(self.snapshot(), HISTORY_ROW)
             # The host, full path (including .html), and title distinguish
             # the history row from the typed-target suggestion.
             target = url.removeprefix("http://")
@@ -367,6 +380,46 @@ class ToolbarCheck:
             self.seat.key("Return")
 
         return self.location(self.fixture_url(name), select)
+
+    def address_text(self, expected):
+        text = re.sub(r"\s+", "", ocr(self.snapshot(), ADDRESS_REGION, psm=7))
+        return expected == text, f"expected {expected!r}; address OCR: {text!r}"
+
+    def completion(self):
+        self.visit("alpha")
+        self.type_address("127.0")
+        address = self.base.removeprefix("http://") + "/"
+        return self.wait(lambda: self.address_text(address))
+
+    def suggestion_favicons(self):
+        def probe():
+            image = Image.open(self.snapshot()).convert("RGB")
+            left, _, _, bottom = SUGGESTIONS
+            column = image.crop((left - 40, SUGGESTIONS[1], left + 40, bottom))
+            pixels = sum(pixel == FAVICON_COLOR for pixel in column.getdata())
+            rows = pixels / STYLE["SUGGESTION_ICON"] ** 2
+            return rows > 1.8, f"favicon area of {rows:.1f} rows"
+
+        return self.wait(probe)
+
+    def completion_follows_selection(self):
+        self.seat.key("Down")
+        self.wait(lambda: self.address_text("127.0"))
+        self.seat.key("Up")
+        return self.wait(lambda: self.address_text(self.base.removeprefix("http://") + "/"))
+
+    def typing_replaces_completion(self):
+        self.seat.type(".0")
+        self.wait(lambda: self.address_text(self.base.removeprefix("http://") + "/"))
+        return self.location(self.base + "/", lambda: self.seat.key("Return"))
+
+    def backspace_rejects_completion(self):
+        self.type_address("127.0")
+        self.wait(lambda: self.address_text(self.base.removeprefix("http://") + "/"))
+        self.seat.key("BackSpace")
+        self.wait(lambda: self.address_text("127.0"))
+        return self.location("https://search.brave.com/search?q=127.0",
+                             lambda: self.seat.key("Return"))
 
     def revert(self):
         self.visit("reload")
@@ -451,6 +504,11 @@ class ToolbarCheck:
         self.check("history-down-enter", lambda: self.history_selection("alpha", "Down"))
         self.check("history-beta-suggestion", lambda: self.history_suggestions("beta"))
         self.check("history-up-enter", lambda: self.history_selection("beta", "Up"))
+        self.check("host-completes-in-field", self.completion)
+        self.check("suggestion-favicons", self.suggestion_favicons)
+        self.check("completion-follows-selection", self.completion_follows_selection)
+        self.check("typing-replaces-completion", self.typing_replaces_completion)
+        self.check("backspace-rejects-completion", self.backspace_rejects_completion)
         self.check("escape-reverts-address", self.revert)
         self.check("unmatched-command-does-not-navigate", self.unmatched_command)
         self.check("reopen-container-keeps-tab-id", self.reopen_in_container)

@@ -363,6 +363,8 @@ pub const ADDRESS_RADIUS: f32 = ADDRESS_HEIGHT / 2.0;
 pub const ADDRESS_PADDING: f32 = 10.0;
 pub const ADDRESS_FONT: f32 = 15.4;
 pub const SUGGESTION_HEIGHT: f32 = 32.0;
+/// A row with the page title above its address.
+pub const SUGGESTION_PAGE_HEIGHT: f32 = 36.0;
 pub const PAGE_TOOLBAR_BG: u32 = 0x39383c;
 pub const ADDRESS_DETAIL_FG: u32 = 0xa3a3a3;
 pub const SECURITY_ICON_FG: u32 = 0xb8b8b8;

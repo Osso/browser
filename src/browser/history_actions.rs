@@ -122,6 +122,9 @@ impl Browser {
         self.history_panel.update(cx, |panel, cx| {
             panel.remember_icon(&state.url, image.clone(), cx)
         });
+        self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.remember_icon(&state.url, image.clone(), cx)
+        });
     }
 
     pub(super) fn receive_cached_favicon(
@@ -132,7 +135,9 @@ impl Browser {
     ) {
         let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
         self.history_panel
-            .update(cx, |panel, cx| panel.remember_icon(&url, image, cx));
+            .update(cx, |panel, cx| panel.remember_icon(&url, image.clone(), cx));
+        self.toolbar
+            .update(cx, |toolbar, cx| toolbar.remember_icon(&url, image, cx));
         #[cfg(feature = "bookmarks")]
         self.receive_bookmark_icon(url, png);
     }

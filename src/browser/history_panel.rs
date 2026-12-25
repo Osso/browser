@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::sidebar_search::{Direction, next_result, result_style};
+use super::site_icons::SiteIcons;
 use super::style::{self, icon, scaled_px};
 use crate::history::{Day, History, visit_host};
 use crate::prefs::Prefs;
@@ -53,8 +54,7 @@ pub struct HistoryPanel {
     keyboard_anchor: Option<usize>,
     selection: HashSet<usize>,
     revealed: HashSet<usize>,
-    icons: HashMap<String, Arc<Image>>,
-    queried_icons: HashSet<String>,
+    icons: SiteIcons,
     menu: Option<menu::HistoryMenu>,
     site_deletion: Option<Task<()>>,
     title_refresh_epoch: Instant,
@@ -170,8 +170,7 @@ impl HistoryPanel {
             has_more: false,
             selection: HashSet::new(),
             revealed: HashSet::new(),
-            icons: HashMap::new(),
-            queried_icons: HashSet::new(),
+            icons: SiteIcons::default(),
             menu: None,
             site_deletion: None,
             title_refresh_epoch: Instant::now(),
@@ -292,17 +291,15 @@ impl HistoryPanel {
             HistoryRow::Visit { day, visit } => Some(&self.days[*day].visits[*visit].url),
             _ => None,
         });
-        let urls = collect_icon_requests(visible_urls, &self.icons, &mut self.queried_icons);
+        let urls = self.icons.take_missing(visible_urls);
         if !urls.is_empty() {
             cx.emit(HistoryPanelEvent::QueryIcons(urls));
         }
     }
 
     pub(super) fn remember_icon(&mut self, url: &str, image: Arc<Image>, cx: &mut Context<Self>) {
-        if let Some(host) = visit_host(url) {
-            self.icons.insert(host, image);
-            cx.notify();
-        }
+        self.icons.remember(url, image);
+        cx.notify();
     }
 
     fn scroll_history(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -519,22 +516,6 @@ fn update_visit_row_indices(rows: &[HistoryRow], indices: &mut Vec<usize>) {
     );
 }
 
-fn collect_icon_requests<'a, T>(
-    urls: impl Iterator<Item = &'a String>,
-    icons: &HashMap<String, T>,
-    queried: &mut HashSet<String>,
-) -> Vec<String> {
-    urls.filter(|url| {
-        if queried.contains(url.as_str()) {
-            return false;
-        }
-        let needs_icon = visit_host(url).is_some_and(|host| !icons.contains_key(&host));
-        needs_icon && queried.insert((*url).clone())
-    })
-    .cloned()
-    .collect()
-}
-
 fn append_days(current: &mut Vec<Day>, incoming: Vec<Day>) {
     let mut days = incoming.into_iter().peekable();
     if let Some(last) = current.last_mut()
@@ -603,11 +584,10 @@ fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{
-        Day, GroupFolding, HistoryRow, append_days, collect_icon_requests, format_time,
-        next_title_tick, update_visit_row_indices,
+        Day, GroupFolding, HistoryRow, append_days, format_time, next_title_tick,
+        update_visit_row_indices,
     };
     use crate::history::{History, Visit};
-    use std::collections::{HashMap, HashSet};
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
@@ -714,23 +694,6 @@ mod tests {
         assert_eq!(indices, [2]);
         update_visit_row_indices(&[], &mut indices);
         assert!(indices.is_empty());
-    }
-
-    #[test]
-    fn icon_requests_keep_url_order_and_skip_previously_queried_urls() {
-        let existing = "https://cached.test/page".to_owned();
-        let first = "https://notes.test/a".to_owned();
-        let second = "https://notes.test/b".to_owned();
-        let invalid = "invalid URL".to_owned();
-        let icons = HashMap::from([("cached.test".to_owned(), ())]);
-        let mut queried = HashSet::new();
-        let rows = [&existing, &first, &invalid, &first, &second];
-        assert_eq!(
-            collect_icon_requests(rows.into_iter(), &icons, &mut queried),
-            [first.clone(), second.clone()]
-        );
-        assert_eq!(queried, HashSet::from([first.clone(), second.clone()]));
-        assert!(collect_icon_requests(rows.into_iter(), &icons, &mut queried).is_empty());
     }
 
     #[test]

@@ -58,6 +58,8 @@ mod sidebar_notices;
 mod sidebar_search;
 #[cfg(any(feature = "panels", feature = "history", feature = "bookmarks"))]
 mod sidebar_transfer;
+#[cfg(feature = "history")]
+mod site_icons;
 mod sticky_tabs;
 pub(crate) mod style;
 mod tab_adornments;
@@ -862,6 +864,10 @@ impl Browser {
             ToolbarEvent::Reload => self.reload(),
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
+            #[cfg(feature = "history")]
+            ToolbarEvent::QueryIcons(urls) => {
+                self.engine.send(Command::BookmarkIcons(urls.clone()))
+            }
             #[cfg(feature = "bookmarks")]
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
             ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 } if *tab == self.active => {

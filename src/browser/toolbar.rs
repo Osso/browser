@@ -1,6 +1,8 @@
 //! Vivaldi-like toolbar: back, forward, reload/stop and the address field
 //! with history suggestions.
 
+#[cfg(feature = "history")]
+use std::sync::Arc;
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::assets::IconName;
@@ -15,6 +17,8 @@ use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
 use super::panel_commands::{
     CommandTarget, PanelCommand, panel_command_query, suggest_panel_commands,
 };
+#[cfg(feature = "history")]
+use super::site_icons::SiteIcons;
 use super::style::{self, scaled_px};
 use crate::engine::{TabId, site_connection::SiteConnection};
 #[cfg(feature = "history")]
@@ -40,6 +44,8 @@ pub(super) enum ToolbarEvent {
     Reload,
     Stop,
     ToggleLogins,
+    #[cfg(feature = "history")]
+    QueryIcons(Vec<String>),
     #[cfg(feature = "bookmarks")]
     BookmarkPage,
     TrustRejectedCertificate {
@@ -53,8 +59,13 @@ pub(super) enum ToolbarEvent {
 struct Suggestion {
     icon: &'static [u8],
     title: String,
+    /// The address of a visited page.
     detail: Option<String>,
     target: SuggestionTarget,
+    /// The target is in the history, so its favicon can replace `icon`.
+    visited: bool,
+    /// What the address field appends to the typed text for this row.
+    completion: Option<String>,
 }
 
 impl Suggestion {
@@ -63,6 +74,14 @@ impl Suggestion {
         match &self.detail {
             Some(detail) if self.title.trim().is_empty() => detail.clone(),
             _ => self.title.clone(),
+        }
+    }
+
+    #[cfg(feature = "history")]
+    fn visited_url(&self) -> Option<&String> {
+        match &self.target {
+            SuggestionTarget::Url(url) if self.visited => Some(url),
+            _ => None,
         }
     }
 }
@@ -95,18 +114,20 @@ fn display_host(url: &str) -> (String, &str) {
     (host, rest)
 }
 
-/// Rows under the address field. Like Firefox, an autofilled origin comes
-/// first, so Enter visits it; the search or "Go to" row follows.
-fn build_suggestion_rows(settings: &Settings, text: &str, found: Suggestions) -> Vec<Suggestion> {
+/// Rows under the address field. Like Firefox, an autofilled origin that
+/// completes the typed text comes first, so Enter visits it; the search or
+/// "Go to" row follows. Without `complete` (the user deleted text), Enter
+/// takes the text as it is and the origin comes second.
+fn build_suggestion_rows(
+    settings: &Settings,
+    text: &str,
+    found: Suggestions,
+    complete: bool,
+) -> Vec<Suggestion> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let target = settings.resolve_address(text);
-    let autofill = found
-        .autofill
-        .filter(|_| matches!(target, AddressTarget::Search { .. }))
-        .map(autofill_row);
-    let (title, icon, url) = match target {
+    let (title, icon, url) = match settings.resolve_address(text) {
         AddressTarget::Search { engine, query, url } => (
             format!("{} search: {query}", engine.name),
             style::icon::SEARCH,
@@ -114,23 +135,47 @@ fn build_suggestion_rows(settings: &Settings, text: &str, found: Suggestions) ->
         ),
         AddressTarget::Url(url) => (format!("Go to {url}"), style::icon::WEB, url),
     };
-    let first = Suggestion {
-        icon,
-        title,
-        detail: None,
-        target: SuggestionTarget::Url(url),
-    };
+    let mut rows = Vec::new();
+    // The autofilled origin already covers a "Go to" row for the same address.
+    let same_address = found
+        .autofill
+        .as_ref()
+        .is_some_and(|origin| origin.trim_end_matches('/') == url.trim_end_matches('/'));
+    if !same_address {
+        rows.push(Suggestion {
+            icon,
+            title,
+            detail: None,
+            target: SuggestionTarget::Url(url),
+            visited: false,
+            completion: None,
+        });
+    }
+    if let Some(mut row) = found.autofill.map(autofill_row) {
+        row.completion = complete.then(|| completion(text, &row.title)).flatten();
+        let index = if row.completion.is_some() {
+            0
+        } else {
+            rows.len()
+        };
+        rows.insert(index, row);
+    }
     let history = found.visits.into_iter().map(|visit| Suggestion {
         icon: style::icon::CLOCK,
         title: visit.title,
         detail: Some(visit.url.clone()),
         target: SuggestionTarget::Url(visit.url),
+        visited: true,
+        completion: None,
     });
-    autofill
-        .into_iter()
-        .chain(std::iter::once(first))
-        .chain(history)
-        .collect()
+    rows.extend(history);
+    rows
+}
+
+/// The rest of `address` after the typed text.
+fn completion(typed: &str, address: &str) -> Option<String> {
+    let (start, rest) = address.split_at_checked(typed.len())?;
+    start.eq_ignore_ascii_case(typed).then(|| rest.to_owned())
 }
 
 fn autofill_row(origin: String) -> Suggestion {
@@ -140,6 +185,8 @@ fn autofill_row(origin: String) -> Suggestion {
         title: format!("{}{path}", host.strip_prefix("www.").unwrap_or(host)),
         detail: None,
         target: SuggestionTarget::Url(origin),
+        visited: true,
+        completion: None,
     }
 }
 
@@ -151,6 +198,8 @@ fn build_panel_suggestions(query: &str, prefs: &Prefs, extra: &[CommandTarget]) 
             title,
             detail: None,
             target: SuggestionTarget::Panel(command),
+            visited: false,
+            completion: None,
         })
         .collect()
 }
@@ -186,6 +235,14 @@ pub struct Toolbar {
     suggestions: Vec<Suggestion>,
     command_targets: Vec<CommandTarget>,
     selected: usize,
+    /// The user's text since the field got focus, without the completion.
+    typed: Option<String>,
+    /// The completion that the field shows after `typed`.
+    completion: String,
+    /// The last edit added text at the end, so the field may complete it.
+    complete: bool,
+    #[cfg(feature = "history")]
+    icons: SiteIcons,
     _input_subscription: Subscription,
 }
 
@@ -217,6 +274,11 @@ impl Toolbar {
             suggestions: Vec::new(),
             command_targets: Vec::new(),
             selected: 0,
+            typed: None,
+            completion: String::new(),
+            complete: false,
+            #[cfg(feature = "history")]
+            icons: SiteIcons::default(),
             _input_subscription: subscription,
         }
     }
@@ -274,6 +336,7 @@ impl Toolbar {
     /// Focuses the address field and selects its complete contents.
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let already_focused = self.is_address_focused(window, cx);
+        self.forget_edit();
         self.input.update(cx, |input, cx| {
             if !already_focused {
                 input.set_value(self.page_url.as_str(), window, cx);
@@ -298,7 +361,10 @@ impl Toolbar {
     }
 
     pub(super) fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
+        let text = match &self.typed {
+            Some(typed) => typed.clone(),
+            None => self.input.read(cx).value().to_string(),
+        };
         if text.trim().is_empty() {
             self.close_suggestions();
             return;
@@ -309,6 +375,75 @@ impl Toolbar {
             self.navigation_suggestions(&text)
         };
         self.selected = 0;
+        #[cfg(feature = "history")]
+        self.query_missing_icons(cx);
+    }
+
+    #[cfg(feature = "history")]
+    fn query_missing_icons(&mut self, cx: &mut Context<Self>) {
+        let visited = self.suggestions.iter().filter_map(Suggestion::visited_url);
+        let urls = self.icons.take_missing(visited);
+        if !urls.is_empty() {
+            cx.emit(ToolbarEvent::QueryIcons(urls));
+        }
+    }
+
+    #[cfg(feature = "history")]
+    pub(super) fn remember_icon(&mut self, url: &str, image: Arc<Image>, cx: &mut Context<Self>) {
+        self.icons.remember(url, image);
+        if !self.suggestions.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// The field shows the page's address again.
+    fn forget_edit(&mut self) {
+        self.typed = None;
+        self.completion.clear();
+        self.complete = false;
+    }
+
+    /// Records the user's edit. Returns false for the field's own completion.
+    fn accept_edit(&mut self, cx: &App) -> bool {
+        let input = self.input.read(cx);
+        let text = input.value();
+        if let Some(typed) = &self.typed
+            && text.strip_prefix(typed.as_str()) == Some(self.completion.as_str())
+        {
+            return false;
+        }
+        let deleted = self
+            .typed
+            .as_ref()
+            .is_some_and(|typed| typed.starts_with(text.as_str()));
+        self.complete = !deleted && input.cursor() == text.len();
+        self.typed = Some(text.to_string());
+        self.completion.clear();
+        true
+    }
+
+    /// Shows the selected row's completion after the typed text, selected so
+    /// that the next character replaces it.
+    fn show_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(typed) = &self.typed else {
+            return;
+        };
+        let completion = self
+            .suggestions
+            .get(self.selected)
+            .and_then(|row| row.completion.clone())
+            .unwrap_or_default();
+        if completion == self.completion {
+            return;
+        }
+        let start = typed.len();
+        let (old_end, end) = (start + self.completion.len(), start + completion.len());
+        self.completion.clone_from(&completion);
+        self.input.update(cx, |input, cx| {
+            input.set_selected_range(start..old_end, cx);
+            input.replace(completion, window, cx);
+            input.set_selected_range(start..end, cx);
+        });
     }
 
     fn navigation_suggestions(&self, text: &str) -> Vec<Suggestion> {
@@ -321,11 +456,12 @@ impl Toolbar {
                 .suggestions(text.trim(), limit, std::time::SystemTime::now());
         #[cfg(not(feature = "history"))]
         let found = Suggestions::default();
-        build_suggestion_rows(&self.settings(), text, found)
+        build_suggestion_rows(&self.settings(), text, found, self.complete)
     }
 
     /// Escape with no suggestions open: back to the page's URL, selected.
     fn revert_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_edit();
         self.input.update(cx, |input, cx| {
             input.set_value(self.page_url.as_str(), window, cx);
             input.select_all(window, cx);
@@ -352,10 +488,14 @@ impl Toolbar {
                 if !self.is_address_focused(window, cx) {
                     return;
                 }
+                if matches!(event, InputEvent::Change) && !self.accept_edit(cx) {
+                    return;
+                }
                 if panel_command_query(&self.input.read(cx).value()).is_some() {
                     cx.emit(ToolbarEvent::QueryAddressCommands);
                 } else {
                     self.refresh_suggestions(cx);
+                    self.show_completion(window, cx);
                 }
             }
             InputEvent::Blur => self.close_suggestions(),
@@ -409,6 +549,7 @@ impl Toolbar {
             "escape" => self.close_suggestions(),
             _ => return,
         }
+        self.show_completion(window, cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -484,9 +625,25 @@ impl Toolbar {
     ) -> Stateful<Div> {
         let target = row.target.clone();
         let selected = index == self.selected;
-        suggestion_row(index, row, selected).on_click(
+        suggestion_row(index, row, self.suggestion_icon(row), selected).on_click(
             cx.listener(move |this, _, window, cx| this.submit_target(target.clone(), window, cx)),
         )
+    }
+
+    fn suggestion_icon(&self, row: &Suggestion) -> AnyElement {
+        #[cfg(feature = "history")]
+        if let Some(image) = row.visited_url().and_then(|url| self.icons.get(url)) {
+            return img(image.clone())
+                .size(scaled_px(style::SUGGESTION_ICON))
+                .flex_shrink_0()
+                .into_any_element();
+        }
+        toolbar_icon(
+            row.icon,
+            style::SUGGESTION_ICON,
+            rgb(style::ADDRESS_DETAIL_FG),
+        )
+        .into_any_element()
     }
 
     fn render_suggestions(&self, cx: &mut Context<Self>) -> Deferred {
@@ -677,7 +834,18 @@ fn address_field_frame(focused: bool, cx: &App) -> Stateful<Div> {
         .gap_2()
 }
 
-fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Div> {
+fn suggestion_row(
+    index: usize,
+    row: &Suggestion,
+    icon: AnyElement,
+    selected: bool,
+) -> Stateful<Div> {
+    let address = row.detail.as_ref().filter(|_| !row.title.trim().is_empty());
+    let height = if address.is_some() {
+        style::SUGGESTION_PAGE_HEIGHT
+    } else {
+        style::SUGGESTION_HEIGHT
+    };
     let frame = div()
         .id(("address-suggestion", index))
         .role(Role::ListBoxOption)
@@ -685,7 +853,7 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
         .aria_selected(selected)
         .flex()
         .items_center()
-        .h(scaled_px(style::SUGGESTION_HEIGHT))
+        .h(scaled_px(height))
         .px(scaled_px(style::SUGGESTION_ROW_PADDING))
         .gap(scaled_px(style::SUGGESTION_ICON_GAP))
         .rounded(scaled_px(style::RADIUS))
@@ -701,16 +869,27 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
     } else {
         frame.hover(|s| s.bg(style::hover_overlay()))
     };
-    frame
-        .child(toolbar_icon(
-            row.icon,
-            style::SUGGESTION_ICON,
-            rgb(style::ADDRESS_DETAIL_FG),
-        ))
-        .child(div().min_w_0().truncate().child(row.title.clone()))
-        .when_some(row.detail.clone(), |s, detail| {
-            s.child(dimmed_truncated_text(detail).text_size(scaled_px(12.)))
-        })
+    frame.child(icon).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .line_height(scaled_px(18.))
+                    .child(row.accessible_name()),
+            )
+            .when_some(address, |text, address| {
+                let address = address.strip_prefix("https://").unwrap_or(address);
+                text.child(
+                    dimmed_truncated_text(address.to_owned())
+                        .text_size(scaled_px(12.))
+                        .line_height(scaled_px(15.)),
+                )
+            }),
+    )
 }
 
 fn dimmed_truncated_text(text: String) -> Div {
@@ -784,28 +963,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn autofilled_origin_comes_before_the_search_row() {
-        let found = Suggestions {
-            autofill: Some("https://www.globalcomix.com/".into()),
+    fn autofill(origin: &str) -> Suggestions {
+        Suggestions {
+            autofill: Some(origin.into()),
             visits: Vec::new(),
-        };
-        let rows = build_suggestion_rows(&Settings::default(), "global", found);
-        let targets: Vec<_> = rows.iter().map(|row| &row.target).collect();
+        }
+    }
+
+    fn shown_rows(text: &str, origin: &str, complete: bool) -> Vec<(String, Option<String>)> {
+        build_suggestion_rows(&Settings::default(), text, autofill(origin), complete)
+            .into_iter()
+            .map(|row| (row.title, row.completion))
+            .collect()
+    }
+
+    #[test]
+    fn autofilled_origin_completes_the_typed_text_and_comes_first() {
+        let origin = "https://www.globalcomix.com/";
         assert_eq!(
-            targets,
+            shown_rows("Global", origin, true),
             [
-                &SuggestionTarget::Url("https://www.globalcomix.com/".into()),
-                &SuggestionTarget::Url("https://search.brave.com/search?q=global".into()),
+                ("globalcomix.com/".into(), Some("comix.com/".into())),
+                ("Brave search: Global".into(), None),
             ]
         );
-        assert_eq!(rows[0].title, "globalcomix.com/");
-        let typed_url = Suggestions {
-            autofill: Some("https://example.com/".into()),
-            visits: Vec::new(),
-        };
-        let rows = build_suggestion_rows(&Settings::default(), "example.com", typed_url);
-        assert_eq!(rows.len(), 1, "a typed URL is not replaced by autofill");
+        // The completion continues when the text looks like a URL.
+        assert_eq!(
+            shown_rows("globalcomix.c", origin, true)[0],
+            ("globalcomix.com/".into(), Some("om/".into()))
+        );
+        assert_eq!(
+            shown_rows("example.com", "https://example.com/", true),
+            [("example.com/".into(), Some("/".into()))],
+            "one row for one address"
+        );
+    }
+
+    #[test]
+    fn deleted_text_is_not_completed_and_enter_takes_it_as_typed() {
+        assert_eq!(
+            shown_rows("global", "https://www.globalcomix.com/", false),
+            [
+                ("Brave search: global".into(), None),
+                ("globalcomix.com/".into(), None),
+            ]
+        );
     }
 
     #[test]
@@ -855,6 +1057,7 @@ mod tests {
                     },
                 ],
             },
+            true,
         );
         assert_eq!(
             rows,
@@ -863,19 +1066,25 @@ mod tests {
                     icon: style::icon::SEARCH,
                     title: "Amazon search: desk lamp".into(),
                     detail: None,
-                    target: SuggestionTarget::Url("https://www.amazon.com/s?k=desk%20lamp".into())
+                    target: SuggestionTarget::Url("https://www.amazon.com/s?k=desk%20lamp".into()),
+                    visited: false,
+                    completion: None,
                 },
                 Suggestion {
                     icon: style::icon::CLOCK,
                     title: "Lamp review".into(),
                     detail: Some("https://example.com/review".into()),
-                    target: SuggestionTarget::Url("https://example.com/review".into())
+                    target: SuggestionTarget::Url("https://example.com/review".into()),
+                    visited: true,
+                    completion: None,
                 },
                 Suggestion {
                     icon: style::icon::CLOCK,
                     title: "Lamp shop".into(),
                     detail: Some("https://example.com/shop".into()),
-                    target: SuggestionTarget::Url("https://example.com/shop".into())
+                    target: SuggestionTarget::Url("https://example.com/shop".into()),
+                    visited: true,
+                    completion: None,
                 },
             ]
         );
@@ -922,7 +1131,7 @@ mod tests {
                 style::icon::WEB,
             ),
         ] {
-            let rows = build_suggestion_rows(&settings, text, none());
+            let rows = build_suggestion_rows(&settings, text, none(), true);
             assert_eq!(rows.len(), 1, "{text}");
             assert_eq!(rows[0].title, title, "{text}");
             let expected = SuggestionTarget::Url(target.into());
@@ -933,7 +1142,7 @@ mod tests {
                 SuggestionTarget::Url(settings.address_url(text))
             );
         }
-        assert!(build_suggestion_rows(&settings, "  ", none()).is_empty());
+        assert!(build_suggestion_rows(&settings, "  ", none(), true).is_empty());
     }
 
     #[test]
