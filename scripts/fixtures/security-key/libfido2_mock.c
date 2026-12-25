@@ -14,6 +14,8 @@
 static const char *const device_path = "test-only://controlled-security-key";
 static const unsigned char credential_id[] = "controlled-test-security-key";
 static const unsigned char registered_id[] = "registered-test-security-key";
+/* A U2F registration: this key knows the site only by its AppID. */
+static const unsigned char u2f_id[] = "u2f-test-security-key";
 static const unsigned char *allowed_id;
 static _Atomic int resident_required;
 static _Atomic int registration_uv_required;
@@ -119,6 +121,8 @@ int fido_assert_allow_cred(fido_assert_t *assertion, const unsigned char *id,
   else if (len == sizeof(credential_id) - 1 &&
            memcmp(id, credential_id, len) == 0)
     allowed_id = credential_id;
+  else if (len == sizeof(u2f_id) - 1 && memcmp(id, u2f_id, len) == 0)
+    allowed_id = u2f_id;
   else
     return FIDO_ERR_INVALID_ARGUMENT;
   return real_allow_cred(assertion, id, len);
@@ -134,6 +138,8 @@ const unsigned char *fido_assert_id_ptr(const fido_assert_t *assertion,
 size_t fido_assert_id_len(const fido_assert_t *assertion, size_t index) {
   if (assertion == NULL || index != 0 || !atomic_load(&response_ready))
     return 0;
+  if (allowed_id == u2f_id)
+    return sizeof(u2f_id) - 1;
   return allowed_id == registered_id ? sizeof(registered_id) - 1
                                      : sizeof(credential_id) - 1;
 }
@@ -339,6 +345,9 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
   if (device == NULL || assertion == NULL)
     return -1;
   record_call("get_assert");
+  const char *site = fido_assert_rp_id(assertion);
+  if (allowed_id == u2f_id && (!site || strncmp(site, "http://", 7) != 0))
+    return FIDO_ERR_NO_CREDENTIALS;
   if (!wait_for_touch())
     return FIDO_ERR_OPERATION_DENIED;
   atomic_store(&response_ready, 0);

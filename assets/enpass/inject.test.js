@@ -17,14 +17,18 @@ function page({
   hasNativeAPI = true,
   secure = true,
   topLevel = true,
+  parentOrigin = "https://example.com",
 } = {}) {
   const sent = [];
   const document = new EventTarget();
   for (const type of [REQUEST, CANCEL]) {
     document.addEventListener(type, (event) => sent.push(JSON.parse(event.detail)));
   }
-  const window = { isSecureContext: secure };
-  window.top = topLevel ? window : {};
+  const window = { isSecureContext: secure, origin: "https://example.com" };
+  const parent = { origin: parentOrigin };
+  parent.parent = parent;
+  window.parent = topLevel ? window : parent;
+  window.top = window.parent;
   const navigator = {};
   if (hasNativeAPI) {
     navigator.credentials = { get: nativeGet, create: nativeCreate };
@@ -557,4 +561,45 @@ test("unrelated and malformed replies are ignored and the first valid reply wins
   browser.reply(browser.sent[0], assertion);
   browser.reply(browser.sent[0], { type: "denied" });
   assert.equal((await pending).id, "AQ");
+});
+
+test("a frame gets the API only when its ancestors share its origin", async () => {
+  const same = page({ topLevel: false });
+  const pending = same.get();
+  assert.equal(same.sent[0].type, "get");
+  same.reply(same.sent[0], { type: "denied" });
+  await assert.rejects(pending, { name: "NotAllowedError" });
+
+  const nativeGet = () => "native";
+  const foreign = page({ topLevel: false, parentOrigin: "https://other.example", nativeGet });
+  assert.equal(foreign.get(), "native");
+  assert.equal(foreign.sent.length, 0);
+});
+
+test("an AppID is sent and its use is reported only when the site asks", async () => {
+  const assertion = {
+    type: "assertion", credential_id: "AQ", client_data_json: "Ag",
+    authenticator_data: "Aw", signature: "BA", user_handle: null, app_id: true,
+  };
+  const publicKey = { challenge: new Uint8Array([1]) };
+  const browser = page();
+  const withAppId = browser.get({
+    publicKey: { ...publicKey, extensions: { appid: "https://example.com" } },
+  });
+  assert.equal(browser.sent[0].app_id, "https://example.com");
+  browser.reply(browser.sent[0], assertion);
+  assert.equal((await withAppId).getClientExtensionResults().appid, true);
+
+  const without = browser.get({ publicKey });
+  assert.equal("app_id" in browser.sent[1], false);
+  browser.reply(browser.sent[1], assertion);
+  assert.equal("appid" in (await without).getClientExtensionResults(), false);
+});
+
+test("create sends appidExclude and reports that it was used", async () => {
+  const browser = page();
+  const pending = browser.create({ extensions: { appidExclude: "https://example.com" } });
+  assert.equal(browser.sent[0].app_id, "https://example.com");
+  browser.reply(browser.sent[0], attestation);
+  assert.equal((await pending).getClientExtensionResults().appidExclude, true);
 });

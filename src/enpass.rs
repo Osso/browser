@@ -87,6 +87,24 @@ pub fn valid_rp_id(rp_id: &str, origin_host: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
+fn same_site(host: &str, other: &str) -> bool {
+    host.match_indices('.')
+        .map(|(dot, _)| &host[dot + 1..])
+        .chain([host])
+        .any(|site| valid_rp_id(site, host) && valid_rp_id(site, other))
+}
+
+/// The AppID of an older U2F registration, if the calling site may use it.
+/// An empty AppID means the caller's origin.
+fn usable_app_id(app_id: String, origin: &Url) -> Option<String> {
+    if app_id.is_empty() {
+        return Some(origin.origin().ascii_serialization());
+    }
+    origin_of(&app_id)?;
+    let url = Url::parse(&app_id).ok()?;
+    same_site(url.host_str()?, origin.host_str()?).then_some(app_id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UserVerification {
@@ -96,7 +114,7 @@ pub enum UserVerification {
     Discouraged,
 }
 
-/// Fields from the isolated top-frame relay. The document origin is checked
+/// Fields from the isolated relay. The document origin is checked
 /// against the committed URI before constructing the socket request.
 #[derive(Debug, Deserialize)]
 pub struct PageRequest {
@@ -108,6 +126,9 @@ pub struct PageRequest {
     pub ceremony: Ceremony,
     #[serde(default)]
     pub user_verification: UserVerification,
+    /// The `appid` extension at sign-in, `appidExclude` at registration.
+    #[serde(default)]
+    pub app_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +165,15 @@ pub enum ResidentKey {
 pub enum Attachment {
     Platform,
     CrossPlatform,
+}
+
+impl Attachment {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Platform => "Enpass",
+            Self::CrossPlatform => "USB security key",
+        }
+    }
 }
 
 impl Ceremony {
@@ -184,6 +214,9 @@ pub struct Request {
     #[serde(flatten)]
     pub ceremony: Ceremony,
     pub user_verification: UserVerification,
+    /// Only for a USB key; not part of the Enpass protocol.
+    #[serde(skip)]
+    pub app_id: Option<String>,
 }
 
 impl Request {
@@ -209,6 +242,7 @@ impl Request {
             client_data_hash: client_data_hash(&client_data),
             ceremony: page.ceremony,
             user_verification: page.user_verification,
+            app_id: page.app_id.and_then(|app_id| usable_app_id(app_id, &url)),
         };
         Ok((request, client_data))
     }
@@ -249,6 +283,9 @@ pub enum Reply {
         authenticator_data: String,
         signature: String,
         user_handle: Option<String>,
+        /// The key signed for the AppID instead of the RP ID.
+        #[serde(default)]
+        app_id: bool,
     },
     Attestation {
         credential_id: String,
@@ -266,11 +303,32 @@ pub enum Reply {
     },
 }
 
+impl Reply {
+    pub fn outcome(&self) -> &'static str {
+        match self {
+            Self::Assertion { app_id: true, .. } => "signed in with the AppID",
+            Self::Assertion { .. } => "signed in",
+            Self::Attestation { .. } => "registered",
+            Self::Excluded => "already registered",
+            Self::NoCredential => "no credential",
+            Self::Denied => "denied or cancelled",
+            Self::Error { .. } => "provider error",
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 pub struct LoginAccount {
     pub id: String,
     pub title: String,
     pub username: String,
+    /// Only `picker_logins` accounts carry this, and only from newer Enpass releases.
+    #[serde(default = "listed_with_password")]
+    pub has_password: bool,
+}
+
+fn listed_with_password() -> bool {
+    true
 }
 
 impl fmt::Debug for LoginAccount {
@@ -693,9 +751,9 @@ pub async fn request_passkey(
     passkey: &Request,
     browser_window: Option<&BrowserWindow>,
 ) -> Result<Reply> {
-    Ok(request(&enpass_passkey(passkey, browser_window))
+    request(&enpass_passkey(passkey, browser_window))
         .await?
-        .unwrap_or(Reply::NoCredential))
+        .context("Enpass is not running")
 }
 
 async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Result<Option<T>> {
@@ -904,7 +962,38 @@ mod tests {
                 allow_credentials: vec![],
             },
             user_verification: UserVerification::Preferred,
+            app_id: None,
         }
+    }
+
+    #[test]
+    fn app_id_must_belong_to_the_calling_site_and_never_reaches_enpass() {
+        let app_id = |origin: &str, app_id: &str| {
+            let mut page = page_request();
+            page.document_origin = origin.into();
+            page.app_id = Some(app_id.into());
+            let (request, _) = Request::from_page("id".into(), origin, page).unwrap();
+            let wire = serde_json::to_value(enpass_passkey(&request, None)).unwrap();
+            assert!(wire["request"].get("app_id").is_none());
+            request.app_id
+        };
+        let bitbucket = "https://bitbucket.org";
+        assert_eq!(app_id(bitbucket, bitbucket).as_deref(), Some(bitbucket));
+        assert_eq!(app_id(bitbucket, "").as_deref(), Some(bitbucket));
+        let sibling = "https://www.example.com/app-id.json";
+        assert_eq!(
+            app_id("https://login.example.com", sibling).as_deref(),
+            Some(sibling)
+        );
+        for foreign in [
+            "https://example.org",
+            "http://bitbucket.org",
+            "https://org",
+            "bitbucket.org",
+        ] {
+            assert_eq!(app_id(bitbucket, foreign), None, "{foreign}");
+        }
+        assert_eq!(app_id("https://a.github.io", "https://b.github.io"), None);
     }
 
     #[test]
@@ -1262,11 +1351,25 @@ mod tests {
             id: "fixture-id".into(),
             title: "Fixture title".into(),
             username: "fixture\"user".into(),
+            has_password: true,
         };
         assert_eq!(format!("{account:?}"), "LoginAccount(<redacted>)");
         let argument = account.username_argument();
         let decoded: (String, Option<String>) = serde_json::from_str(argument.as_str()).unwrap();
         assert_eq!(decoded, (account.username, None));
+    }
+
+    #[test]
+    fn an_account_has_a_password_unless_enpass_says_otherwise() {
+        let has_password = |json| {
+            serde_json::from_str::<LoginAccount>(json)
+                .unwrap()
+                .has_password
+        };
+        assert!(has_password(r#"{"id":"a","title":"t","username":"u"}"#));
+        assert!(!has_password(
+            r#"{"id":"a","title":"t","username":"u","has_password":false}"#
+        ));
     }
 
     #[test]
@@ -1415,6 +1518,7 @@ mod tests {
                 authenticator_data: "BAU".into(),
                 signature: "Bgc".into(),
                 user_handle: None,
+                app_id: false,
             }
         );
     }

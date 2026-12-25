@@ -239,6 +239,7 @@ impl Browser {
             | Event::ScriptDialog { tab, .. }
             | Event::MediaPermission { tab, .. }
             | Event::PasskeyChooser { tab, .. }
+            | Event::PasskeyMissing { tab, .. }
             | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::OpenInlineLogins { tab, .. }

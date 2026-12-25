@@ -71,3 +71,52 @@ fn passkey_replies_keep_their_type_after_webkit_releases_its_idle_context() {
         }
     });
 }
+
+const FRAMES: &str = r#"<!doctype html><title>ready</title>
+<iframe id=same srcdoc="<p>same</p>"></iframe>
+<iframe id=opaque sandbox="allow-scripts" srcdoc="<script>
+addEventListener('message', async () => {
+  let result = 'credential';
+  try {
+    await navigator.credentials.get({ publicKey: {
+      challenge: new Uint8Array(32), rpId: 'localhost' } });
+  } catch (error) { result = 'refused'; }
+  parent.postMessage(result, '*');
+});
+</script>"></iframe>
+<script>
+addEventListener("message", ({ data }) => { document.title = `opaque:${data}`; });
+function start() {
+  document.title = "ready";
+  same.contentWindow.navigator.credentials.get({ publicKey: {
+    challenge: new Uint8Array(32), rpId: "localhost" } })
+    .catch((error) => { document.title = `err:${error.name}`; });
+}
+</script>"#;
+
+#[test]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
+fn only_same_origin_frames_use_the_top_documents_relay() {
+    glib::MainContext::default().block_on(async {
+        let view = fixture_view_with(&enpass_content_manager());
+        let (events, _rx) = unbounded();
+        let state = connect_enpass(1, &view, &Default::default(), &events, false);
+        wait_for_load(&view, || view.load_html(FRAMES, Some("http://localhost/"))).await;
+        let run = |code| view.evaluate_javascript(code, None, None, gio::Cancellable::NONE, |_| {});
+        let title = || view.title().unwrap_or_default().to_string();
+
+        run("opaque.contentWindow.postMessage(0, '*')");
+        poll(|| title() == "opaque:refused", "the opaque frame").await;
+        assert!(state.borrow().pending.is_none());
+
+        run("start()");
+        poll(|| state.borrow().pending.is_some(), "the frame request").await;
+        state.borrow_mut().cancel();
+        poll(|| title() == DENIED, "the reply in the frame").await;
+
+        run("start()");
+        poll(|| state.borrow().pending.is_some(), "the second request").await;
+        run("same.remove()");
+        poll(|| state.borrow().pending.is_none(), "the removed frame").await;
+    });
+}

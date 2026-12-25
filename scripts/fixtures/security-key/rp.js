@@ -23,6 +23,7 @@ const existing = {
   id: Buffer.from('controlled-test-security-key').toString('base64url'),
   publicKey,
 };
+const u2f = { id: Buffer.from('u2f-test-security-key').toString('base64url'), publicKey };
 let registered;
 
 function json(response, status, value) {
@@ -44,7 +45,8 @@ function readBody(request) {
 
 function issueChallenge(response, mode) {
   const challenge = crypto.randomBytes(32).toString('base64url');
-  const credential = mode === '?registered' ? registered : existing;
+  const credentials = { '?registered': registered, '?u2f': u2f, '?existing': existing, '?create': existing };
+  const credential = credentials[mode];
   if (!credential) return json(response, 400, { error: 'registration required' });
   const type = mode === '?create' ? 'webauthn.create' : 'webauthn.get';
   pendingChallenges.set(challenge, { type, credential, created: Date.now() });
@@ -62,9 +64,9 @@ function consumeChallenge(clientData) {
   return challenge;
 }
 
-function verifyAuthenticatorData(data) {
+function verifyAuthenticatorData(data, signedFor) {
   assert.ok(data.length >= 37, 'short authenticator data');
-  const expectedRpHash = crypto.createHash('sha256').update(rpId).digest();
+  const expectedRpHash = crypto.createHash('sha256').update(signedFor).digest();
   assert.ok(crypto.timingSafeEqual(data.subarray(0, 32), expectedRpHash), 'wrong RP ID hash');
   assert.ok(data[32] & 0x01, 'user presence flag is clear');
   assert.ok(data[32] & 0x04, 'user verification flag is clear');
@@ -141,14 +143,16 @@ function acceptCeremony(body) {
   const clientBytes = Buffer.from(body.clientDataJSON, 'base64url');
   const { type, credential } = consumeChallenge(JSON.parse(clientBytes));
   const data = Buffer.from(body.authenticatorData, 'base64url');
-  verifyAuthenticatorData(data);
+  assert.equal(body.appid, credential === u2f ? true : undefined, 'wrong appid result');
+  verifyAuthenticatorData(data, credential === u2f ? origin : rpId);
   if (type === 'webauthn.create') {
     registered = verifyRegistration(body, data);
     console.log('REGISTERED origin challenge RP-hash UP UV AT none ES256 DER usb credProps.rk');
     return;
   }
   verifyAssertion(body, data, clientBytes, credential);
-  const label = credential === existing ? 'VERIFIED' : 'VERIFIED registered';
+  const kind = new Map([[existing, ''], [u2f, ' AppID']]).get(credential) ?? ' registered';
+  const label = `VERIFIED${kind}`;
   console.log(`${label} origin challenge RP-hash UP UV signature`);
 }
 
@@ -157,6 +161,11 @@ const server = http.createServer(async (request, response) => {
   if (request.method === 'GET' && url.pathname === '/') {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     response.end(page);
+    return;
+  }
+  if (request.method === 'GET' && url.pathname === '/framed') {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    response.end('<title>Security key test RP</title><iframe src="/?appid" width="900" height="400"></iframe>');
     return;
   }
   if (request.method === 'GET' && url.pathname === '/challenge') {

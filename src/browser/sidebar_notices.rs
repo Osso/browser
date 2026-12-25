@@ -16,6 +16,7 @@ use super::style::{self, scaled_px};
 use crate::bookmarks::DeletedBookmarks;
 use crate::browser::controls::sidebar_palette;
 use crate::engine::{Command, TabId, downloads::Progress};
+use crate::enpass::Attachment;
 
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(5555);
 const INDETERMINATE_MARKER_WIDTH: f32 = 0.28;
@@ -43,7 +44,7 @@ enum NoticeAction {
     CancelFaviconClear(Arc<AtomicBool>),
     StopReload,
     Download(u64, Progress),
-    PrintFailed,
+    Failed,
 }
 
 impl NoticeAction {
@@ -55,10 +56,7 @@ impl NoticeAction {
     }
 
     fn failed(&self) -> bool {
-        matches!(
-            self,
-            Self::Download(_, Progress::Failed(_)) | Self::PrintFailed
-        )
+        matches!(self, Self::Download(_, Progress::Failed(_)) | Self::Failed)
     }
 
     /// A failure stays until the user dismisses it.
@@ -204,12 +202,22 @@ impl Browser {
     }
 
     pub(super) fn show_print_failure(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.enqueue_sidebar_notice(
-            "Printing failed".into(),
-            reason,
-            NoticeAction::PrintFailed,
-            cx,
-        );
+        self.enqueue_sidebar_notice("Printing failed".into(), reason, NoticeAction::Failed, cx);
+    }
+
+    pub(super) fn show_missing_passkey(
+        &mut self,
+        origin: &str,
+        provider: Attachment,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = match provider {
+            Attachment::Platform => format!("Enpass has no passkey for {origin}."),
+            Attachment::CrossPlatform => {
+                format!("This security key is not registered for {origin}.")
+            }
+        };
+        self.enqueue_sidebar_notice("Passkey not found".into(), detail, NoticeAction::Failed, cx);
     }
 
     pub(super) fn replace_download_notice(
@@ -330,7 +338,7 @@ impl Browser {
             NoticeAction::Select(_) => (),
             NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
             NoticeAction::StopReload => self.stop_queued_reloads(),
-            NoticeAction::Download(..) | NoticeAction::PrintFailed => (),
+            NoticeAction::Download(..) | NoticeAction::Failed => (),
         }
         cx.notify();
     }
@@ -358,7 +366,7 @@ impl Browser {
         )
     }
 
-    /// Download and print notices above the page, for a window without its sidebar.
+    /// Download and failure notices above the page, for a window without its sidebar.
     pub(super) fn render_page_notices(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let cards = self
             .sidebar_notices
@@ -367,7 +375,7 @@ impl Browser {
             .filter(|notice| {
                 matches!(
                     notice.action,
-                    NoticeAction::Download(..) | NoticeAction::PrintFailed
+                    NoticeAction::Download(..) | NoticeAction::Failed
                 )
             })
             .map(|notice| self.render_sidebar_notice(notice, cx))
@@ -434,7 +442,7 @@ impl Browser {
             NoticeAction::Select(_) => None,
             NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
             NoticeAction::StopReload => Some("Stop"),
-            NoticeAction::Download(..) | NoticeAction::PrintFailed => None,
+            NoticeAction::Download(..) | NoticeAction::Failed => None,
         };
         h_flex()
             .justify_end()

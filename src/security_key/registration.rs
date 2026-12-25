@@ -1,8 +1,8 @@
 //! ES256 makeCredential. Verify the original CTAP response before removing attestation.
 use super::{
     CStr, CString, Device, FIDO_ERR_PIN_REQUIRED, FIDO_OPT_FALSE, FIDO_OPT_TRUE, FidoDev, NonNull,
-    URL_SAFE_NO_PAD, UsbResult, c_char, c_int, decode_field, decode_hash, ffi_bytes, ptr,
-    set_result, validate_authenticator_data,
+    PreparedRequest, URL_SAFE_NO_PAD, UsbResult, c_char, c_int, decode_field, decode_hash,
+    ffi_bytes, ptr, set_result, validate_authenticator_data,
 };
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
@@ -131,12 +131,15 @@ pub(crate) struct CreateRequest {
     exclude_credentials: Vec<String>,
     user_verification: Preference,
     resident_key: Preference,
+    #[serde(default)]
+    app_id: Option<String>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Registration {
     pub(super) origin: String,
     rp_id: CString,
+    app_id: Option<CString>,
     rp_name: CString,
     user_id: Vec<u8>,
     user_name: CString,
@@ -178,6 +181,7 @@ impl Registration {
         Ok(Self {
             origin: input.origin,
             rp_id: CString::new(input.rp_id).context("RP ID contains a NUL byte")?,
+            app_id: super::app_id(input.app_id.as_deref())?,
             rp_name: name(input.rp_name)?,
             user_id,
             user_name: name(input.user_name)?,
@@ -189,12 +193,33 @@ impl Registration {
         })
     }
 
+    /// CTAP checks the excluded IDs only for the RP ID. Look for a U2F
+    /// registration of the same IDs under the AppID; a match needs a touch.
+    fn find_app_id_credential(&self, device: &Device, pin: Option<&CStr>) -> Result<UsbResult> {
+        let Some(app_id) = self.app_id.as_ref().filter(|_| !self.exclude.is_empty()) else {
+            return Ok(UsbResult::NoCredential);
+        };
+        let request = PreparedRequest {
+            rp_id: app_id.clone(),
+            app_id: None,
+            client_data_hash: self.hash.clone(),
+            credentials: self.exclude.clone(),
+            uv: 0,
+        };
+        super::get_assertion(device, &request, app_id, pin)
+    }
+
     pub(super) fn make_credential(&self, device: &Device, pin: Option<&CStr>) -> Result<UsbResult> {
         if pin.is_none()
             && self.verification != Preference::Discouraged
             && device.needs_pin_for_uv()
         {
             return Ok(UsbResult::PinRequired);
+        }
+        match self.find_app_id_credential(device, pin)? {
+            UsbResult::NoCredential => (),
+            UsbResult::Assertion { .. } => return Ok(UsbResult::Excluded),
+            refused => return Ok(refused),
         }
         let resident = self.resident.enabled(|| supports_resident_key(device))?;
         let verify = self

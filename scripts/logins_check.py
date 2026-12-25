@@ -72,6 +72,8 @@ ACCOUNTS = [
     {"id": "rp", "title": "Test RP Login", "username": "test-rp-user"},
 ]
 
+WITHOUT_PASSWORD = [ACCOUNTS[0], {**ACCOUNTS[1], "has_password": False}]
+
 
 class EnpassRequest(socketserver.StreamRequestHandler):
     def handle(self):
@@ -101,7 +103,7 @@ class EnpassRequest(socketserver.StreamRequestHandler):
                 self.server.ticket = secrets.token_urlsafe(32)
                 return {
                     "type": "picker_logins",
-                    "accounts": ACCOUNTS,
+                    "accounts": WITHOUT_PASSWORD if mode == "passwordless" else ACCOUNTS,
                     "ticket": self.server.ticket,
                 }
             return {"type": "logins", "accounts": ACCOUNTS}
@@ -442,6 +444,28 @@ def check_fill(seat, origin, fake):
     check_filled_page(seat)
 
 
+def check_without_password(seat, origin, fake):
+    """A login without a password fills the username of a form that has both fields."""
+    fake.mode = "passwordless"
+    page = origin + "/logins-form.html?escaped"
+    navigate(seat, page)
+    wait_text(seat, "passwordless-ready", "Login fixture")
+    seat.click(*KEY)
+    expect_picker(fake, origin)
+    popup_text(seat, "passwordless-accounts", "No password", bounds=POPUP)
+    seat.click(*second_account(POPUP))
+    wait_text(seat, "passwordless-toolbar-filled", "Username filled only")
+
+    navigate(seat, page + "&inline")
+    field = focus_inline_field(seat, "Password", "passwordless", "Login fixture")
+    seat.click(*inline_key_center(field))
+    expect_picker(fake, origin)
+    select_inline_account(seat, "passwordless-inline-accounts", field)
+    wait_text(seat, "passwordless-inline-filled", "Username filled only")
+    assert fake.received.empty(), "a login without a password requested one"
+    fake.mode = "available"
+
+
 def check_filled_page(seat, name="filled-visible-only"):
     wait_text(
         seat,
@@ -476,6 +500,7 @@ def check_fake(seat, origin, *, shadow_modal_only=False):
             return
         check_automatic(seat, origin, fake)
         check_inline(seat, origin, fake)
+        check_without_password(seat, origin, fake)
         check_fill(seat, origin, fake)
         check_cancellation(seat, origin, fake, "escape", lambda: seat.key("Escape"))
         check_cancellation(

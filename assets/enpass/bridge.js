@@ -1,4 +1,4 @@
-// Top-frame, isolated-world relay. The native handler is not in the page world.
+// Isolated-world relay. The native handler is not in the page world.
 "use strict";
 
 {
@@ -41,7 +41,8 @@
     }
     const validTimeout = message.timeout === undefined
       || (Number.isFinite(message.timeout) && message.timeout >= 0);
-    return validTimeout && text.every((value) => typeof value === "string")
+    const validAppId = message.app_id === undefined || typeof message.app_id === "string";
+    return validTimeout && validAppId && text.every((value) => typeof value === "string")
       && Array.isArray(ids) && ids.every((id) => typeof id === "string");
   }
 
@@ -68,8 +69,8 @@
   }
 
   function nativeRequest(message) {
-    const { type, id, challenge, rp_id, user_verification, timeout } = message;
-    const page = { type, document_origin: self.origin, challenge, rp_id, user_verification, timeout };
+    const { type, id, challenge, rp_id, user_verification, app_id, timeout } = message;
+    const page = { type, document_origin: self.origin, challenge, rp_id, user_verification, app_id, timeout };
     if (type === "create") {
       const { rp_name, user_id, user_name, user_display_name, exclude_credentials, attachment, resident_key } = message;
       Object.assign(page, { rp_name, user_id, user_name, user_display_name, exclude_credentials, attachment, resident_key });
@@ -127,17 +128,27 @@
     forwardRequest(request);
   }
 
-  async function onCancel(event) {
-    const message = readMessage(event);
-    if (message?.type !== "cancel" || activeId !== message.id) return;
+  async function cancelActive() {
+    const id = activeId;
     activeId = null;
     try {
-      await postMessage({ type: "cancel", id: message.id });
+      await postMessage({ type: "cancel", id });
     } catch (error) {
       console.warn("Could not cancel the Enpass passkey request:", error);
     }
   }
 
+  function onCancel(event) {
+    const message = readMessage(event);
+    if (message?.type === "cancel" && activeId === message.id) cancelActive();
+  }
+
+  // The native side sees only top-level navigations, not a removed or navigated frame.
+  function onPageHide() {
+    if (activeId !== null) cancelActive();
+  }
+
   document.addEventListener(REQUEST, onRequest);
   document.addEventListener(CANCEL, onCancel);
+  self.addEventListener("pagehide", onPageHide);
 }

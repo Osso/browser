@@ -272,6 +272,21 @@ test('inline mode requires credentials to match the selected field kind', () => 
   assert.deepEqual(password.events, []);
 });
 
+for (const mode of ['toolbar', 'inline', 'automatic']) {
+  test(`a login without a password from ${mode} never changes the password field`, () => {
+    const form = {};
+    const username = new Input('email', form);
+    const password = new Input('password', form);
+    const inline = { toolbar: false, inline: true, automatic: 'automatic' }[mode];
+    const filled = mode !== 'automatic';
+    assert.equal(run([username, password], {
+      inline, target: password, targetType: 'password', password: null,
+    }), filled);
+    assert.equal(username.value, filled ? 'alex@test' : '');
+    assert.deepEqual(password.events, []);
+  });
+}
+
 test('does not fill anything if no password field is exposed', () => {
   const password = new Input('password', {}, hiddenFields.covered);
   assert.equal(run([password]), false);

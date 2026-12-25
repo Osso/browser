@@ -609,6 +609,9 @@ impl Browser {
             Event::PasskeyChooser { tab, request } => {
                 self.update_passkey_chooser(tab, request, window, cx);
             }
+            Event::PasskeyMissing {
+                origin, provider, ..
+            } => self.show_missing_passkey(&origin, provider, cx),
             Event::PageCopiedText { tab, text } => {
                 if self.active_web_tab() == Some(tab) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));

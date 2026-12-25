@@ -24,6 +24,13 @@ impl Drop for HelperGroup {
     }
 }
 
+#[derive(serde::Serialize)]
+struct UsbMessage<'a> {
+    #[serde(flatten)]
+    request: &'a Request,
+    app_id: Option<&'a str>,
+}
+
 async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Serialize) -> Result<T> {
     let input = glib::Bytes::from_owned(serde_json::to_vec(message)?);
     let path = std::env::current_exe()?.with_file_name("browser-security-key");
@@ -78,12 +85,10 @@ async fn choose_provider(
     events: &UnboundedSender<Event>,
     request: &Request,
 ) -> (Provider, Option<BrowserWindow>) {
-    if let Ceremony::Create(registration) = &request.ceremony {
-        match registration.attachment {
-            Some(Attachment::Platform) => return (Provider::Enpass, None),
-            Some(Attachment::CrossPlatform) => return (Provider::Usb, None),
-            None => (),
-        }
+    if let Ceremony::Create(registration) = &request.ceremony
+        && registration.attachment == Some(Attachment::Platform)
+    {
+        return (Provider::Enpass, None);
     }
     let _open = OpenChooser { tab, events };
     let (reply, choice) = oneshot::channel();
@@ -122,7 +127,11 @@ pub async fn request_passkey(
         }
         Provider::Usb => {
             let mode = if create { "create" } else { "usb" };
-            (run_helper(mode, request).await?, Attachment::CrossPlatform)
+            let message = UsbMessage {
+                request,
+                app_id: request.app_id.as_deref(),
+            };
+            (run_helper(mode, &message).await?, Attachment::CrossPlatform)
         }
         Provider::Denied => return Ok((Reply::Denied, None)),
     };

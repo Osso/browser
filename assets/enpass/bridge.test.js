@@ -41,12 +41,13 @@ function browser({ hasHandler = true, origin = ORIGIN } = {}) {
   };
   const window = hasHandler ? { webkit: { messageHandlers: { enpass } } } : {};
   document.addEventListener(REPLY, (event) => replies.push(JSON.parse(event.detail)));
-  runInNewContext(bridge, { window, self: { origin }, document, CustomEvent, TextEncoder, console });
+  const self = Object.assign(new EventTarget(), { origin });
+  runInNewContext(bridge, { window, self, document, CustomEvent, TextEncoder, console });
   function dispatch(type, message) {
     document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(message) }));
   }
   return {
-    document, window, enpass, sent, replies, dispatch,
+    document, window, self, enpass, sent, replies, dispatch,
     reply: (id, reply) => pending.get(id).resolve(reply),
     reject: (id, error) => pending.get(id).reject(error),
   };
@@ -251,7 +252,8 @@ test("an absent isolated-world handler replies unavailable", async () => {
 
 test("both injected scripts complete a request across their separate worlds", async () => {
   const page = browser();
-  const window = {};
+  const window = { origin: ORIGIN };
+  window.parent = window;
   const navigator = {};
   runInNewContext(inject, {
     window, navigator, document: page.document, CustomEvent,
@@ -277,4 +279,22 @@ test("both injected scripts complete a request across their separate worlds", as
   controller.abort();
   await assert.rejects(aborted, { name: "AbortError" });
   assert.deepEqual(page.sent[2], { type: "cancel", id: page.sent[1].id });
+});
+
+test("the bridge forwards an AppID and rejects one that is not text", () => {
+  const page = browser();
+  page.dispatch(REQUEST, { ...request("bad"), app_id: 7 });
+  assert.equal(page.sent.length, 0);
+  page.dispatch(REQUEST, { ...request("first"), app_id: ORIGIN });
+  assert.deepEqual(page.sent, [nativeRequest("first", { app_id: ORIGIN })]);
+});
+
+test("a frame that goes away cancels its active request once", () => {
+  const page = browser();
+  page.self.dispatchEvent(new Event("pagehide"));
+  assert.equal(page.sent.length, 0);
+  page.dispatch(REQUEST, request("first"));
+  page.self.dispatchEvent(new Event("pagehide"));
+  page.self.dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(page.sent.slice(1), [{ type: "cancel", id: "first" }]);
 });

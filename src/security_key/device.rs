@@ -172,6 +172,7 @@ struct Assertion(NonNull<FidoAssertion>);
 
 struct PreparedRequest {
     rp_id: CString,
+    app_id: Option<CString>,
     client_data_hash: Vec<u8>,
     credentials: Vec<Vec<u8>>,
     uv: c_int,
@@ -214,22 +215,43 @@ pub fn devices() -> Result<Vec<String>> {
         .collect()
 }
 
-/// Request one assertion from a selected libfido2 device.
+/// Request one assertion from a selected libfido2 device. A key registered
+/// through the older U2F API knows the site by its AppID, not by its RP ID.
 fn assert(device: &Device, req: &super::UsbRequest, pin: Option<&CStr>) -> Result<UsbResult> {
     let request = prepare_request(req)?;
     // A protected passkey can be invisible without verification, not just PIN_REQUIRED.
     if request.uv == FIDO_OPT_TRUE && pin.is_none() && device.needs_pin_for_uv() {
         return Ok(UsbResult::PinRequired);
     }
+    let reply = get_assertion(device, &request, &request.rp_id, pin)?;
+    let (UsbResult::NoCredential, Some(app_id)) = (&reply, &request.app_id) else {
+        return Ok(reply);
+    };
+    let mut reply = get_assertion(device, &request, app_id, pin)?;
+    if let UsbResult::Assertion { app_id: used, .. } = &mut reply {
+        *used = true;
+    }
+    Ok(reply)
+}
+
+fn get_assertion(
+    device: &Device,
+    request: &PreparedRequest,
+    rp_id: &CStr,
+    pin: Option<&CStr>,
+) -> Result<UsbResult> {
     let assertion = Assertion(
         NonNull::new(unsafe { fido_assert_new() }).context("allocate libfido2 assertion")?,
     );
-    configure_assertion(assertion.0.as_ptr(), &request, pin.is_some())?;
+    configure_assertion(assertion.0.as_ptr(), request, rp_id, pin.is_some())?;
 
     let pin_ptr = pin.map_or(ptr::null(), CStr::as_ptr);
     let status = unsafe { fido_dev_get_assert(device.ptr.as_ptr(), assertion.0.as_ptr(), pin_ptr) };
     if status == FIDO_ERR_PIN_REQUIRED && pin.is_none() {
         return Ok(UsbResult::PinRequired);
+    }
+    if status == FIDO_ERR_NO_CREDENTIALS {
+        return Ok(UsbResult::NoCredential);
     }
     if is_denied(status) {
         return Ok(UsbResult::Denied);
@@ -243,6 +265,13 @@ fn assert(device: &Device, req: &super::UsbRequest, pin: Option<&CStr>) -> Resul
     )
 }
 
+fn app_id(value: Option<&str>) -> Result<Option<CString>> {
+    value
+        .map(CString::new)
+        .transpose()
+        .context("AppID contains a NUL byte")
+}
+
 fn prepare_request(req: &super::UsbRequest) -> Result<PreparedRequest> {
     let rp_id = CString::new(req.rp_id.as_str()).context("RP ID contains a NUL byte")?;
     let client_data_hash = decode_hash(&req.client_data_hash)?;
@@ -253,6 +282,7 @@ fn prepare_request(req: &super::UsbRequest) -> Result<PreparedRequest> {
         .collect::<Result<Vec<_>>>()?;
     Ok(PreparedRequest {
         rp_id,
+        app_id: app_id(req.app_id.as_deref())?,
         client_data_hash,
         credentials,
         uv: uv_option(&req.user_verification)?,
@@ -281,10 +311,11 @@ fn open(path: &str) -> Result<Arc<Device>> {
 fn configure_assertion(
     assertion: *mut FidoAssertion,
     request: &PreparedRequest,
+    rp_id: &CStr,
     with_pin: bool,
 ) -> Result<()> {
     set_result(
-        unsafe { fido_assert_set_rp(assertion, request.rp_id.as_ptr()) },
+        unsafe { fido_assert_set_rp(assertion, rp_id.as_ptr()) },
         "set RP ID",
     )?;
     set_result(
@@ -329,7 +360,7 @@ fn assertion_result(
 ) -> Result<UsbResult> {
     let count = unsafe { fido_assert_count(assertion) };
     if count == 0 {
-        return Ok(UsbResult::Denied);
+        return Ok(UsbResult::NoCredential);
     }
     validate_assertion_count(count)?;
 
@@ -343,6 +374,7 @@ fn assertion_result(
         authenticator_data: URL_SAFE_NO_PAD.encode(auth_data),
         signature: URL_SAFE_NO_PAD.encode(signature),
         user_handle: user_handle.map(|value| URL_SAFE_NO_PAD.encode(value)),
+        app_id: false,
     })
 }
 
@@ -428,10 +460,7 @@ fn uv_option(value: &str) -> Result<c_int> {
 }
 
 fn is_denied(status: c_int) -> bool {
-    matches!(
-        status,
-        FIDO_ERR_OPERATION_DENIED | FIDO_ERR_NO_CREDENTIALS | FIDO_ERR_NOT_ALLOWED
-    )
+    matches!(status, FIDO_ERR_OPERATION_DENIED | FIDO_ERR_NOT_ALLOWED)
 }
 
 fn set_result(status: c_int, action: &str) -> Result<()> {
@@ -506,7 +535,7 @@ mod tests {
     #[test]
     fn identifies_only_explicit_user_denial_statuses() {
         assert!(is_denied(FIDO_ERR_OPERATION_DENIED));
-        assert!(is_denied(FIDO_ERR_NO_CREDENTIALS));
+        assert!(!is_denied(FIDO_ERR_NO_CREDENTIALS));
         assert!(!is_denied(FIDO_ERR_PIN_REQUIRED));
         assert!(!is_denied(0));
     }
@@ -554,6 +583,7 @@ mod tests {
             client_data_hash: hash.into(),
             allow_credentials: credentials.iter().map(|id| (*id).into()).collect(),
             user_verification: "required".into(),
+            app_id: None,
         }
     }
 

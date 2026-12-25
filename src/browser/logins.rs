@@ -404,7 +404,7 @@ fn render_account(
     let selected = account.id.clone();
     Button::new(("enpass-account", index))
         .ghost()
-        .accessibility_label(format!("{}, {}", account.title, account.username))
+        .accessibility_label(account_label(account))
         .w_full()
         .h(scaled_px(ACCOUNT_ROW_HEIGHT))
         .px(scaled_px(ACCOUNT_ROW_PADDING))
@@ -413,6 +413,15 @@ fn render_account(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.select_login(query, selected.clone(), window, cx)
         }))
+}
+
+fn account_label(account: &LoginAccount) -> String {
+    let suffix = if account.has_password {
+        ""
+    } else {
+        ", no password"
+    };
+    format!("{}, {}{suffix}", account.title, account.username)
 }
 
 fn render_account_text(account: &LoginAccount) -> Div {
@@ -431,10 +440,14 @@ fn render_account_text(account: &LoginAccount) -> Div {
         )
         .child(
             div()
-                .truncate()
+                .flex()
+                .gap(scaled_px(8.))
                 .text_xs()
                 .text_color(rgb(style::ADDRESS_DETAIL_FG))
-                .child(account.username.clone()),
+                .child(div().min_w_0().truncate().child(account.username.clone()))
+                .when(!account.has_password, |row| {
+                    row.child(div().flex_shrink_0().child("No password"))
+                }),
         )
 }
 
@@ -468,6 +481,7 @@ mod tests {
             id: "a1".into(),
             title: "Example".into(),
             username: "user".into(),
+            has_password: true,
         }
     }
 

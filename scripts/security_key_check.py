@@ -273,6 +273,8 @@ def check_cancellations(seat, page, origin, log):
 def check_registration(seat, page, origin, log, mock_log):
     focus_app(seat, "browser")
     click_text(seat, page, "Register")
+    chooser = wait_chooser(seat, "registration-chooser", origin)
+    click_chooser_label(seat, chooser, "USB security key")
     wait_dialog(seat, "Security key", ["touch it"], "registration-prompt")
     touch = seat.out / "touch"
     touch.touch()
@@ -284,6 +286,23 @@ def check_registration(seat, page, origin, log, mock_log):
     check_success(seat, origin, log, page, "registered-")
     if "VERIFIED registered" not in log.read_text():
         raise AssertionError(f"RP did not use the registered key:\n{log.read_text()}")
+
+
+def check_u2f_key(seat, origin, log):
+    """A key from an older U2F registration knows the site only by its AppID."""
+    focus_app(seat, "browser")
+    navigate(seat, origin + "/framed")
+    page = wait_page(seat, "framed-ready", "Start")
+    (seat.out / "touch").unlink(missing_ok=True)
+    check_success(seat, origin, log, page, "framed-appid-")
+    assert "VERIFIED AppID" in log.read_text(), log.read_text()
+
+    navigate(seat, origin + "/?u2f")
+    page = wait_page(seat, "u2f-ready", "Start")
+    chooser = request_assertion(seat, page, "u2f-chooser", origin)
+    click_chooser_label(seat, chooser, "USB security key")
+    wait_page(seat, "u2f-rejected", "NotAllowedError")
+    wait_page(seat, "u2f-notice", "Passkey not found")
 
 
 def check_discoverable_pin(seat, origin, log, mock_log):
@@ -372,6 +391,10 @@ def main():
                 page = check_success(seat, origin, rp_log, page)
                 page = check_cancellations(seat, page, origin, rp_log)
                 check_registration(seat, page, origin, rp_log, mock_log)
+                check_u2f_key(seat, origin, rp_log)
+            app_log = (out / "app.log").read_text()
+            for outcome in ("signed in with the AppID", "no credential"):
+                assert f"USB security key: {outcome}" in app_log, outcome
             pin_out = out / "pin"
             env["BROWSER_SECURITY_KEY_PIN_ONLY"] = "1"
             env["BROWSER_SECURITY_KEY_TOUCH"] = str(pin_out / "touch")

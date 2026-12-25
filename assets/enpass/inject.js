@@ -1,4 +1,4 @@
-// Top-frame, main-world document-start script for Halcyon passkeys.
+// Main-world document-start script for Halcyon passkeys, in frames whose ancestors all share their origin.
 "use strict";
 
 {
@@ -75,6 +75,7 @@
       rp_id: publicKey.rpId ?? location.hostname,
       allow_credentials: encodeCredentialIds(publicKey.allowCredentials),
       user_verification: publicKey.userVerification ?? "preferred",
+      app_id: publicKey.extensions?.appid,
       ...(conditional ? { conditional: true } : { timeout: publicKey.timeout }),
     };
   }
@@ -106,6 +107,7 @@
       user_verification: selection.userVerification ?? "preferred",
       attachment,
       resident_key: residentKey,
+      app_id: publicKey.extensions?.appidExclude,
       timeout: publicKey.timeout,
     };
   }
@@ -187,7 +189,7 @@
     });
   }
 
-  function buildAssertion(reply) {
+  function buildAssertion(reply, extensions) {
     const json = {
       clientDataJSON: reply.client_data_json,
       authenticatorData: reply.authenticator_data,
@@ -201,10 +203,11 @@
       signature: { value: bufferOf(json.signature), enumerable: true },
       userHandle: { value: userHandle, enumerable: true },
     });
-    return buildCredential(reply, response, () => ({ ...json }));
+    const extensionResults = () => extensions?.appid === undefined ? {} : { appid: reply.app_id === true };
+    return buildCredential(reply, response, () => ({ ...json }), extensionResults);
   }
 
-  function buildAttestation(reply, hasCredProps) {
+  function buildAttestation(reply, extensions) {
     const json = {
       clientDataJSON: reply.client_data_json,
       attestationObject: reply.attestation_object,
@@ -222,13 +225,16 @@
       getPublicKeyAlgorithm: method(() => ES256),
     });
     const serializeResponse = () => ({ ...json, transports: getTransports() });
-    const extensionResults = () => hasCredProps ? { credProps: { rk: reply.resident_key } } : {};
+    const extensionResults = () => ({
+      ...(extensions?.credProps ? { credProps: { rk: reply.resident_key } } : {}),
+      ...(extensions?.appidExclude === undefined ? {} : { appidExclude: true }),
+    });
     return buildCredential(reply, response, serializeResponse, extensionResults);
   }
 
-  function resolveReply(reply, isCreate, hasCredProps) {
-    if (isCreate && reply?.type === "attestation") return buildAttestation(reply, hasCredProps);
-    if (!isCreate && reply?.type === "assertion") return buildAssertion(reply);
+  function resolveReply(reply, isCreate, extensions) {
+    if (isCreate && reply?.type === "attestation") return buildAttestation(reply, extensions);
+    if (!isCreate && reply?.type === "assertion") return buildAssertion(reply, extensions);
     if (isCreate && reply?.type === "excluded") {
       throw new DOMException("The passkey is already registered.", "InvalidStateError");
     }
@@ -251,7 +257,6 @@
     const request = isCreate
       ? describeCreate(publicKey)
       : describeGet(publicKey, options.mediation === "conditional");
-    const hasCredProps = isCreate && Boolean(publicKey.extensions?.credProps);
     if (pending?.conditional && !request.conditional) {
       pending.cancel(new DOMException("An explicit request replaced conditional mediation.", "AbortError"));
     }
@@ -259,7 +264,7 @@
     if (signal?.aborted) throw abortReason(signal);
     const reply = await sendRequest(request, signal);
     if (signal?.aborted) throw abortReason(signal);
-    return resolveReply(reply, isCreate, hasCredProps);
+    return resolveReply(reply, isCreate, publicKey.extensions);
   }
 
   function delegate(original, options) {
@@ -299,5 +304,16 @@
     }
   }
 
-  installCredentialAPI();
+  function sharesOriginWithAncestors() {
+    try {
+      for (let frame = window; frame !== frame.parent; frame = frame.parent) {
+        if (frame.parent.origin !== window.origin) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (sharesOriginWithAncestors()) installCredentialAPI();
 }

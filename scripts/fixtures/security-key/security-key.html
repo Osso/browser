@@ -74,12 +74,14 @@ async function signIn({ challenge, rpId, credentialId }) {
         id: decodeBase64url(credentialId),
       }],
       userVerification: 'required',
+      extensions: location.search === '?appid' ? { appid: location.origin } : {},
       timeout: 20000,
     },
   });
   const response = credential.response;
   return {
     credentialId: base64url(credential.rawId),
+    appid: credential.getClientExtensionResults().appid,
     clientDataJSON: base64url(response.clientDataJSON),
     authenticatorData: base64url(response.authenticatorData),
     signature: base64url(response.signature),
@@ -90,7 +92,9 @@ let registered = false;
 async function runCeremony(create) {
   result.textContent = 'Requesting';
   try {
-    const mode = create ? 'create' : registered ? 'registered' : 'existing';
+    const u2f = ['?appid', '?u2f'].includes(location.search);
+    const signInMode = u2f ? 'u2f' : registered ? 'registered' : 'existing';
+    const mode = create ? 'create' : signInMode;
     const options = await fetch(`/challenge?${mode}`, { cache: 'no-store' }).then((r) => r.json());
     const body = create ? await register(options) : await signIn(options);
     const verified = await fetch('/verify', {

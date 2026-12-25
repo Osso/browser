@@ -22,6 +22,8 @@ struct UsbRequest {
     client_data_hash: String,
     allow_credentials: Vec<String>,
     user_verification: String,
+    #[serde(default)]
+    app_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -32,6 +34,7 @@ enum UsbResult {
         authenticator_data: String,
         signature: String,
         user_handle: Option<String>,
+        app_id: bool,
     },
     Attestation {
         credential_id: String,
@@ -41,6 +44,7 @@ enum UsbResult {
         resident_key: bool,
     },
     Excluded,
+    NoCredential,
     Denied,
     #[serde(skip)]
     PinRequired,
@@ -341,6 +345,7 @@ mod tests {
             client_data_hash: "AA".into(),
             allow_credentials: vec!["AQ".into()],
             user_verification: "preferred".into(),
+            app_id: None,
         }
     }
 
@@ -406,6 +411,7 @@ mod tests {
             authenticator_data: "Ag".to_owned(),
             signature: "Aw".to_owned(),
             user_handle: None,
+            app_id: false,
         };
         assert_eq!(
             serde_json::to_value(assertion).unwrap(),
@@ -415,6 +421,7 @@ mod tests {
                 "authenticator_data": "Ag",
                 "signature": "Aw",
                 "user_handle": null,
+                "app_id": false,
             })
         );
         assert_eq!(

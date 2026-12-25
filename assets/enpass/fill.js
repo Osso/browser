@@ -84,17 +84,20 @@
 
   const usernameOnly = inline && (field.type === "email" || field.type === "text");
   if (usernameOnly && password !== null) return false;
-  if (!usernameOnly && (field.type !== "password" || typeof password !== "string")) return false;
+  // A saved login can have no password. Then a selection fills only the username.
+  const identityOnly = password === null && !automatic && requestId === null;
+  if (!usernameOnly && (field.type !== "password" || !(identityOnly || typeof password === "string"))) return false;
   const passwordField = usernameOnly ? null : field;
   const formInputs = inline && passwordField?.form ? Array.from(passwordField.form.elements)
     .filter((element) => element instanceof HTMLInputElement) : inputs;
   const usernameField = usernameOnly ? field : precedingUsername(formInputs, field);
   if (pair && (pair.identity !== usernameField || pair.password !== passwordField
       || pair.form !== passwordField.form || !usernameField.isConnected)) return false;
+  if (identityOnly && !usernameField) return false;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   // Controlled forms can restore the other field after each input event.
   for (const [input, value] of [[usernameField, username], [passwordField, password]]) {
-    if (!input) continue;
+    if (!input || value === null) continue;
     if (!input.isConnected || !canFill(input)) return false;
     if (input === passwordField && (input.type !== "password" || (pair && input.form !== pair.form))) return false;
     if (automatic && input.value) return false;

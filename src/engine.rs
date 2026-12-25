@@ -353,6 +353,12 @@ pub enum Event {
         tab: TabId,
         request: Option<crate::security_key::Chooser>,
     },
+    /// The provider the user chose holds no passkey for the requesting site.
+    PasskeyMissing {
+        tab: TabId,
+        origin: String,
+        provider: enpass::Attachment,
+    },
     ScriptDialog {
         tab: TabId,
         request: Option<script_dialog::Request>,
@@ -636,6 +642,20 @@ fn bound_enpass_bridge() -> String {
     let bridge = include_str!("../assets/enpass/bridge.js");
     let prefix = r#""use strict";
 {
+    // Only the top document is bound to the view. A frame whose ancestors all
+    // share its origin uses the top document's relay; other frames get none.
+    const root = (() => {
+        try {
+            let frame = globalThis;
+            while (frame !== frame.parent) {
+                if (frame.parent.origin !== globalThis.origin) return null;
+                frame = frame.parent;
+            }
+            return frame;
+        } catch {
+            return null;
+        }
+    })();
     const handler = globalThis.webkit?.messageHandlers?.enpass;
     const binding = globalThis.__enpassReady ??= new Promise(resolve => {
         globalThis.__enpassBind = resolve;
@@ -648,19 +668,20 @@ fn bound_enpass_bridge() -> String {
     globalThis.__enpassReply = (document, id, reply) => {
         if (document === globalThis.__enpassDocument) results.get(id)?.(reply);
     };
-    const window = {webkit: {messageHandlers: {enpass: {
-        postMessage: async message => {
-            await binding;
-            const bound = {...message, document_id: globalThis.__enpassDocument};
-            if (message.type !== "passkey") return handler.postMessage(bound);
-            const result = new Promise(resolve => results.set(message.id, resolve));
-            try {
-                const ack = await handler.postMessage(bound);
-                return ack?.type === undefined ? await result : ack;
-            } finally {
-                results.delete(message.id);
-            }
-        },
+    globalThis.__enpassPost = async message => {
+        await binding;
+        const bound = {...message, document_id: globalThis.__enpassDocument};
+        if (message.type !== "passkey") return handler.postMessage(bound);
+        const result = new Promise(resolve => results.set(message.id, resolve));
+        try {
+            const ack = await handler.postMessage(bound);
+            return ack?.type === undefined ? await result : ack;
+        } finally {
+            results.delete(message.id);
+        }
+    };
+    const window = root && {webkit: {messageHandlers: {enpass: {
+        postMessage: message => root.__enpassPost(message),
     }}}};
 "#;
     format!("{prefix}{bridge}\n}}\n")
@@ -669,18 +690,17 @@ fn bound_enpass_bridge() -> String {
 fn enpass_content_manager() -> UserContentManager {
     let manager = UserContentManager::new();
     shared_view::upload::install(&manager);
-    let frames = UserContentInjectedFrames::TopFrame;
     let timing = UserScriptInjectionTime::Start;
     manager.add_script(&UserScript::new(
         include_str!("../assets/enpass/inject.js"),
-        frames,
+        UserContentInjectedFrames::AllFrames,
         timing,
         &[],
         &[],
     ));
     manager.add_script(&UserScript::for_world(
         &bound_enpass_bridge(),
-        frames,
+        UserContentInjectedFrames::AllFrames,
         timing,
         ENPASS_WORLD,
         &[],
@@ -692,7 +712,7 @@ fn enpass_content_manager() -> UserContentManager {
             "\n",
             include_str!("../assets/enpass/inline.js")
         ),
-        frames,
+        UserContentInjectedFrames::TopFrame,
         timing,
         ENPASS_WORLD,
         &[],
@@ -1204,7 +1224,12 @@ impl ViewPasskeys {
             || !matches!(waiting.page.ceremony, enpass::Ceremony::Get { .. })
             || origin.as_deref() != Some(&waiting.page.document_origin)
         {
-            (waiting.respond)(serde_json::json!({"type":"not_allowed"}));
+            let subject = passkey_subject(view, &waiting.page);
+            refuse_passkey(
+                waiting.respond,
+                &subject,
+                "conditional request while busy or invalid",
+            );
             return;
         }
         self.conditional = Some(waiting);
@@ -1221,6 +1246,49 @@ impl ViewPasskeys {
     }
 }
 
+/// Names the request in the log. A private tab leaves no site in the journal.
+fn passkey_subject(view: &WebView, page: &enpass::PageRequest) -> String {
+    if view
+        .network_session()
+        .is_some_and(|session| session.is_ephemeral())
+    {
+        return "a private tab".into();
+    }
+    let app_id = if page.app_id.is_some() {
+        "with"
+    } else {
+        "without"
+    };
+    format!(
+        "{:?} (RP ID {:?}, {app_id} AppID)",
+        page.document_origin,
+        page.rp_id.as_deref().unwrap_or_default()
+    )
+}
+
+fn refuse_passkey(respond: PasskeyResponder, subject: &str, reason: &str) {
+    log::warn!("passkey request from {subject} not allowed: {reason}");
+    respond(serde_json::json!({"type": "not_allowed"}));
+}
+
+fn log_passkey_result(
+    subject: &str,
+    result: &anyhow::Result<(enpass::Reply, Option<enpass::Attachment>)>,
+) {
+    let (reply, provider) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            log::warn!("passkey request from {subject}: {error:#}");
+            return;
+        }
+    };
+    let provider = provider
+        .as_ref()
+        .map_or("no provider", enpass::Attachment::label);
+    let outcome = reply.outcome();
+    log::info!("passkey request from {subject}, {provider}: {outcome}");
+}
+
 fn start_passkey_request(
     tab: TabId,
     state: &ViewPasskeyState,
@@ -1229,32 +1297,43 @@ fn start_passkey_request(
     events: &UnboundedSender<Event>,
 ) {
     let WaitingPasskey { id, page, respond } = waiting;
+    let subject = passkey_subject(view, &page);
     let mut passkeys = state.borrow_mut();
     if passkeys.pending.is_some() || passkeys.conditional.is_some() || passkeys.agent_fill.is_some()
     {
-        respond(serde_json::json!({"type": "not_allowed"}));
+        refuse_passkey(respond, &subject, "another request is pending");
         return;
     }
     let Some(uri) = passkeys.committed_uri(view) else {
-        respond(serde_json::json!({"type": "not_allowed"}));
+        refuse_passkey(respond, &subject, "no committed document");
         return;
     };
     let (request, client_data) = match enpass::Request::from_page(id.clone(), &uri, page) {
         Ok(request) => request,
         Err(error) => {
-            log::debug!("invalid Enpass request: {error}");
-            respond(serde_json::json!({"type": "not_allowed"}));
+            refuse_passkey(respond, &subject, &error.to_string());
             return;
         }
     };
     let Some(slot) = PasskeySlot::acquire() else {
-        respond(serde_json::json!({"type": "not_allowed"}));
+        refuse_passkey(respond, &subject, "too many pending requests");
         return;
     };
     let weak_state = Rc::downgrade(state);
     let events = events.clone();
     let task = glib::MainContext::default().spawn_local(async move {
         let result = crate::security_key::request_passkey(tab, &events, &request).await;
+        log_passkey_result(&subject, &result);
+        if let Ok((enpass::Reply::NoCredential, Some(provider))) = &result {
+            emit_event(
+                &events,
+                Event::PasskeyMissing {
+                    tab,
+                    origin: request.origin,
+                    provider: *provider,
+                },
+            );
+        }
         if let Some(state) = weak_state.upgrade() {
             let pending = state.borrow_mut().pending.take();
             if let Some(pending) = pending {
@@ -1274,12 +1353,8 @@ fn passkey_reply(
     result: anyhow::Result<(enpass::Reply, Option<enpass::Attachment>)>,
     client_data: &str,
 ) -> serde_json::Value {
-    let (reply, attachment) = match result {
-        Ok(result) => result,
-        Err(error) => {
-            log::warn!("passkey request: {error:#}");
-            return serde_json::json!({"type":"error"});
-        }
+    let Ok((reply, attachment)) = result else {
+        return serde_json::json!({"type":"error"});
     };
     let mut value = serde_json::json!(reply);
     if matches!(
@@ -1379,6 +1454,12 @@ enum FillTarget {
     Automatic,
 }
 
+impl FillTarget {
+    fn selected(inline: bool) -> Self {
+        if inline { Self::Inline } else { Self::Toolbar }
+    }
+}
+
 const LOGIN_FILL_BODY: &str = concat!(
     "return ",
     include_str!("../assets/enpass/fill.js"),
@@ -1455,7 +1536,7 @@ async fn fill_selected_login(
     inline: bool,
     username_only: bool,
 ) -> LoginFillOutcome {
-    if username_only {
+    if username_only || !account.has_password {
         let Some(view) = view.upgrade() else {
             return LoginFillOutcome::Unavailable;
         };
@@ -1464,7 +1545,7 @@ async fn fill_selected_login(
             &binding.origin,
             &binding.document,
             account.username_argument(),
-            FillTarget::Inline,
+            FillTarget::selected(inline),
         )
         .await;
     }
@@ -1506,11 +1587,7 @@ async fn request_login_fill(
         &origin,
         &document_id,
         credentials.into_json_argument(),
-        if inline {
-            FillTarget::Inline
-        } else {
-            FillTarget::Toolbar
-        },
+        FillTarget::selected(inline),
     )
     .await
 }
@@ -3725,6 +3802,7 @@ mod tests {
                     id: "fixture-id".into(),
                     title: "Fixture".into(),
                     username: "fixture-user".into(),
+                    has_password: true,
                 }],
                 ticket,
             }),
