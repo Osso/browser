@@ -396,7 +396,7 @@ class ToolbarCheck:
             image = Image.open(self.snapshot()).convert("RGB")
             left, _, _, bottom = SUGGESTIONS
             column = image.crop((left - 40, SUGGESTIONS[1], left + 40, bottom))
-            pixels = sum(pixel == FAVICON_COLOR for pixel in column.getdata())
+            pixels = sum(pixel == FAVICON_COLOR for pixel in column.get_flattened_data())
             rows = pixels / STYLE["SUGGESTION_ICON"] ** 2
             return rows > 1.8, f"favicon area of {rows:.1f} rows"
 
@@ -414,11 +414,11 @@ class ToolbarCheck:
         return self.location(self.base + "/", lambda: self.seat.key("Return"))
 
     def backspace_rejects_completion(self):
-        self.type_address("127.0")
+        self.type_address("127")
         self.wait(lambda: self.address_text(self.base.removeprefix("http://") + "/"))
         self.seat.key("BackSpace")
-        self.wait(lambda: self.address_text("127.0"))
-        return self.location("https://search.brave.com/search?q=127.0",
+        self.wait(lambda: self.address_text("127"))
+        return self.location("https://search.brave.com/search?q=127",
                              lambda: self.seat.key("Return"))
 
     def revert(self):
