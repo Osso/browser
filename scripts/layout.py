@@ -132,8 +132,15 @@ SEARCH_ROW = suggestion_crop(0)
 # A visited page has its title above its address.
 HISTORY_ROW = (*suggestion_crop(1)[:3],
                SUGGESTION_ROWS_TOP + SUGGESTION_HEIGHT + STYLE["SUGGESTION_PAGE_HEIGHT"] - 2)
-SUGGESTIONS = (ADDRESS_TEXT_LEFT, SUGGESTION_TOP, ADDRESS_RIGHT,
-               SUGGESTION_ROWS_TOP + 5 * STYLE["SUGGESTION_PAGE_HEIGHT"])
+
+
+def suggestion_list(pages):
+    """The first row and `pages` visited pages, without the web page below."""
+    return (ADDRESS_TEXT_LEFT, SUGGESTION_TOP, ADDRESS_RIGHT,
+            SUGGESTION_ROWS_TOP + SUGGESTION_HEIGHT + pages * STYLE["SUGGESTION_PAGE_HEIGHT"])
+
+
+SUGGESTIONS = suggestion_list(4)
 
 # The default horizontal panel bar is as tall as the address toolbar.
 TAB_LIST_TOP = TOOLBAR_HEIGHT + MARGIN
