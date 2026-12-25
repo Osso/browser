@@ -77,7 +77,6 @@ impl Suggestion {
         }
     }
 
-    #[cfg(feature = "history")]
     fn visited_url(&self) -> Option<&String> {
         match &self.target {
             SuggestionTarget::Url(url) if self.visited => Some(url),
@@ -178,6 +177,25 @@ fn completion(typed: &str, address: &str) -> Option<String> {
     start.eq_ignore_ascii_case(typed).then(|| rest.to_owned())
 }
 
+/// The field's text for a page row that the user selected, and the length of
+/// its part before the highlight. An address that continues the typed text is
+/// shown as its completion; any other address replaces the text.
+fn selected_address(typed: &str, url: &str) -> (String, usize) {
+    let (scheme, _, _) = split_display_url(url);
+    let address = &url[scheme.len()..];
+    let without_www = address.strip_prefix("www.").unwrap_or(address);
+    let rest = [url, address, without_www]
+        .into_iter()
+        .find_map(|address| completion(typed, address));
+    match rest {
+        Some(rest) => (format!("{typed}{rest}"), typed.len()),
+        None => {
+            let address = url.strip_prefix("https://").unwrap_or(url);
+            (address.to_owned(), address.len())
+        }
+    }
+}
+
 fn autofill_row(origin: String) -> Suggestion {
     let (_, host, path) = split_display_url(&origin);
     Suggestion {
@@ -235,10 +253,13 @@ pub struct Toolbar {
     suggestions: Vec<Suggestion>,
     command_targets: Vec<CommandTarget>,
     selected: usize,
-    /// The user's text since the field got focus, without the completion.
+    /// The user's text since the field got focus, without a completion or the
+    /// address of a selected row.
     typed: Option<String>,
-    /// The completion that the field shows after `typed`.
-    completion: String,
+    /// The field's text while `typed` is set.
+    shown: String,
+    /// The length of `shown` before its highlighted completion.
+    kept: usize,
     /// The last edit added text at the end, so the field may complete it.
     complete: bool,
     #[cfg(feature = "history")]
@@ -275,7 +296,8 @@ impl Toolbar {
             command_targets: Vec::new(),
             selected: 0,
             typed: None,
-            completion: String::new(),
+            shown: String::new(),
+            kept: 0,
             complete: false,
             #[cfg(feature = "history")]
             icons: SiteIcons::default(),
@@ -399,50 +421,75 @@ impl Toolbar {
     /// The field shows the page's address again.
     fn forget_edit(&mut self) {
         self.typed = None;
-        self.completion.clear();
         self.complete = false;
     }
 
-    /// Records the user's edit. Returns false for the field's own completion.
+    /// Records the user's edit. Returns false for the field's own change.
     fn accept_edit(&mut self, cx: &App) -> bool {
         let input = self.input.read(cx);
-        let text = input.value();
-        if let Some(typed) = &self.typed
-            && text.strip_prefix(typed.as_str()) == Some(self.completion.as_str())
-        {
+        let text = input.value().to_string();
+        let edited = self.typed.is_some();
+        if edited && text == self.shown {
             return false;
         }
-        let deleted = self
-            .typed
-            .as_ref()
-            .is_some_and(|typed| typed.starts_with(text.as_str()));
+        let deleted = edited && self.shown[..self.kept].starts_with(&text);
         self.complete = !deleted && input.cursor() == text.len();
-        self.typed = Some(text.to_string());
-        self.completion.clear();
+        self.record_typed(text);
         true
     }
 
-    /// Shows the selected row's completion after the typed text, selected so
-    /// that the next character replaces it.
+    fn record_typed(&mut self, text: String) {
+        self.kept = text.len();
+        self.shown.clone_from(&text);
+        self.typed = Some(text);
+    }
+
+    /// Shows the first row's completion after the typed text.
     fn show_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(typed) = &self.typed else {
             return;
         };
-        let completion = self
-            .suggestions
-            .get(self.selected)
-            .and_then(|row| row.completion.clone())
-            .unwrap_or_default();
-        if completion == self.completion {
+        let row = self.suggestions.first();
+        let rest = row.and_then(|row| row.completion.as_deref());
+        let text = format!("{typed}{}", rest.unwrap_or_default());
+        self.show_in_field(text, typed.len(), window, cx);
+    }
+
+    /// Shows the address of the row that the user selected with the keyboard.
+    /// A search, "Go to" or panel row, and a closed list, show the typed text.
+    fn show_selected_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.typed.is_none() {
+            self.record_typed(self.input.read(cx).value().to_string());
+        }
+        let typed = self.typed.as_deref().unwrap_or_default();
+        let row = self.suggestions.get(self.selected);
+        let (text, kept) = match row.and_then(Suggestion::visited_url) {
+            Some(url) => selected_address(typed, url),
+            None => (typed.to_owned(), typed.len()),
+        };
+        self.show_in_field(text, kept, window, cx);
+    }
+
+    /// Replaces the field's text and highlights the part after `kept`, so that
+    /// the next character replaces that part.
+    fn show_in_field(
+        &mut self,
+        text: String,
+        kept: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text == self.shown && kept == self.kept {
             return;
         }
-        let start = typed.len();
-        let (old_end, end) = (start + self.completion.len(), start + completion.len());
-        self.completion.clone_from(&completion);
+        let old_end = self.shown.len();
+        self.shown.clone_from(&text);
+        self.kept = kept;
         self.input.update(cx, |input, cx| {
-            input.set_selected_range(start..old_end, cx);
-            input.replace(completion, window, cx);
-            input.set_selected_range(start..end, cx);
+            let end = text.len();
+            input.set_selected_range(0..old_end, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(kept..end, cx);
         });
     }
 
@@ -549,7 +596,7 @@ impl Toolbar {
             "escape" => self.close_suggestions(),
             _ => return,
         }
-        self.show_completion(window, cx);
+        self.show_selected_row(window, cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -931,7 +978,7 @@ mod tests {
     use super::Suggestion;
     use super::{
         Settings, SuggestionTarget, Suggestions, build_suggestion_rows, display_host,
-        move_selection, split_display_url, style,
+        move_selection, selected_address, split_display_url, style,
     };
 
     #[test]
@@ -996,6 +1043,38 @@ mod tests {
             shown_rows("example.com", "https://example.com/", true),
             [("example.com/".into(), Some("/".into()))],
             "one row for one address"
+        );
+    }
+
+    #[test]
+    fn selected_page_completes_the_typed_text_or_replaces_it() {
+        let shown = |typed: &str, url: &str| {
+            let (text, kept) = selected_address(typed, url);
+            (text[..kept].to_owned(), text[kept..].to_owned())
+        };
+        let page = "https://github.com/world-of-osso/game-engine";
+        assert_eq!(
+            shown("github.com/worl", page),
+            ("github.com/worl".into(), "d-of-osso/game-engine".into())
+        );
+        assert_eq!(
+            shown("https://git", page),
+            (
+                "https://git".into(),
+                "hub.com/world-of-osso/game-engine".into()
+            )
+        );
+        assert_eq!(
+            shown("exam", "http://www.example.com/a"),
+            ("exam".into(), "ple.com/a".into())
+        );
+        assert_eq!(
+            shown("engine", page),
+            ("github.com/world-of-osso/game-engine".into(), String::new())
+        );
+        assert_eq!(
+            shown("engine", "http://example.com/engine"),
+            ("http://example.com/engine".into(), String::new())
         );
     }
 

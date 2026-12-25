@@ -405,8 +405,28 @@ class ToolbarCheck:
     def completion_follows_selection(self):
         self.seat.key("Down")
         self.wait(lambda: self.address_text("127.0"))
+        self.seat.key("Down")
+        self.wait(self.page_address)
+        self.seat.key("Up")
+        self.wait(lambda: self.address_text("127.0"))
         self.seat.key("Up")
         return self.wait(lambda: self.address_text(self.base.removeprefix("http://") + "/"))
+
+    def page_address(self):
+        text = re.sub(r"\s+", "", ocr(self.snapshot(), ADDRESS_REGION, psm=7))
+        base = self.base.removeprefix("http://")
+        return (re.fullmatch(re.escape(base) + r"/\w+\.html", text) is not None,
+                f"expected a page of {base}; address OCR: {text!r}")
+
+    def selected_page_replaces_text(self):
+        self.type_address("alpha")
+        self.wait(lambda: self.address_text("alpha"))
+        self.seat.key("Down")
+        self.wait(lambda: self.address_text(self.fixture_url("alpha")))
+        self.seat.key("Escape")
+        self.wait(lambda: self.address_text("alpha"))
+        self.type_address("alpha")
+        return self.history_selection("alpha", "Down")
 
     def typing_replaces_completion(self):
         self.seat.type(".0")
@@ -509,6 +529,7 @@ class ToolbarCheck:
         self.check("completion-follows-selection", self.completion_follows_selection)
         self.check("typing-replaces-completion", self.typing_replaces_completion)
         self.check("backspace-rejects-completion", self.backspace_rejects_completion)
+        self.check("selected-page-replaces-text", self.selected_page_replaces_text)
         self.check("escape-reverts-address", self.revert)
         self.check("unmatched-command-does-not-navigate", self.unmatched_command)
         self.check("reopen-container-keeps-tab-id", self.reopen_in_container)
