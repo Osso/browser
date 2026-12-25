@@ -415,7 +415,7 @@ class ToolbarCheck:
     def page_address(self):
         text = re.sub(r"\s+", "", ocr(self.snapshot(), ADDRESS_REGION, psm=7))
         base = self.base.removeprefix("http://")
-        return (re.fullmatch(re.escape(base) + r"/\w+\.html", text) is not None,
+        return (re.fullmatch(re.escape(base) + r"/[\w-]+\.html", text) is not None,
                 f"expected a page of {base}; address OCR: {text!r}")
 
     def selected_page_replaces_text(self):
