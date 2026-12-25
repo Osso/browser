@@ -359,7 +359,8 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
     if (strcmp(pin, "123456") != 0 || allowed_id || atomic_load(&uv_required))
       return FIDO_ERR_INVALID_ARGUMENT;
     record_call("discoverable_pin");
-  } else if (!allowed_id || !atomic_load(&uv_required) || pin) {
+  } else if (!allowed_id || pin ||
+             (allowed_id != u2f_id && !atomic_load(&uv_required))) {
     return FIDO_ERR_INVALID_ARGUMENT;
   }
 

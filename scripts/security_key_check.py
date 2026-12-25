@@ -297,6 +297,16 @@ def check_u2f_key(seat, origin, log):
     check_success(seat, origin, log, page, "framed-appid-")
     assert "VERIFIED AppID" in log.read_text(), log.read_text()
 
+    page = wait_page(seat, "framed-register-ready", "Register")
+    (seat.out / "touch").unlink()
+    click_text(seat, page, "Register")
+    chooser = wait_page(seat, "framed-registration-chooser", "Save a passkey")
+    click_chooser_label(seat, chooser, "USB security key")
+    wait_dialog(seat, "Security key", ["touch it"], "framed-exclude-prompt")
+    (seat.out / "touch").touch()
+    focus_app(seat, "browser")
+    wait_page(seat, "framed-excluded", "InvalidStateError")
+
     navigate(seat, origin + "/?u2f")
     page = wait_page(seat, "u2f-ready", "Start")
     chooser = request_assertion(seat, page, "u2f-chooser", origin)

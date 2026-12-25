@@ -50,7 +50,7 @@ function issueChallenge(response, mode) {
   if (!credential) return json(response, 400, { error: 'registration required' });
   const type = mode === '?create' ? 'webauthn.create' : 'webauthn.get';
   pendingChallenges.set(challenge, { type, credential, created: Date.now() });
-  json(response, 200, { challenge, credentialId: credential.id, rpId });
+  json(response, 200, { challenge, credentialId: credential.id, u2fId: u2f.id, rpId });
 }
 
 function consumeChallenge(clientData) {

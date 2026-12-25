@@ -27,7 +27,8 @@ const decodeBase64url = (value) => {
   );
 };
 
-async function register({ challenge, rpId }) {
+async function register({ challenge, rpId, u2fId }) {
+  const usesAppId = location.search === '?appid';
   const credential = await navigator.credentials.create({
     publicKey: {
       challenge: decodeBase64url(challenge),
@@ -44,7 +45,8 @@ async function register({ challenge, rpId }) {
         userVerification: 'required',
       },
       attestation: 'none',
-      extensions: { credProps: true },
+      excludeCredentials: usesAppId ? [{ type: 'public-key', id: decodeBase64url(u2fId) }] : [],
+      extensions: { credProps: true, ...(usesAppId ? { appidExclude: location.origin } : {}) },
       timeout: 20000,
     },
   });
