@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 from layout import (
     HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
-    ALPINE_RENAME, SIDEBAR_WIDTH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop, seat_px, suggestion_list,
+    ALPINE_RENAME, SIDEBAR_WIDTH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop, seat_px, page_suggestion_crop, SEARCH_ROW,
 )
 from seat import TARGET, Seat, read_image_text, serve_fixtures
 
@@ -358,11 +358,13 @@ def check_panel(checks, seat, base):
 
 def check_suggestions(checks, seat, base, expected):
     def observe(image):
-        text = region(image, suggestion_list(expected))
-        titles = {name for name, title, _ in PAGES if title.lower() in text}
+        first = region(image, SEARCH_ROW, psm=7)
+        # One row more than expected, to notice a page above the limit.
+        rows = [region(image, page_suggestion_crop(index)) for index in range(expected + 1)]
         # OCR sometimes reads the "h" of "/history-" as "n"; the page suffix is still unique.
-        paths = {name for name, _, _ in PAGES if f"-{name}.html" in text}
-        return "go to" in text and titles == paths and len(titles) == expected, text
+        shown = [any(title.lower() in row and f"-{name}.html" in row for name, title, _ in PAGES)
+                 for row in rows]
+        return "go to" in first and shown == [True] * expected + [False], f"{first}\n{rows}"
 
     checks.check(
         seat,
