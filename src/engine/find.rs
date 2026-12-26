@@ -5,6 +5,8 @@ use wpe_webkit::{FindOptions, WebView, WebViewExt as _};
 
 use super::{Event, TabId, send_event};
 
+const WORLD: &str = "browser-find";
+
 /// WebKit reports a page with more matches as [`u32::MAX`].
 pub const MAX_COUNTED: u32 = 1000;
 
@@ -37,9 +39,28 @@ pub(super) fn run(view: &WebView, find: &Find) {
     };
     let options = FindOptions::CASE_INSENSITIVE | FindOptions::WRAP_AROUND;
     match find {
-        Find::Text(text) => controller.search(text, options.bits(), MAX_COUNTED),
+        Find::Text(text) => {
+            collapse_selection(view);
+            controller.search(text, options.bits(), MAX_COUNTED);
+        }
         Find::Next => controller.search_next(),
         Find::Previous => controller.search_previous(),
         Find::Finish => controller.search_finish(),
     }
+}
+
+/// WebKit searches after the selection, which is the match of the text typed so far. From the
+/// start of that match, a longer text can match at the same place.
+fn collapse_selection(view: &WebView) {
+    view.evaluate_javascript(
+        "if (getSelection().rangeCount) getSelection().collapseToStart()",
+        Some(WORLD),
+        None,
+        gio::Cancellable::NONE,
+        |result| {
+            if let Err(error) = result {
+                log::warn!("find in page: move the selection: {error}");
+            }
+        },
+    );
 }

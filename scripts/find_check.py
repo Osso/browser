@@ -38,8 +38,8 @@ def check(out, binary):
     pages.mkdir(parents=True)
     for name in ("first", "second"):
         (pages / f"{name}.html").write_text(PAGE.format(name=name))
-    with serve_fixtures(pages) as base_url:
-        seed_tabs(out, base_url)
+    with serve_fixtures(pages) as server:
+        seed_tabs(out, f"http://127.0.0.1:{server.server_port}")
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
             wait_for_text(seat, "page-loaded", ["documentation examples"], ["orchard"])
