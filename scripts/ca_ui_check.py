@@ -16,12 +16,14 @@ import time
 from pathlib import Path
 
 from history_check import word_point
-from layout import ROOT
+from layout import ROOT, config_page_button
 from PIL import Image, ImageOps
 from seat import Seat, is_unused_tmp_directory, read_image_text
 
 WIDTH = 1280
 HEIGHT = 720
+# The place of the page in the page list.
+CERTIFICATES = 6
 PREVIEW_CA = ROOT / "scripts/fixtures/ca-preview.pem"
 
 
@@ -168,7 +170,7 @@ def run_check(binary: Path, out: Path) -> None:
         seat.type("about:config")
         seat.key("Return")
         wait_for_text(seat, "Certificates")
-        click_label(seat, "Certificates")
+        seat.click(*config_page_button(CERTIFICATES))
         wait_for_text(seat, "Browser-only CA roots")
         wait_for_text(seat, "No browser-only CA roots are installed")
         if authority.exists():
