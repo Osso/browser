@@ -29,7 +29,7 @@ from sidebar_check import text_crop
 from tab_menu_check import Probe, text_positions
 from layout import CONFIG_LEFT, CONFIG_PAGES, SCREEN_WIDTH, SCREEN_HEIGHT, seat_px
 
-UTILITY_SURFACE = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
+UTILITY_SURFACE = (CONFIG_LEFT - 5, PAGE_Y, SCREEN_WIDTH - CONFIG_LEFT + 5, SCREEN_HEIGHT - PAGE_Y)
 BACKUP_CATEGORIES = (CONFIG_LEFT, PAGE_Y + seat_px(170), seat_px(672), seat_px(75))
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
