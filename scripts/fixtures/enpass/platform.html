@@ -43,7 +43,8 @@ async function register() {
   const options = await (await fetch('/register-options')).json();
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON({
     ...options,
-    excludeCredentials: options.excludeCredentials.map(id => ({ type: 'public-key', id })),
+    // The vault holds the server's excluded passkey; this case needs a new one.
+    excludeCredentials: [],
     pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
     authenticatorSelection: {
       authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required',
