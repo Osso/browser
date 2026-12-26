@@ -1577,7 +1577,7 @@ async fn request_login_fill(
     } = binding;
     let credentials = match enpass::request_picker_fill(&origin, &document_id, ticket, &id).await {
         Ok(Some(enpass::PasswordReply::Password(credentials))) => credentials,
-        Ok(Some(enpass::PasswordReply::Denied)) => return LoginFillOutcome::Denied,
+        Ok(Some(enpass::PasswordReply::Denied(_))) => return LoginFillOutcome::Denied,
         Ok(Some(enpass::PasswordReply::Error) | None) => return LoginFillOutcome::Unavailable,
         Err(error) => {
             log::warn!("Enpass password request: {error:#}");

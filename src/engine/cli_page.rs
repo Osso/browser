@@ -363,7 +363,7 @@ impl AgentFill {
             {
                 credentials
             }
-            Ok(Some(enpass::PasswordReply::Denied)) => return Err("denied".into()),
+            Ok(Some(enpass::PasswordReply::Denied(denial))) => return Err(denial.to_string()),
             _ => return Err("unavailable".into()),
         };
         let login = credentials.into_json_argument();
@@ -403,13 +403,13 @@ mod tests {
 
     #[test]
     #[ignore = "requires headless WPE and a fresh isolated XDG_STATE_HOME"]
-    fn agent_fill_cancels_on_same_origin_navigation() {
+    fn agent_fill_cancels_on_navigation_and_reports_a_denial() {
         use crate::engine::{
             connect_enpass, enpass_content_manager,
             page_context_menu::tests::{fixture_view_with, wait_for_load},
         };
         use std::{
-            io::Read,
+            io::{Read, Write},
             os::unix::net::{UnixListener, UnixStream},
             path::PathBuf,
         };
@@ -450,17 +450,7 @@ mod tests {
                 std::io::ErrorKind::WouldBlock
             );
             start(&binding.origin);
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut provider = loop {
-                match listener.accept() {
-                    Ok((conn, _)) => break conn,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "no Enpass preflight request");
-                        glib::timeout_future(Duration::from_millis(10)).await;
-                    }
-                    Err(e) => panic!("{e}"),
-                }
-            };
+            let mut provider = accept_request(&listener).await;
             wait_for_load(&view, load).await;
             let next = state.borrow().login_binding(&view).unwrap();
             assert_eq!(next.origin, binding.origin);
@@ -485,7 +475,40 @@ mod tests {
                 .unwrap()
                 .to_boolean()
             );
+
+            start(&next.origin);
+            let mut provider = accept_request(&listener).await;
+            let denial = br#"{"type":"denied","reason":"locked"}"#;
+            provider
+                .write_all(&(denial.len() as u32).to_le_bytes())
+                .unwrap();
+            provider.write_all(denial).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let answer = loop {
+                if let Ok(answer) = rx.try_recv() {
+                    break answer;
+                }
+                assert!(Instant::now() < deadline, "no answer to the denied fill");
+                glib::timeout_future(Duration::from_millis(10)).await;
+            };
+            assert_eq!(answer.unwrap_err(), "denied: locked");
         });
+    }
+
+    async fn accept_request(
+        listener: &std::os::unix::net::UnixListener,
+    ) -> std::os::unix::net::UnixStream {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((conn, _)) => return conn,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "no Enpass fill request");
+                    glib::timeout_future(Duration::from_millis(10)).await;
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
     }
 
     #[test]

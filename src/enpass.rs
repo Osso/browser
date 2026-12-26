@@ -475,9 +475,27 @@ impl Drop for SecretString {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PasswordReply {
     Password(LoginPassword),
-    Denied,
+    Denied(Denial),
     Error,
 }
+
+/// Displays as the answer for `browser-cli`: `denied` or `denied: REASON`.
+/// Enpass gives no reason when there is not exactly one matching login.
+#[derive(Debug, Deserialize)]
+pub struct Denial {
+    reason: Option<String>,
+}
+
+impl std::fmt::Display for Denial {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.reason {
+            Some(reason) => write!(formatter, "denied: {reason}"),
+            None => formatter.write_str("denied"),
+        }
+    }
+}
+
+impl std::error::Error for Denial {}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
@@ -560,12 +578,13 @@ pub(crate) struct CliIdentity {
 
 /// The shared-tab listener is synchronous. Bound this check so a stalled
 /// provider cannot block unrelated CLI requests indefinitely.
+/// A refusal by Enpass itself is a [`Denial`] error.
 pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
     #[derive(Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     enum Verification {
         Verified,
-        Denied,
+        Denied(Denial),
         Error,
     }
 
@@ -579,11 +598,11 @@ pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
             .await
         })
         .context("Enpass caller verification timed out")??;
-    ensure!(
-        matches!(reply, Some(Verification::Verified)),
-        "Enpass did not verify CLI"
-    );
-    Ok(())
+    match reply {
+        Some(Verification::Verified) => Ok(()),
+        Some(Verification::Denied(denial)) => Err(denial.into()),
+        Some(Verification::Error) | None => anyhow::bail!("Enpass did not verify CLI"),
+    }
 }
 
 pub async fn request_agent_fill(
@@ -1425,10 +1444,15 @@ mod tests {
         };
         assert_eq!(credentials.username, "test-user");
         assert_eq!(credentials.password.as_str(), "test-password");
-        assert!(matches!(
-            serde_json::from_str(r#"{"type":"denied"}"#).unwrap(),
-            PasswordReply::Denied
-        ));
+        for (reply, answer) in [
+            (r#"{"type":"denied"}"#, "denied"),
+            (r#"{"type":"denied","reason":"locked"}"#, "denied: locked"),
+        ] {
+            let PasswordReply::Denied(denial) = serde_json::from_str(reply).unwrap() else {
+                panic!("expected a denial")
+            };
+            assert_eq!(denial.to_string(), answer);
+        }
         assert!(matches!(
             serde_json::from_str(r#"{"type":"error","message":"unknown id"}"#).unwrap(),
             PasswordReply::Error

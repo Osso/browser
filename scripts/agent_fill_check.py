@@ -1,9 +1,9 @@
 """Check the installed CLI and Browser on an isolated Enpass test-rp seat.
 
-Start the private seat, pinned Browser and unlocked disposable test-rp vault.
+Start the private seat, pinned Browser and disposable test-rp vault, unlocked;
+with --locked, the vault must be locked.
 The localhost form reports Waiting, Exact synthetic fill, or Unexpected submit
-in #status, and exposes #clear. Run before and after a native password pick
-in the same Browser process. Never use a normal desktop profile.
+in #status, and exposes #clear. Never use a normal desktop profile.
 """
 
 import argparse
@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 
-def check(seat_file, port, wrong_port, approved):
+def check(seat_file, port, wrong_port, locked):
     seat = json.loads(seat_file.read_text())
     runtime = Path(seat["XDG_RUNTIME_DIR"]).resolve(strict=True)
     original = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
@@ -41,10 +41,10 @@ def check(seat_file, port, wrong_port, approved):
         )
         launcher.chmod(0o700)
         env["PATH"] = directory + os.pathsep + env["PATH"]
-        check_fill(env, port, wrong_port, approved)
+        check_fill(env, port, wrong_port, locked)
 
 
-def check_fill(env, port, wrong_port, approved):
+def check_fill(env, port, wrong_port, locked):
     cli = Path.home() / ".cargo/bin/browser-cli"
     session = f"synthetic-fill-{uuid.uuid4().hex}"
     origin = f"http://localhost:{port}"
@@ -85,9 +85,9 @@ def check_fill(env, port, wrong_port, approved):
     try:
         call("wait", "--ready", "#clear")
         call("click", "#clear")
-        if not approved:
-            fill(origin, "agent-test-user", "denied")
-            print("PASS no native grant: denied")
+        if locked:
+            fill(origin, "agent-test-user", "denied: locked")
+            print("PASS locked vault: denied with its reason")
             return
         fill(other, "agent-test-user", "unavailable")
         fill(origin, "other-site-user", "denied")
@@ -105,6 +105,6 @@ if __name__ == "__main__":
     parser.add_argument("seat", type=Path)
     parser.add_argument("port", type=int)
     parser.add_argument("wrong_port", type=int)
-    parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--locked", action="store_true")
     args = parser.parse_args()
-    check(args.seat, args.port, args.wrong_port, args.approved)
+    check(args.seat, args.port, args.wrong_port, args.locked)
