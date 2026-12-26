@@ -396,13 +396,20 @@ def check_inline(seat, origin, fake):
                 seat, f"http://localhost:{server.server_port}", fake, above=True
             )
 
-    check_password(seat, origin, fake, "logins-password.html", "password")
-    check_password(seat, origin, fake, "logins-frame.html", "framed-password")
+    check_password(seat, origin, fake, "logins-password.html", "password", "Enter your secret")
+    check_password(
+        seat,
+        origin,
+        fake,
+        "logins-frame.html",
+        "framed-password",
+        "Page with a frame",
+    )
 
 
-def check_password(seat, origin, fake, page, name):
+def check_password(seat, origin, fake, page, name, ready_text):
     navigate(seat, f"{origin}/{page}")
-    field = focus_inline_field(seat, "Password", f"{name}-inline", "Enter your secret")
+    field = focus_inline_field(seat, "Password", f"{name}-inline", ready_text)
     fake.mode = "approval"
     fake.approved.clear()
     seat.click(*inline_key_center(field))
