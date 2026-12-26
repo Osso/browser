@@ -1,3 +1,4 @@
+use crate::enpass::{Denial, NoConnection};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::fmt;
@@ -399,9 +400,11 @@ fn verify_fill_caller(
     if let SharedCommand::EnpassFill { caller, .. } = &mut request.command {
         *caller = Some(CliCaller::authenticate(stream).map_err(|error| {
             log::debug!("Enpass CLI verification refused: {error}");
-            error
-                .downcast::<crate::enpass::Denial>()
-                .map_or_else(|_| "denied".into(), |denial| denial.to_string())
+            if error.is::<Denial>() || error.is::<NoConnection>() {
+                error.to_string()
+            } else {
+                "denied".into()
+            }
         })?);
     }
     Ok(request)

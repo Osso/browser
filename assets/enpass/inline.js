@@ -36,6 +36,7 @@
         return input.type === "email" || autocomplete.includes("username") || autocomplete.at(-1) === "webauthn"
           || /user.?name|e-?mail|login|account/.test(identity);
       }
+      globalThis.__enpassIsLoginField = isLoginField;
 
       function composedParent(node) {
         return node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;

@@ -52,21 +52,25 @@
 
   let agentField = null;
   if (requestId !== null) {
-    const candidates = inputs.filter(isEligiblePassword);
+    const passwords = inputs.filter(isEligiblePassword);
+    // The first step of a login can ask only for the username.
+    const candidates = passwords.length ? passwords
+      : inputs.filter((input) => input.type !== "password" && globalThis.__enpassIsLoginField?.(input) && canFill(input));
     agentField = candidates.length === 1 ? candidates[0] : null;
     // Store actual nodes, not selectors or IDs that another node could reuse.
     const identityField = agentField && precedingUsername(inputs, agentField);
     if (preflight) {
       globalThis.__enpassAgentTarget = agentField && {
-        requestId, password: agentField, username: identityField,
+        requestId, field: agentField, username: identityField,
       };
-      return Boolean(agentField);
+      if (!agentField) return candidates.length ? "several_login_fields" : "no_login_field";
+      return agentField.type === "password" ? "password" : "username";
     }
     const target = globalThis.__enpassAgentTarget;
     if (target?.requestId !== requestId) return false;
     globalThis.__enpassAgentTarget = null;
     if (!agentField || !agentField.isConnected || !document.contains(agentField)
-        || agentField !== target.password || identityField !== target.username) return false;
+        || agentField !== target.field || identityField !== target.username) return false;
   }
 
   const automatic = inline === "automatic";
@@ -82,7 +86,7 @@
   if (inline && !automatic && (!field.isConnected || field.getRootNode({ composed: true }) !== document
       || field.type !== globalThis.__enpassFillTargetType || !canFill(field))) return false;
 
-  const usernameOnly = inline && (field.type === "email" || field.type === "text");
+  const usernameOnly = (inline || requestId !== null) && (field.type === "email" || field.type === "text");
   if (usernameOnly && password !== null) return false;
   // A saved login can have no password. Then a selection fills only the username.
   const identityOnly = password === null && !automatic && requestId === null;

@@ -339,10 +339,15 @@ impl fmt::Debug for LoginAccount {
 
 impl LoginAccount {
     pub fn username_argument(&self) -> SecretString {
-        let login = serde_json::to_string(&(&self.username, Option::<&str>::None))
-            .expect("serializing a username cannot fail");
-        SecretString(login)
+        username_argument(&self.username)
     }
+}
+
+/// A login without a password, for the fill script.
+pub fn username_argument(username: &str) -> SecretString {
+    let login = serde_json::to_string(&(username, Option::<&str>::None))
+        .expect("serializing a username cannot fail");
+    SecretString(login)
 }
 
 pub enum LoginList {
@@ -497,6 +502,18 @@ impl std::fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// No Enpass listens. Displays as the answer for `browser-cli`.
+#[derive(Debug)]
+pub struct NoConnection;
+
+impl std::fmt::Display for NoConnection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("unavailable: no_connection")
+    }
+}
+
+impl std::error::Error for NoConnection {}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct Address {
@@ -578,7 +595,7 @@ pub(crate) struct CliIdentity {
 
 /// The shared-tab listener is synchronous. Bound this check so a stalled
 /// provider cannot block unrelated CLI requests indefinitely.
-/// A refusal by Enpass itself is a [`Denial`] error.
+/// A refusal by Enpass itself is a [`Denial`] error, and a stopped Enpass a [`NoConnection`].
 pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
     #[derive(Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
@@ -601,7 +618,8 @@ pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
     match reply {
         Some(Verification::Verified) => Ok(()),
         Some(Verification::Denied(denial)) => Err(denial.into()),
-        Some(Verification::Error) | None => anyhow::bail!("Enpass did not verify CLI"),
+        None => Err(NoConnection.into()),
+        Some(Verification::Error) => anyhow::bail!("Enpass did not verify CLI"),
     }
 }
 

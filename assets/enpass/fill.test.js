@@ -42,6 +42,7 @@ function page(inputs, {
     HTMLInputElement: Input,
     Event,
     self,
+    __enpassIsLoginField: ({ type }) => type === 'email' || type === 'password',
     __enpassRoot: foreignFrame ? null : { __enpassDocument: documentId },
     __enpassFillTarget: target,
     __enpassFillTargetType: targetType,
@@ -302,7 +303,7 @@ test('agent fill requires exactly one eligible field and one prior exact request
   const password = new Input('password', form);
   const fixture = page([username, hidden, password]);
   assert.equal(fixture.run(agentFill), false);
-  assert.equal(fixture.run(agentPreflight), true);
+  assert.equal(fixture.run(agentPreflight), 'password');
   assert.equal(username.value, '');
   assert.equal(password.value, '');
   assert.equal(fixture.run({ ...agentFill, requestId: 'wrong-request' }), false);
@@ -313,14 +314,31 @@ test('agent fill requires exactly one eligible field and one prior exact request
   assert.equal(fixture.run(agentFill), false);
 });
 
-test('agent preflight rejects absent, hidden or ambiguous password fields', () => {
-  for (const fields of [[], [new Input('password', {}, hiddenFields.covered)],
-    [new Input('password'), new Input('password')]]) {
+test('agent preflight rejects absent, hidden or ambiguous login fields', () => {
+  for (const [reason, fields] of [
+    ['no_login_field', []],
+    ['no_login_field', [new Input('text'), new Input('password', {}, hiddenFields.covered)]],
+    ['several_login_fields', [new Input('password'), new Input('password')]],
+    ['several_login_fields', [new Input('email'), new Input('email')]],
+  ]) {
     const fixture = page(fields);
-    assert.equal(fixture.run(agentPreflight), false);
+    assert.equal(fixture.run(agentPreflight), reason);
     assert.equal(fixture.run(agentFill), false);
     for (const field of fields) assert.equal(field.value, '');
   }
+});
+
+test('agent fill writes only the username in a first step without a password field', () => {
+  const username = new Input('email');
+  const hidden = new Input('password', username.form, hiddenFields.covered);
+  const fixture = page([new Input('text'), username, hidden]);
+  assert.equal(fixture.run(agentPreflight), 'username');
+  assert.equal(fixture.run(agentFill), false, 'a password must not go into the username field');
+  assert.equal(username.value, '');
+  assert.equal(fixture.run(agentPreflight), 'username');
+  assert.equal(fixture.run({ ...agentFill, password: null }), true);
+  assert.equal(username.value, 'alex@test');
+  assert.equal(hidden.value, '');
 });
 
 test('agent fill rejects changed fields in the same document', () => {
@@ -330,7 +348,7 @@ test('agent fill rejects changed fields in the same document', () => {
     const password = new Input('password', form);
     const fields = [username, password];
     const fixture = page(fields);
-    assert.equal(fixture.run(agentPreflight), true);
+    assert.equal(fixture.run(agentPreflight), 'password');
     switch (change) {
       case 'replacement': fields[1] = new Input('password', form, { rect: password.rect }); break;
       case 'detached': password.isConnected = false; break;
@@ -350,7 +368,7 @@ test('agent fill rejects a changed origin, document or frame after preflight', (
     context => { context.__enpassRoot = null; }]) {
     const field = new Input('password');
     const fixture = page([field]);
-    assert.equal(fixture.run(agentPreflight), true);
+    assert.equal(fixture.run(agentPreflight), 'password');
     change(fixture.context);
     assert.equal(fixture.run(agentFill), false);
     assert.equal(field.value, '');

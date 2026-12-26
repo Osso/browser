@@ -42,6 +42,29 @@ PAGE = """<!doctype html>
 </script>
 """
 
+TWO_STEPS = """<!doctype html>
+<title>Agent fill in two steps</title>
+<form>
+  <input id="user" type="email">
+  <div id="second" hidden><input id="shown" disabled><input id="secret" type="password"></div>
+</form>
+<button id="next">Next</button>
+<p id="status">Waiting</p>
+<script>
+  const [user, second, shown, secret, status] =
+    ['user', 'second', 'shown', 'secret', 'status'].map(id => document.getElementById(id));
+  document.getElementById('next').onclick = () => {
+    shown.value = user.value;
+    user.hidden = true;
+    second.hidden = false;
+    status.textContent = `Step 2 of ${shown.value}`;
+  };
+  secret.oninput = () => {
+    if (secret.value === 'fixture-agent-password') status.textContent = 'Exact synthetic fill';
+  };
+</script>
+"""
+
 
 class Cli:
     def __init__(self, program, env, origin):
@@ -74,7 +97,7 @@ class Cli:
         )
         assert result.returncode == 1, f"{name}: exit status {result.returncode}"
         error = result.stderr.strip()
-        assert error == f"Error: {message}", f"{name}: {error!r}"
+        assert error.startswith(f"Error: Enpass fill {message}"), f"{name}: {error!r}"
         self.check_status("Waiting")
         print(f"PASS {name}: {message}")
 
@@ -87,21 +110,42 @@ class Cli:
         print("PASS unlocked vault: exact fill, no manual selection, no submission")
 
 
+def check_two_steps(cli):
+    cli.call("open", cli.origin + "/steps.html")
+    cli.call("wait", "--ready", "#next")
+    answer = cli.call(
+        "enpass-fill", "--origin", cli.origin, "--username", "agent-test-user"
+    )
+    assert answer.startswith("✓ Username filled."), answer
+    cli.call("click", "#next")
+    cli.check_status("Step 2 of agent-test-user")
+    cli.call("enpass-fill", "--origin", cli.origin, "--username", "agent-test-user")
+    cli.check_status("Exact synthetic fill")
+    print("PASS login in two steps: username, then password")
+
+
 def check_fills(seat, cli, enpass):
+    no_match = "denied: Enpass did not find exactly one login"
     cli.call("open", cli.origin + "/index.html")
     cli.call("wait", "--ready", "#clear")
-    cli.check_refused("Enpass not running", "Enpass fill denied")
+    cli.check_refused("Enpass not running", "unavailable: Enpass does not run")
     start_real_enpass(seat, enpass)
-    cli.check_refused("locked vault", "Enpass fill denied: locked")
+    cli.check_refused("locked vault", "denied: Enpass is locked")
     unlock_real_enpass(seat)
     cli.check_refused(
-        "other origin", "Enpass fill unavailable", origin="http://localhost:1"
+        "other origin",
+        "unavailable: the tab shows another origin",
+        origin="http://localhost:1",
     )
-    cli.check_refused("unknown account", "Enpass fill denied", account="nobody")
-    cli.check_refused(
-        "account of another port", "Enpass fill denied", account="test-rp-user"
-    )
+    cli.check_refused("unknown account", no_match, account="nobody")
+    cli.check_refused("account of another port", no_match, account="test-rp-user")
     cli.check_filled()
+    check_two_steps(cli)
+    cli.call("open", cli.origin + "/empty.html")
+    cli.call("wait", "--ready", "#status")
+    cli.check_refused(
+        "no login field", "unavailable: the page shows no username or password field"
+    )
 
 
 def check(out, binary, enpass):
@@ -113,6 +157,8 @@ def check(out, binary, enpass):
     web = out / "web"
     web.mkdir(parents=True)
     (web / "index.html").write_text(PAGE)
+    (web / "steps.html").write_text(TWO_STEPS)
+    (web / "empty.html").write_text("<!doctype html><p id=status>Waiting</p>")
     with (
         serve_fixtures(web) as server,
         tempfile.TemporaryDirectory(prefix="browser-agent-fill-") as directory,

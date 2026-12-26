@@ -51,10 +51,17 @@ impl AgentFillReply {
 impl Drop for AgentFillReply {
     fn drop(&mut self) {
         if let Some(reply) = self.0.take() {
-            let _ = reply.try_send(Err("unavailable".into()));
+            let _ = reply.try_send(Err(unavailable(PAGE_CHANGED)));
         }
     }
 }
+
+/// `browser-cli` has a text for each reason.
+fn unavailable(reason: &str) -> String {
+    format!("unavailable: {reason}")
+}
+
+const PAGE_CHANGED: &str = "page_changed";
 
 /// How long a page command waits for a document.
 const DOCUMENT_WAIT: Duration = Duration::from_secs(3);
@@ -259,23 +266,24 @@ fn start_agent_fill(
     reply: CliReply,
 ) {
     let mut current = state.borrow_mut();
-    let binding = current
-        .login_binding(view)
-        .filter(|binding| binding.origin == origin);
-    let Some(binding) = binding else {
-        let _ = reply.try_send(Err("unavailable".into()));
-        return;
+    let binding = match current.login_binding(view) {
+        _ if view.is_loading() => Err("loading"),
+        Some(binding) if binding.origin == origin => Ok(binding),
+        _ => Err("other_origin"),
     };
-    if view.is_loading()
-        || !caller.connected()
-        || username.is_empty()
-        || current.agent_fill.is_some()
-        || current.logins.is_some()
-        || current.pending.is_some()
-    {
-        let _ = reply.try_send(Err("unavailable".into()));
-        return;
-    }
+    let is_busy =
+        current.agent_fill.is_some() || current.logins.is_some() || current.pending.is_some();
+    let binding = match binding {
+        Ok(_) if is_busy => Err("busy"),
+        binding => binding,
+    };
+    let binding = match binding {
+        Ok(binding) => binding,
+        Err(reason) => {
+            let _ = reply.try_send(Err(unavailable(reason)));
+            return;
+        }
+    };
     let id = glib::uuid_string_random().to_string();
     let fill = AgentFill {
         tab,
@@ -295,7 +303,7 @@ fn start_agent_fill(
         .await
         {
             Either::Left((result, _)) => result,
-            Either::Right(_) => Err("unavailable".into()),
+            Either::Right(_) => Err(unavailable("timeout")),
         };
         fill.clear_operation();
         reply.finish(result);
@@ -342,13 +350,24 @@ impl AgentFill {
     }
 
     async fn run(&self) -> Result<String, String> {
-        if !self.evaluate("[null,null]", true).await {
-            return Err("unavailable".into());
+        let step = self.evaluate("[null,null]", true).await;
+        let (login, result) = match step.as_deref() {
+            Some("password") => (self.request_login().await?, "filled"),
+            // The caller already knows the username, so Enpass is not needed.
+            Some("username") => (enpass::username_argument(&self.username), "username filled"),
+            Some(reason @ ("no_login_field" | "several_login_fields")) => {
+                return Err(unavailable(reason));
+            }
+            _ => return Err(unavailable(PAGE_CHANGED)),
+        };
+        match self.evaluate(login.as_str(), false).await.as_deref() {
+            Some("true") => Ok(result.into()),
+            _ => Err(unavailable(PAGE_CHANGED)),
         }
-        if self.current_view().is_none() {
-            return Err("unavailable".into());
-        }
-        let credentials = match enpass::request_agent_fill(
+    }
+
+    async fn request_login(&self) -> Result<enpass::SecretString, String> {
+        let reply = enpass::request_agent_fill(
             &self.binding.origin,
             &self.binding.document,
             self.tab,
@@ -356,43 +375,38 @@ impl AgentFill {
             &self.id,
             self.caller.identity,
         )
-        .await
-        {
+        .await;
+        match reply {
             Ok(Some(enpass::PasswordReply::Password(credentials)))
                 if credentials.matches_username(&self.username) =>
             {
-                credentials
+                Ok(credentials.into_json_argument())
             }
-            Ok(Some(enpass::PasswordReply::Denied(denial))) => return Err(denial.to_string()),
-            _ => return Err("unavailable".into()),
-        };
-        let login = credentials.into_json_argument();
-        if self.evaluate(login.as_str(), false).await {
-            Ok("filled".into())
-        } else {
-            Err("unavailable".into())
+            Ok(Some(enpass::PasswordReply::Denied(denial))) => Err(denial.to_string()),
+            Ok(None) => Err(enpass::NoConnection.to_string()),
+            _ => Err(unavailable("enpass_error")),
         }
     }
 
-    async fn evaluate(&self, login: &str, preflight: bool) -> bool {
-        let Some(view) = self.current_view() else {
-            return false;
-        };
+    /// Returns the answer of the fill script as text, or `None` if the document has changed.
+    async fn evaluate(&self, login: &str, preflight: bool) -> Option<String> {
+        let view = self.current_view()?;
         let args = glib::VariantDict::new(None);
         args.insert("origin", self.binding.origin.as_str());
         args.insert("documentId", self.binding.document.as_str());
         args.insert("requestId", self.id.as_str());
         args.insert("login", login);
         args.insert("preflight", i32::from(preflight));
-        let result = view
+        let answer = view
             .call_async_javascript_function_future(
                 AGENT_FILL_BODY,
                 Some(&args.end()),
                 Some(ENPASS_WORLD),
                 None,
             )
-            .await;
-        result.is_ok_and(|value| value.to_boolean()) && self.current_view().is_some()
+            .await
+            .ok()?;
+        self.current_view().map(|_| answer.to_str().into())
     }
 }
 
@@ -444,7 +458,8 @@ mod tests {
                 )
             };
             start("http://localhost:8181");
-            assert_eq!(rx.try_recv().unwrap().unwrap_err(), "unavailable");
+            let answer = rx.try_recv().unwrap();
+            assert_eq!(answer.unwrap_err(), "unavailable: other_origin");
             assert_eq!(
                 listener.accept().unwrap_err().kind(),
                 std::io::ErrorKind::WouldBlock
@@ -455,7 +470,8 @@ mod tests {
             let next = state.borrow().login_binding(&view).unwrap();
             assert_eq!(next.origin, binding.origin);
             assert_ne!(next.document, binding.document);
-            assert_eq!(rx.try_recv().unwrap().unwrap_err(), "unavailable");
+            let answer = rx.try_recv().unwrap();
+            assert_eq!(answer.unwrap_err(), "unavailable: page_changed");
             provider
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
