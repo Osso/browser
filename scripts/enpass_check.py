@@ -48,10 +48,10 @@ def prepare_browser_desktop(out, binary):
     )
 
 
-def prepare_vault(home):
+def prepare_vault(home, *login_origin):
     vault = home / 'Documents/Enpass/Vaults/test-rp'
     subprocess.run(
-        [str(TARGET / 'debug/examples/test-rp-vault'), str(vault)],
+        [str(TARGET / 'debug/examples/test-rp-vault'), str(vault), *login_origin],
         env=dict(os.environ, HOME=str(home)),
         check=True,
         timeout=60,

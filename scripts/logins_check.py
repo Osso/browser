@@ -543,7 +543,7 @@ def check_fake(seat, origin, *, shadow_modal_only=False):
     popup_text(seat, "no-connection", "Cannot connect to Enpass")
 
 
-def unlock_real_enpass(seat, binary):
+def start_real_enpass(seat, binary):
     seat.run("niri", "msg", "action", "spawn", "--", str(binary))
     focus(seat, "enpass-gui")
     wait_text(seat, "enpass-login", "Enpass Vault")
@@ -551,6 +551,9 @@ def unlock_real_enpass(seat, binary):
     while not seat.enpass_socket.exists():
         assert time.monotonic() < deadline, "Enpass socket did not appear"
         time.sleep(0.1)
+
+
+def unlock_real_enpass(seat):
     focus(seat, "browser")
     seat.click(*KEY)
     popup_text(seat, "locked", "Unlock Enpass to see logins")
@@ -742,7 +745,8 @@ def restart_private_enpass(seat, binary):
     while pids[0] in seat_processes(seat.runtime):
         assert time.monotonic() < deadline, "private Enpass did not exit"
         time.sleep(0.1)
-    unlock_real_enpass(seat, binary)
+    start_real_enpass(seat, binary)
+    unlock_real_enpass(seat)
 
 
 def check_real(seat, origin, binary):
@@ -750,7 +754,8 @@ def check_real(seat, origin, binary):
     popup_text(seat, "no-connection", "Cannot connect to Enpass")
     seat.key("Escape")
     code = fixture_picker_code(seat, origin)
-    unlock_real_enpass(seat, binary)
+    start_real_enpass(seat, binary)
+    unlock_real_enpass(seat)
     focus(seat, "browser")
     check_pairing(seat, origin, "first-picker", code)
     check_paired_fill(seat, origin)

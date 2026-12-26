@@ -1,110 +1,145 @@
-"""Check the installed CLI and Browser on an isolated Enpass test-rp seat.
+"""Check `browser-cli enpass-fill` with the real Enpass app on a private seat.
 
-Start the private seat, pinned Browser and disposable test-rp vault, unlocked;
-with --locked, the vault must be locked.
-The localhost form reports Waiting, Exact synthetic fill, or Unexpected submit
-in #status, and exposes #clear. Never use a normal desktop profile.
+Uses a disposable vault, synthetic accounts, a stand-in Pi signer and copies of
+the installed browser-cli. Never uses the live vault, profile or signer.
 """
 
 import argparse
-import json
-import os
 import shutil
 import subprocess
+import sys
 import tempfile
-import uuid
 from pathlib import Path
 
+from enpass_check import prepare_vault
+from layout import focus
+from links_check import navigate
+from logins_check import picker_command, start_real_enpass, unlock_real_enpass
+from seat import Seat, serve_fixtures
+from shared_tab_check import CLI_TESTS
 
-def check(seat_file, port, wrong_port, locked):
-    seat = json.loads(seat_file.read_text())
-    runtime = Path(seat["XDG_RUNTIME_DIR"]).resolve(strict=True)
-    original = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
-    if runtime == original or not runtime.is_relative_to(seat_file.resolve().parent):
-        raise ValueError("expected a private runtime inside the test seat")
-    env = dict(
-        os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=seat["XDG_STATE_HOME"]
-    )
-    env.pop("BROWSER_CLI_TAB", None)
-    env.pop("BROWSER_CLI_SESSION", None)
-    # Pi and Browser both resolve sockets under XDG_RUNTIME_DIR. Only the
-    # real signer needs the original runtime until Pi has a socket option.
-    signer = shutil.which("pi")
-    if not signer:
-        raise RuntimeError("Pi signer not installed")
-    with tempfile.TemporaryDirectory(dir=runtime) as directory:
-        launcher = Path(directory) / "pi"
-        launcher.write_text(
-            "#!/usr/bin/python3 -I\nimport os, sys\n"
-            f"os.environ['XDG_RUNTIME_DIR'] = {str(original)!r}\n"
-            f"os.execv({signer!r}, ['pi', *sys.argv[1:]])\n"
-        )
-        launcher.chmod(0o700)
-        env["PATH"] = directory + os.pathsep + env["PATH"]
-        check_fill(env, port, wrong_port, locked)
+INSTALLED_CLI = Path.home() / ".cargo/bin/browser-cli"
+LIVE_ENPASS = Path.home() / ".local/libexec/enpass-gui/live/enpass-gui"
+PAGE = """<!doctype html>
+<title>Agent fill</title>
+<form>
+  <input id="user" autocomplete="username">
+  <input id="secret" type="password">
+</form>
+<button id="clear">Clear</button>
+<p id="status">Waiting</p>
+<script>
+  const [user, secret, status] = ['user', 'secret', 'status'].map(id => document.getElementById(id));
+  const update = () => {
+    const exact = user.value === 'agent-test-user' && secret.value === 'fixture-agent-password';
+    status.textContent = exact ? 'Exact synthetic fill' : 'Waiting';
+  };
+  document.addEventListener('input', update);
+  document.getElementById('clear').onclick = () => { user.value = secret.value = ''; update(); };
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    status.textContent = 'Unexpected submit';
+  };
+</script>
+"""
 
 
-def check_fill(env, port, wrong_port, locked):
-    cli = Path.home() / ".cargo/bin/browser-cli"
-    session = f"synthetic-fill-{uuid.uuid4().hex}"
-    origin = f"http://localhost:{port}"
-    other = f"http://localhost:{wrong_port}"
-    if port == wrong_port:
-        raise ValueError("use distinct fixture ports")
+class Cli:
+    def __init__(self, program, env, origin):
+        self.command = [program, "--browser", "browser", "--session", "agent-fill"]
+        self.env = env
+        self.origin = origin
 
-    def call(*args, refusal=None):
-        result = subprocess.run(
-            [cli, "--browser", "browser", "--session", session, *args],
-            env=env,
+    def run(self, *args):
+        return subprocess.run(
+            [*self.command, *args],
+            env=self.env,
             check=False,
             capture_output=True,
             text=True,
             timeout=75,
         )
-        if refusal:
-            if not result.returncode or refusal not in result.stderr.lower():
-                raise AssertionError(f"expected {refusal} from {args[0]}")
-        elif result.returncode:
-            raise AssertionError(f"{args[0]} failed: exit {result.returncode}")
+
+    def call(self, *args):
+        result = self.run(*args)
+        assert not result.returncode, f"{args[0]}: {result.stderr.strip()}"
         return result.stdout.strip()
 
-    def status(expected):
-        if call("get", "text", "#status") != expected:
-            raise AssertionError(f"expected fixture status {expected}")
+    def check_status(self, expected):
+        status = self.call("get", "text", "#status")
+        assert status == expected, f"page status {status!r}, expected {expected!r}"
 
-    def fill(site, account, refusal=None):
-        status("Waiting")
-        response = call(
-            "enpass-fill", "--origin", site, "--username", account, refusal=refusal
+    def check_refused(self, name, message, *, origin=None, account="agent-test-user"):
+        result = self.run(
+            "enpass-fill", "--origin", origin or self.origin, "--username", account
         )
-        if not refusal and response != "✓ Enpass fill completed":
-            raise AssertionError("unexpected fill response")
-        status("Waiting" if refusal else "Exact synthetic fill")
+        assert result.returncode == 1, f"{name}: exit status {result.returncode}"
+        error = result.stderr.strip()
+        assert error == f"Error: {message}", f"{name}: {error!r}"
+        self.check_status("Waiting")
+        print(f"PASS {name}: {message}")
 
-    call("open", origin + "/index.html")
-    try:
-        call("wait", "--ready", "#clear")
-        call("click", "#clear")
-        if locked:
-            fill(origin, "agent-test-user", "denied: locked")
-            print("PASS locked vault: denied with its reason")
-            return
-        fill(other, "agent-test-user", "unavailable")
-        fill(origin, "other-site-user", "denied")
-        fill(origin, "test-rp-user", "denied")
-        fill(origin, "agent-test-user")
-        print(
-            "PASS caller mismatch, wrong site, wrong port, exact synthetic fill without submission"
+    def check_filled(self):
+        answer = self.call(
+            "enpass-fill", "--origin", self.origin, "--username", "agent-test-user"
         )
-    finally:
-        call("close")
+        assert answer == "✓ Enpass fill completed", answer
+        self.check_status("Exact synthetic fill")
+        print("PASS unlocked vault: exact fill, no manual selection, no submission")
+
+
+def check_fills(seat, cli, enpass):
+    cli.call("open", cli.origin + "/index.html")
+    cli.call("wait", "--ready", "#clear")
+    cli.check_refused("Enpass not running", "Enpass fill denied")
+    start_real_enpass(seat, enpass)
+    cli.check_refused("locked vault", "Enpass fill denied: locked")
+    unlock_real_enpass(seat)
+    cli.check_refused(
+        "other origin", "Enpass fill unavailable", origin="http://localhost:1"
+    )
+    cli.check_refused("unknown account", "Enpass fill denied", account="nobody")
+    cli.check_refused(
+        "account of another port", "Enpass fill denied", account="test-rp-user"
+    )
+    cli.check_filled()
+
+
+def check(out, binary, enpass):
+    sys.path.append(str(CLI_TESTS))
+    from dummy_signer import Signer, cli_env
+
+    assert not out.exists() or not any(out.iterdir()), "use a fresh output directory"
+    app = picker_command(out, binary)
+    web = out / "web"
+    web.mkdir(parents=True)
+    (web / "index.html").write_text(PAGE)
+    with (
+        serve_fixtures(web) as server,
+        tempfile.TemporaryDirectory(prefix="browser-agent-fill-") as directory,
+    ):
+        origin = f"http://localhost:{server.server_port}"
+        # Enpass accepts only the browser-cli installed in its own home directory.
+        home = Path(directory) / "home"
+        program = home / ".cargo/bin/browser-cli"
+        program.parent.mkdir(parents=True)
+        shutil.copy2(INSTALLED_CLI, program)
+        prepare_vault(home, origin)
+        signer_home = Path(directory) / "signer"
+        signer_home.mkdir()
+        signer = Signer(signer_home)
+        signer.pin(out / "config", "browser")
+        env = {"RUST_LOG": "browser=debug,warn", "HOME": str(home)}
+        with Seat(app, out, scale=1, env=env) as seat:
+            focus(seat, "browser")
+            navigate(seat, origin + "/index.html")
+            check_fills(seat, Cli(program, cli_env(seat, signer), origin), enpass)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("seat", type=Path)
-    parser.add_argument("port", type=int)
-    parser.add_argument("wrong_port", type=int)
-    parser.add_argument("--locked", action="store_true")
+    parser.add_argument("out", type=Path, help="fresh output directory")
+    parser.add_argument("--binary", type=Path, required=True, help="Browser to test")
+    parser.add_argument("--enpass", type=Path, default=LIVE_ENPASS)
     args = parser.parse_args()
-    check(args.seat, args.port, args.wrong_port, args.locked)
+    check(args.out.resolve(), args.binary, args.enpass.resolve())
