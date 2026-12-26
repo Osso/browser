@@ -58,9 +58,13 @@ def check(out, binary):
         Seat([str(binary)], out, renderer="gles2", scale=1) as seat,
     ):
         sessions = Sessions(seat.runtime / "browser/shared-tab.sock", signer)
-        url = f"http://localhost:{server.server_port}/blur.html"
-        check_unload(seat, sessions, url, "close", close)
-        check_unload(seat, sessions, url, "sleep", wait_for_sleep)
+        # Two sites, because WebKit keeps the first tab's process for the next page of its site.
+        for host, name, unload in (
+            ("localhost", "close", close),
+            ("127.0.0.1", "sleep", wait_for_sleep),
+        ):
+            url = f"http://{host}:{server.server_port}/blur.html"
+            check_unload(seat, sessions, url, name, unload)
 
 
 def main():
