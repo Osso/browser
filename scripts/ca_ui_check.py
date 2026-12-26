@@ -67,14 +67,16 @@ def certificate_fingerprint(pem: Path) -> str:
 def preview_fingerprint(seat: Seat, image: Path) -> str:
     crop = seat.out / "fingerprint-line.png"
     _, y = word_point(image, (210, 140, WIDTH, HEIGHT), "256")
-    # Isolate the digest, not its SHA-256 label, and read dark text on white.
+    # Read dark text on white.
     with Image.open(image) as screen:
-        line = screen.crop((300, y - 12, 1000, y + 12)).convert("L")
+        line = screen.crop((210, y - 12, WIDTH, y + 12)).convert("L")
     line = ImageOps.invert(ImageOps.autocontrast(line))
     line.resize((line.width * 3, line.height * 3), Image.Resampling.LANCZOS).save(crop)
-    return read_image_text(
+    text = read_image_text(
         crop, "--psm", "7", "-c", "tessedit_char_whitelist=0123456789abcdef"
-    ).strip()
+    )
+    # The digest comes after its SHA-256 label.
+    return text.strip()[-64:]
 
 
 def click_label(seat: Seat, word: str):
@@ -94,7 +96,13 @@ def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     seat.click(1230, 22)  # Zenity's OK button on the 1280x720 private seat.
     preview = wait_for_text(seat, "Review certificate before import")
     image = seat.screenshot("certificate-preview")
-    return preview, preview_fingerprint(seat, image)
+    fingerprint = preview_fingerprint(seat, image)
+    # The buttons are below the visible part of the settings.
+    seat.move(WIDTH // 2, HEIGHT // 2)
+    time.sleep(0.2)
+    seat.scroll(20)
+    time.sleep(0.5)
+    return preview, fingerprint
 
 
 def browser_command(binary: Path, workspace: Path) -> list[str]:
@@ -103,6 +111,10 @@ def browser_command(binary: Path, workspace: Path) -> list[str]:
         "--ro-bind",
         "/",
         "/",
+        # The runtime directory of the Seat, where the browser puts its sockets.
+        "--bind",
+        "/tmp",
+        "/tmp",
         "--bind",
         str(workspace),
         str(workspace),
@@ -152,7 +164,7 @@ def run_check(binary: Path, out: Path) -> None:
         seat.type("about:config")
         seat.key("Return")
         wait_for_text(seat, "Certificates")
-        seat.click(1075, 113)
+        click_label(seat, "Certificates")
         wait_for_text(seat, "Browser-only CA roots")
         wait_for_text(seat, "No browser-only CA roots are installed")
         if authority.exists():

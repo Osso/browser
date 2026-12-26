@@ -39,6 +39,10 @@ def browser_command(
         "--ro-bind",
         "/",
         "/",
+        # The runtime directory of the Seat, where the browser puts its sockets.
+        "--bind",
+        "/tmp",
+        "/tmp",
         "--bind",
         str(workspace),
         str(workspace),
