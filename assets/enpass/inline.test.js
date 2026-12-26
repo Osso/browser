@@ -38,7 +38,19 @@ class Input extends Element {
   getBoundingClientRect() { return this.rect; }
 }
 
-function setup({ origin = "https://example.test", frame = true, hasRoot = true } = {}) {
+// Puts the document in a frame of `parent`, the top document.
+function embed(context, parent) {
+  delete context.__enpassDocument;
+  context.__enpassFill = () => true;
+  context.__enpassRoot = parent;
+  context.parent = parent;
+  context.frameElement = {
+    clientLeft: 2, clientTop: 3,
+    getBoundingClientRect: () => ({ left: 100, top: 200 }),
+  };
+}
+
+function setup({ origin = "https://example.test", foreignFrame = false, parentView, hasRoot = true } = {}) {
   const messages = [];
   const listeners = {};
   const windowListeners = {};
@@ -53,7 +65,6 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
   const context = {
     document: doc,
     self: { origin },
-    top: frame ? null : {},
     HTMLInputElement: Input,
     ShadowRoot: class {},
     URL,
@@ -67,7 +78,8 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
     __enpassDocument: "doc-1",
   };
   context.globalThis = context;
-  context.top = frame ? context.self : {};
+  context.__enpassRoot = foreignFrame ? null : context;
+  if (parentView) embed(context, parentView);
   runInNewContext(source, context);
   return {
     context, doc, listeners, windowListeners, messages,
@@ -291,16 +303,41 @@ test("ordinary search, OTP, disabled, and hidden fields do not show a button", (
   }
 });
 
-test("only HTTPS and exact HTTP localhost origins in the top frame install the affordance", () => {
-  for (const [origin, frame, expected] of [
-    ["http://example.test", true, false],
-    ["http://localhost:8080", true, true],
-    ["http://localhost.evil.test", true, false],
-    ["null", true, false],
-    ["https://example.test", false, false],
+test("a same-origin frame opens the picker at its place in the top document", () => {
+  const parentView = {
+    __enpassDocument: "top-doc", getComputedStyle: () => ({ paddingLeft: "10px", paddingTop: "20px" }),
+  };
+  const env = setup({ parentView });
+  const [leave] = env.windowListeners.pagehide;
+  leave();
+  assert.equal(env.messages.length, 0);
+
+  const input = new Input("password", { autocomplete: "current-password webauthn" });
+  focus(env, input);
+  activate(env);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{
+    type: "open_logins", document_id: "top-doc", document_origin: "https://example.test",
+    username_only: false, webauthn: false,
+    field_bounds: { left: 132, top: 263, right: 332, bottom: 295 },
+  }]);
+  assert.equal(parentView.__enpassInlineFill, env.context.__enpassFill);
+
+  leave();
+  assert.equal(parentView.__enpassInlineFill, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.messages[1])),
+    { type: "cancel_inline_login", document_id: "top-doc" });
+});
+
+test("only HTTPS and exact HTTP localhost origins without a foreign ancestor install the affordance", () => {
+  for (const [origin, foreignFrame, expected] of [
+    ["http://example.test", false, false],
+    ["http://localhost:8080", false, true],
+    ["http://localhost.evil.test", false, false],
+    ["null", false, false],
+    ["https://example.test", true, false],
   ]) {
-    const env = setup({ origin, frame });
+    const env = setup({ origin, foreignFrame });
     focus(env, new Input("email"));
-    assert.equal(Boolean(env.host), expected, `${origin}, top=${frame}`);
+    assert.equal(Boolean(env.host), expected, `${origin}, foreign=${foreignFrame}`);
   }
 });

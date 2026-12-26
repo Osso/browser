@@ -1,5 +1,5 @@
 //! Passkey replies through the real WebKit bridge, before and after WebKit
-//! releases its idle UI-process deserialization context (10 s).
+//! releases its idle UI-process deserialization context (10 s), and requests from frames.
 use super::page_context_menu::tests::{fixture_view_with, wait_for_load};
 use super::*;
 use std::time::Duration;
@@ -118,5 +118,117 @@ fn only_same_origin_frames_use_the_top_documents_relay() {
         poll(|| state.borrow().pending.is_some(), "the second request").await;
         run("same.remove()");
         poll(|| state.borrow().pending.is_none(), "the removed frame").await;
+    });
+}
+
+const LOGIN_FRAME: &str = r#"<!doctype html><style>body{margin:0}</style>
+<iframe id=same style="position:absolute;left:100px;top:150px;width:400px;height:200px;border:2px solid;padding:10px"
+  srcdoc="<style>body{margin:0}input{box-sizing:border-box;width:260px;height:40px;border:0;padding:0}</style>
+  <input type=password autofocus>"></iframe>"#;
+
+fn click(view: &WebView, x: f64, y: f64) {
+    for pressed in [true, false] {
+        dispatch_input(
+            &view.wpe_view().unwrap(),
+            PageInput::PointerButton {
+                pressed,
+                button: 1,
+                x,
+                y,
+                count: 1,
+                modifiers: 0,
+            },
+        );
+    }
+}
+
+#[test]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
+fn a_login_field_in_a_same_origin_frame_is_filled_until_the_frame_goes_away() {
+    glib::MainContext::default().block_on(async {
+        let view = fixture_view_with(&enpass_content_manager());
+        let (events, mut rx) = unbounded();
+        let state = connect_enpass(1, &view, &Default::default(), &events, false);
+        wait_for_load(&view, || {
+            view.load_html(LOGIN_FRAME, Some("http://localhost/"))
+        })
+        .await;
+        let binding = state.borrow().login_binding(&view).unwrap();
+        view.evaluate_javascript_future(
+            "same.contentDocument.querySelector('input').focus()",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // The field starts at (112, 162): frame position, border and padding.
+        click(&view, 112. + 240., 162. + 20.);
+        let mut opened = None;
+        poll(
+            || {
+                while let Ok(event) = rx.try_recv() {
+                    if let Event::OpenInlineLogins {
+                        target,
+                        field_bounds,
+                        ..
+                    } = event
+                    {
+                        opened = Some((target, field_bounds));
+                    }
+                }
+                opened.is_some()
+            },
+            "the picker request",
+        )
+        .await;
+        let (target, bounds) = opened.unwrap();
+        assert_eq!(target.document, binding.document);
+        assert_eq!(bounds.origin, point(px(112.), px(162.)));
+        assert_eq!(bounds.bottom_right(), point(px(372.), px(202.)));
+
+        let fill = || {
+            let login: enpass::SecretString =
+                serde_json::from_value(r#"["alex","fixture-secret"]"#.into()).unwrap();
+            evaluate_login_fill(
+                &view,
+                &binding.origin,
+                &binding.document,
+                login,
+                FillTarget::Inline,
+            )
+        };
+        assert!(matches!(fill().await, LoginFillOutcome::Filled));
+        let value = view
+            .evaluate_javascript_future(
+                "same.contentDocument.querySelector('input').value",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(value.to_str(), "fixture-secret");
+
+        state.borrow_mut().logins = Some(LoginOperation {
+            query: 1,
+            binding: binding.clone(),
+            inline: Some(target),
+            choices: None,
+            task: glib::MainContext::default().spawn_local(std::future::pending()),
+        });
+        view.evaluate_javascript(
+            "same.srcdoc = '<input type=password>'",
+            None,
+            None,
+            gio::Cancellable::NONE,
+            |_| {},
+        );
+        poll(|| state.borrow().logins.is_none(), "the navigated frame").await;
+        let mut closed = false;
+        while let Ok(event) = rx.try_recv() {
+            closed |= matches!(event, Event::LoginEligibility { eligible: true, .. });
+        }
+        assert!(closed, "the open picker was not told to close");
+        assert!(matches!(fill().await, LoginFillOutcome::NoField));
     });
 }

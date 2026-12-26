@@ -396,19 +396,25 @@ def check_inline(seat, origin, fake):
                 seat, f"http://localhost:{server.server_port}", fake, above=True
             )
 
-    navigate(seat, origin + "/logins-password.html")
-    field = focus_inline_field(seat, "Password", "password-inline", "Enter your secret")
+    check_password(seat, origin, fake, "logins-password.html", "password")
+    check_password(seat, origin, fake, "logins-frame.html", "framed-password")
+
+
+def check_password(seat, origin, fake, page, name):
+    navigate(seat, f"{origin}/{page}")
+    field = focus_inline_field(seat, "Password", f"{name}-inline", "Enter your secret")
     fake.mode = "approval"
+    fake.approved.clear()
     seat.click(*inline_key_center(field))
     picker = expect_picker(fake, origin)
-    select_inline_account(seat, "inline-password-accounts", field)
+    select_inline_account(seat, f"inline-{name}-accounts", field)
     expect_fill(fake, origin, picker)
     # The progress panel ends above the second row of the account list.
     _, _, right, bottom = field
     progress = (right - POPUP_WIDTH + 8, bottom + 32, right - 8, bottom + 74)
-    popup_text(seat, "inline-password-approval", "Filling login", bounds=progress)
+    popup_text(seat, f"inline-{name}-approval", "Filling login", bounds=progress)
     fake.approved.set()
-    wait_text(seat, "password-only-filled", "Password filled only")
+    wait_text(seat, f"{name}-only-filled", "Password filled only")
 
 
 def check_shadow_modal(seat, origin, fake):

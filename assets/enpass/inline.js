@@ -1,4 +1,4 @@
-// Top-frame, isolated-world Enpass login affordance.
+// Isolated-world Enpass login affordance, in the top document and in frames whose ancestors all share its origin.
 "use strict";
 
 {
@@ -6,7 +6,9 @@
   const parsedOrigin = self.origin === "null" ? null : new URL(self.origin);
   const eligibleOrigin = parsedOrigin !== null && (parsedOrigin.protocol === "https:"
     || (parsedOrigin.protocol === "http:" && parsedOrigin.hostname === "localhost"));
-  if (self === top && eligibleOrigin) {
+  // The bridge sets the top document's window, or null in a frame with a foreign ancestor.
+  const root = globalThis.__enpassRoot;
+  if (root && eligibleOrigin) {
     const nativeEnpass = globalThis.webkit?.messageHandlers?.enpass;
     const postMessage = nativeEnpass?.postMessage?.bind(nativeEnpass);
     if (postMessage) {
@@ -118,6 +120,7 @@
         globalThis.__enpassFillTarget = combined ? pair.password : input;
         globalThis.__enpassFillTargetType = globalThis.__enpassFillTarget.type;
         globalThis.__enpassPair = combined ? pair : null;
+        root.__enpassInlineFill = globalThis.__enpassFill;
         return globalThis.__enpassFillTargetType !== "password";
       }
 
@@ -143,6 +146,20 @@
         return globalThis.__enpassAddressTarget(input);
       }
 
+      // The native side places the picker in the coordinates of the top document.
+      function boundsInTopDocument({ left, top, right, bottom }) {
+        let x = 0;
+        let y = 0;
+        for (let view = globalThis; view !== root; view = view.parent) {
+          const frame = view.frameElement;
+          const rect = frame.getBoundingClientRect();
+          const style = view.parent.getComputedStyle(frame);
+          x += rect.left + frame.clientLeft + parseFloat(style.paddingLeft);
+          y += rect.top + frame.clientTop + parseFloat(style.paddingTop);
+        }
+        return { left: left + x, top: top + y, right: right + x, bottom: bottom + y };
+      }
+
       function createButton() {
         if (host || !doc.documentElement) return Boolean(host);
         host = doc.createElement("span");
@@ -166,14 +183,14 @@
           if (!event.isTrusted || !visible || !markedInput) return;
           const rect = visibleFieldRect(markedInput);
           if (!rect) return;
-          const { left, top, right, bottom } = rect;
+          const fieldBounds = boundsInTopDocument(rect);
           const fill = addressTarget(markedInput);
           if (fill) {
             const request = crypto.randomUUID();
             globalThis.__enpassFillAddress = { request, fill };
             postMessage({
               type: "open_logins", address_request: request, username_only: false,
-              field_bounds: { left, top, right, bottom },
+              field_bounds: fieldBounds,
               document_id: globalThis.__enpassDocument,
               document_origin: self.origin,
             });
@@ -183,11 +200,12 @@
           const usernameOnly = capturePickerTarget(markedInput);
           postMessage({
             type: "open_logins",
-            document_id: globalThis.__enpassDocument,
+            document_id: root.__enpassDocument,
             document_origin: self.origin,
-            field_bounds: { left, top, right, bottom },
+            field_bounds: fieldBounds,
             username_only: usernameOnly,
-            webauthn: autocompleteTokens(markedInput).at(-1) === "webauthn",
+            // Only the top document can have a conditional passkey request.
+            webauthn: root === globalThis && autocompleteTokens(markedInput).at(-1) === "webauthn",
           });
         });
         return true;
@@ -278,6 +296,14 @@
         });
       }
 
+      // The native side sees only top-level navigations, not a removed or navigated frame.
+      function cancelFrameLogin() {
+        if (root.__enpassInlineFill !== globalThis.__enpassFill) return;
+        root.__enpassInlineFill = null;
+        postMessage({ type: "cancel_inline_login", document_id: root.__enpassDocument });
+      }
+
+      if (root !== globalThis) addEventListener("pagehide", cancelFrameLogin);
       doc.addEventListener("focusin", onFocus, true);
       doc.addEventListener("focusout", onBlur, true);
       addEventListener("scroll", position, true);

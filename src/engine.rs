@@ -656,6 +656,7 @@ fn bound_enpass_bridge() -> String {
             return null;
         }
     })();
+    globalThis.__enpassRoot = root;
     const handler = globalThis.webkit?.messageHandlers?.enpass;
     const binding = globalThis.__enpassReady ??= new Promise(resolve => {
         globalThis.__enpassBind = resolve;
@@ -710,9 +711,11 @@ fn enpass_content_manager() -> UserContentManager {
         concat!(
             include_str!("../assets/enpass/address.js"),
             "\n",
-            include_str!("../assets/enpass/inline.js")
+            include_str!("../assets/enpass/inline.js"),
+            "\nglobalThis.__enpassFill = ",
+            include_str!("../assets/enpass/fill.js"),
         ),
-        UserContentInjectedFrames::TopFrame,
+        UserContentInjectedFrames::AllFrames,
         timing,
         ENPASS_WORLD,
         &[],
@@ -766,6 +769,8 @@ enum PasskeyMessage {
         #[serde(default)]
         webauthn: bool,
     },
+    /// The frame that opened the inline picker was removed or navigates.
+    CancelInlineLogin,
     Capabilities {
         document_origin: String,
     },
@@ -1141,6 +1146,16 @@ fn route_passkey_message(
             );
             respond(serde_json::json!({}));
         }
+        PasskeyMessage::CancelInlineLogin => {
+            let mut state = state.borrow_mut();
+            if state.logins.as_ref().is_some_and(|op| op.inline.is_some()) {
+                state.cancel_logins();
+                // The document stays eligible; this event closes its open picker.
+                let eligible = true;
+                send_event(events, Event::LoginEligibility { tab, eligible });
+            }
+            respond(serde_json::json!({}));
+        }
         PasskeyMessage::Passkey {
             id,
             page,
@@ -1454,11 +1469,11 @@ impl FillTarget {
     }
 }
 
-const LOGIN_FILL_BODY: &str = concat!(
-    "return ",
-    include_str!("../assets/enpass/fill.js"),
-    "(origin, documentId, ...JSON.parse(login), inline);",
-);
+// An inline fill runs in the frame whose field opened the picker.
+const LOGIN_FILL_BODY: &str = r#"
+    const fill = inline === "inline" ? globalThis.__enpassInlineFill : globalThis.__enpassFill;
+    return fill?.(origin, documentId, ...JSON.parse(login), inline) ?? false;
+"#;
 
 async fn query_login_choices(
     binding: &LoginBinding,

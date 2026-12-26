@@ -43,8 +43,8 @@
   }
 
   // Check again in WebKit: navigation can start after the engine schedules this.
-  if (self !== top || self.origin !== origin) return false;
-  if (globalThis.__enpassDocument !== documentId) return false;
+  if (self.origin !== origin) return false;
+  if (globalThis.__enpassRoot?.__enpassDocument !== documentId) return false;
   const inputs = Array.from(document.querySelectorAll("input"));
   function isEligiblePassword(input) {
     return input.type === "password" && canFill(input);

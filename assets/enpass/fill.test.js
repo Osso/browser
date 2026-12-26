@@ -20,7 +20,7 @@ class Input {
 }
 
 function page(inputs, {
-  pageOrigin = 'https://example.test', documentId = 'doc', subframe = false,
+  pageOrigin = 'https://example.test', documentId = 'doc', foreignFrame = false,
   target, targetType,
 } = {}) {
   const self = { origin: pageOrigin };
@@ -42,8 +42,7 @@ function page(inputs, {
     HTMLInputElement: Input,
     Event,
     self,
-    top: subframe ? {} : self,
-    __enpassDocument: documentId,
+    __enpassRoot: foreignFrame ? null : { __enpassDocument: documentId },
     __enpassFillTarget: target,
     __enpassFillTargetType: targetType,
     innerWidth: 500,
@@ -91,10 +90,10 @@ test('fills the visible password and nearest preceding username in its form', ()
   for (const field of unused) assert.deepEqual(field.events, []);
 });
 
-test('does not send credentials to a different document, origin or frame', () => {
+test('does not send credentials to a different document, origin or foreign frame', () => {
   const pass = new Input('password');
   for (const options of [{ pageOrigin: 'null' }, { pageOrigin: 'https://other.test' },
-    { documentId: 'next' }, { subframe: true }]) {
+    { documentId: 'next' }, { foreignFrame: true }]) {
     assert.equal(run([pass], options), false);
     assert.equal(run([pass], {
       ...options, inline: true, target: pass, targetType: 'password',
@@ -347,8 +346,8 @@ test('agent fill rejects changed fields in the same document', () => {
 
 test('agent fill rejects a changed origin, document or frame after preflight', () => {
   for (const change of [context => { context.self.origin = 'https://other.test'; },
-    context => { context.__enpassDocument = 'next'; },
-    context => { context.top = {}; }]) {
+    context => { context.__enpassRoot.__enpassDocument = 'next'; },
+    context => { context.__enpassRoot = null; }]) {
     const field = new Input('password');
     const fixture = page([field]);
     assert.equal(fixture.run(agentPreflight), true);

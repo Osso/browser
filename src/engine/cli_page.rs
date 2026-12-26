@@ -22,11 +22,7 @@ use wpe_webkit::{WebView, WebViewExt as _};
 
 const AGENT_FILL_TIMEOUT: Duration = Duration::from_secs(65);
 const CALLER_CHECK_INTERVAL: Duration = Duration::from_millis(40);
-const AGENT_FILL_BODY: &str = concat!(
-    "return ",
-    include_str!("../../assets/enpass/fill.js"),
-    "(origin, documentId, ...JSON.parse(login), false, requestId, preflight);",
-);
+const AGENT_FILL_BODY: &str = "return globalThis.__enpassFill(origin, documentId, ...JSON.parse(login), false, requestId, preflight);";
 
 type CliReply = SyncSender<Result<String, String>>;
 
