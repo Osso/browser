@@ -549,6 +549,18 @@ drops the recorded element in `close()`.
 [The check](../../../scripts/unload_blur_check.py) closes such a tab, lets another
 sleep, and requires that both page processes stay alive.
 
+## Positioned frames in a zoomed page
+
+The desktop text scale is the page zoom. With a zoom other than 1, WebKit marked a
+new frame for layout from its first style, before the frame was in the render tree.
+Its insertion then did not mark the ancestors, so a frame that a script added with
+`position: absolute` stayed 0x0. Stripe's 3-D Secure window showed this as a white
+box in place of the bank page.
+[zoomed-positioned-frame.patch](../../../prototypes/wpe-webgpu/zoomed-positioned-frame.patch)
+marks the frame only when it is in the tree.
+[The check](../../../scripts/zoomed_frame_check.py) measures such a frame at the text
+scale 1.35.
+
 ## Microphone and camera
 
 WebKit sends `permission-request` when a page calls `getUserMedia()`, one

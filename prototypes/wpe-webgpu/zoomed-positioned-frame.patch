@@ -1,0 +1,14 @@
+--- a/Source/WebCore/rendering/RenderReplaced.cpp
++++ b/Source/WebCore/rendering/RenderReplaced.cpp
+@@ -191,7 +191,10 @@
+     int scaledWidth = static_cast<int>(cDefaultWidth * style().usedZoom());
+     int scaledHeight = static_cast<int>(cDefaultHeight * style().usedZoom());
+     m_intrinsicSize = IntSize(scaledWidth, scaledHeight);
+-    setNeedsLayoutAndInvalidateContentLogicalWidths();
++    // The first style with a zoom gets here before the renderer is in the tree. If it is marked now,
++    // its insertion finds it marked and does not mark its ancestors, so it never gets a layout.
++    if (parent())
++        setNeedsLayoutAndInvalidateContentLogicalWidths();
+ }
+ 
+ bool RenderReplaced::shouldDrawSelectionTint() const
