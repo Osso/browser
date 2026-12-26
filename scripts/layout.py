@@ -293,7 +293,7 @@ SIDEBAR_HOVER = (FIRST_TAB_ROW[0], 300)
 # The settings panel: a page list, then the picked page's content, centered and
 # at most 720 wide with 24 of padding.
 CONFIG_PAGES_WIDTH = seat_px(200)
-CONFIG_PAGES = (PAGE_X, PAGE_Y, CONFIG_PAGES_WIDTH, seat_px(270))
+CONFIG_PAGES = (PAGE_X, PAGE_Y, CONFIG_PAGES_WIDTH, seat_px(246))
 _CONFIG_ROOM = SCREEN_WIDTH - PAGE_INSET - PAGE_X - CONFIG_PAGES_WIDTH
 _CONFIG_COLUMN = min(seat_px(720), _CONFIG_ROOM)
 CONFIG_LEFT = PAGE_X + CONFIG_PAGES_WIDTH + (_CONFIG_ROOM - _CONFIG_COLUMN) // 2 + seat_px(24)
@@ -301,7 +301,7 @@ CONFIG_RIGHT = CONFIG_LEFT + _CONFIG_COLUMN - 2 * seat_px(24)
 
 
 def config_page_button(index):
-    return PAGE_X + seat_px(60), PAGE_Y + seat_px(12 + 17 + 36 * index)
+    return PAGE_X + seat_px(60), PAGE_Y + seat_px(12 + 15 + 32 * index)
 
 
 CONFIG_FILTER = (CONFIG_LEFT + seat_px(200), PAGE_Y + seat_px(92))
