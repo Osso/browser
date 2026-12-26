@@ -539,6 +539,16 @@ prints. With an engine without the patch, printing fails with a notice.
 `PreparePrint` of the desktop portal asks for the paper first, because the page
 layout depends on it. `Print` then sends the PDF with the token of that answer.
 
+## Pages that blur an element while they unload
+
+WebKit reports a blur in a callback that uses the page. When a `pagehide` handler
+blurs the focused element, that callback ran after `WebPage::close()` had cleared
+the page, and the page process crashed.
+[blur-after-close.patch](../../../prototypes/wpe-webgpu/blur-after-close.patch)
+drops the recorded element in `close()`.
+[The check](../../../scripts/unload_blur_check.py) closes such a tab, lets another
+sleep, and requires that both page processes stay alive.
+
 ## Microphone and camera
 
 WebKit sends `permission-request` when a page calls `getUserMedia()`, one
