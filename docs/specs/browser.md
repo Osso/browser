@@ -173,6 +173,8 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 - [x] The answer holds until the page is loaded again. Browser does not store it.
 - [x] After **Allow**, a page can hold an audio and video call (WebRTC).
 - [x] Requests to share the screen are refused. Agent tabs refuse all these requests.
+- [ ] A page without **Allow** does not see the addresses of this computer through WebRTC. It gets only the candidates of its STUN and TURN servers.
+- [ ] A WebRTC connection uses only the network interfaces of the default route and does not listen for TCP connections. Its sockets close when the connection closes or the user leaves the page.
 
 ### File attachment
 

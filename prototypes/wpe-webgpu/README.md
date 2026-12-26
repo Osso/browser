@@ -24,6 +24,7 @@ patch -d "$S" -p1 < "$P/print.patch"
 patch -d "$S" -p1 < "$P/blur-after-close.patch"
 patch -d "$S" -p1 < "$P/zoomed-positioned-frame.patch"
 patch -d "$S" -p1 < "$P/third-party-frame-blobs.patch"
+patch -d "$S" -p1 < "$P/call-addresses.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \

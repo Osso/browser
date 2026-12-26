@@ -588,6 +588,17 @@ sockets to the network process, because the web process has no network. The host
 needs the GStreamer elements `webrtcbin`, `opusenc` and `vp8enc`
 (`gst-plugins-bad`, `gst-plugins-base`, `gst-plugins-good`).
 
+Upstream opens UDP sockets and TCP listeners on every network interface, gives
+their addresses to every page, and leaks the sockets of a closed connection.
+[call-addresses.patch](../../../prototypes/wpe-webgpu/call-addresses.patch)
+changes that. A connection uses only the addresses of the default route and has
+no TCP listener. `RTCController` decides if a page sees local addresses: only
+after **Allow**. Without it, the page gets only the candidates of its STUN and
+TURN servers, because this backend has no mDNS names. So two pages in one local
+network cannot connect without **Allow** or such a server. A page with an open
+connection does not go into the back/forward cache: the GStreamer backend cannot
+suspend a connection, and its sockets would stay open.
+
 ## GPU features and video
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.

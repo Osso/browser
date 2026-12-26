@@ -1,0 +1,491 @@
+--- a/Source/WebCore/Modules/mediastream/RTCController.cpp
++++ b/Source/WebCore/Modules/mediastream/RTCController.cpp
+@@ -70,6 +70,15 @@
+     m_peerConnections.remove(connection);
+ }
+ 
++bool RTCController::hasOpenConnection() const
++{
++    for (auto& connection : m_peerConnections) {
++        if (!connection.isClosed())
++            return true;
++    }
++    return false;
++}
++
+ static inline bool matchDocumentOrigin(Document& document, SecurityOrigin& topOrigin, SecurityOrigin& clientOrigin)
+ {
+     if (topOrigin.isSameOriginAs(protect(document.securityOrigin())))
+--- a/Source/WebCore/Modules/mediastream/RTCController.h
++++ b/Source/WebCore/Modules/mediastream/RTCController.h
+@@ -59,6 +59,7 @@
+ 
+     void add(RTCPeerConnection&);
+     void remove(RTCPeerConnection&);
++    bool hasOpenConnection() const;
+ 
+     WEBCORE_EXPORT void disableICECandidateFilteringForAllOrigins();
+     WEBCORE_EXPORT void disableICECandidateFilteringForDocument(Document&);
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceAgent.cpp
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceAgent.cpp
+@@ -113,6 +113,8 @@
+ 
+     GRefPtr<GSource> recvSource;
+     bool forceRelay { false };
++    // Until the page may use a camera or a microphone, it cannot see the addresses of this computer.
++    std::atomic<bool> hidesLocalAddresses { true };
+ } WebKitGstIceAgentPrivate;
+ 
+ typedef struct _WebKitGstIceAgent {
+@@ -644,6 +646,8 @@
+ 
+     {
+         Locker locker { priv->streamsLock };
++        for (const auto& stream : priv->streams.values())
++            priv->iceBackend->finalizeStream(stream->stream->stream_id);
+         priv->streams.clear();
+     }
+ 
+@@ -907,10 +911,15 @@
+             GST_DEBUG_OBJECT(agent, "Agent %s, no need to notify gathered candidate anymore", priv->state == AgentState::Closed ? "was closed" : "is closing");
+             return;
+         }
+-        auto sdp = GMallocString::unsafeAdoptFromUTF8(rice_candidate_to_sdp_string(&candidate.gathered.candidate));
++        auto candidateForPage = webkitGstWebRTCIceAgentCandidateForPage(agent, candidate.gathered.candidate);
++        auto sdp = GMallocString::unsafeAdoptFromUTF8(rice_candidate_to_sdp_string(candidateForPage.get()));
+ 
+-        if (priv->forceRelay && candidate.gathered.candidate.candidate_type != RICE_CANDIDATE_TYPE_RELAYED) {
+-            GST_DEBUG_OBJECT(agent, "Ignoring non-relay ICE candidate %s", sdp.utf8());
++        bool isIgnoredByPolicy = priv->forceRelay && candidateForPage->candidate_type != RICE_CANDIDATE_TYPE_RELAYED;
++        bool isHidden = priv->hidesLocalAddresses && candidateForPage->candidate_type == RICE_CANDIDATE_TYPE_HOST;
++        // The network process does not listen for TCP connections.
++        bool isPassive = candidateForPage->tcp_type == RICE_TCP_TYPE_PASSIVE;
++        if (isIgnoredByPolicy || isHidden || isPassive) {
++            GST_DEBUG_OBJECT(agent, "Not notifying ICE candidate %s", sdp.utf8());
+             webkitGstWebRTCIceStreamAddLocalGatheredCandidate(stream, candidate.gathered);
+             return;
+         }
+@@ -923,6 +932,26 @@
+     });
+ }
+ 
++void webkitGstWebRTCIceAgentSetHidesLocalAddresses(WebKitGstIceAgent* agent, bool hidesLocalAddresses)
++{
++    agent->priv->hidesLocalAddresses = hidesLocalAddresses;
++}
++
++GUniquePtr<RiceCandidate> webkitGstWebRTCIceAgentCandidateForPage(WebKitGstIceAgent* agent, const RiceCandidate& candidate)
++{
++    GUniquePtr<RiceCandidate> result(rice_candidate_copy(&candidate));
++    if (!agent->priv->hidesLocalAddresses)
++        return result;
++
++    if (result->related_address)
++        rice_candidate_set_related_address(result.get(), rice_address_new_from_string("0.0.0.0:0"));
++    if (result->candidate_type == RICE_CANDIDATE_TYPE_HOST) {
++        rice_address_free(const_cast<RiceAddress*>(result->address));
++        result->address = rice_address_new_from_string("0.0.0.0:9");
++    }
++    return result;
++}
++
+ void webkitGstWebRTCIceAgentNewSelectedPairForStream(WebKitGstIceAgent* agent, unsigned streamId, RiceAgentSelectedPair& selectedPair)
+ {
+     findStreamAndApply(agent, streamId, [&](const auto* stream) {
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceAgent.h
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceAgent.h
+@@ -125,6 +125,11 @@
+ 
+ void webkitGstWebRTCIceAgentSend(WebKitGstIceAgent*, unsigned, WebCore::RTCIceProtocol, String&& from, String&& to, WebCore::SharedMemory::Handle&&);
+ 
++void webkitGstWebRTCIceAgentSetHidesLocalAddresses(WebKitGstIceAgent*, bool);
++
++/// A copy of a local candidate, without the addresses that the page must not see.
++GUniquePtr<RiceCandidate> webkitGstWebRTCIceAgentCandidateForPage(WebKitGstIceAgent*, const RiceCandidate&);
++
+ void webkitGstWebRTCIceAgentWakeup(WebKitGstIceAgent*);
+ void webkitGstWebRTCIceAgentGatheringDoneForStream(WebKitGstIceAgent*, unsigned);
+ void webkitGstWebRTCIceAgentLocalCandidateGatheredForStream(WebKitGstIceAgent*, unsigned, RiceAgentGatheredCandidate&);
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceTransport.cpp
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerIceTransport.cpp
+@@ -175,7 +175,11 @@
+ 
+ void webkitGstWebRTCIceTransportNewSelectedPair(WebKitGstIceTransport* transport, const RiceAgentSelectedPair& pair)
+ {
+-    transport->priv->selectedPair = { GUniquePtr<RiceCandidate>(rice_candidate_copy(&pair.local)), GUniquePtr<RiceCandidate>(rice_candidate_copy(&pair.remote)) };
++    auto agent = transport->priv->agent.get();
++    if (!agent)
++        return;
++    // The pair is only for the statistics and the attributes that a page can read.
++    transport->priv->selectedPair = { webkitGstWebRTCIceAgentCandidateForPage(agent.get(), pair.local), GUniquePtr<RiceCandidate>(rice_candidate_copy(&pair.remote)) };
+     gst_webrtc_ice_transport_selected_pair_change(GST_WEBRTC_ICE_TRANSPORT(transport));
+ }
+ 
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.cpp
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.cpp
+@@ -195,6 +195,7 @@
+             gst_printerrln("Unable to create WebRTC ICE agent");
+             return false;
+         }
++        webkitGstWebRTCIceAgentSetHidesLocalAddresses(agent, peerConnectionBackend->shouldFilterICECandidates());
+         auto name = binName.ascii();
+         m_webrtcBin = gst_element_factory_create_full(webrtcBinFactory.get(), "name", name.data(), "ice-agent", agent, nullptr);
+     }
+@@ -2234,6 +2235,18 @@
+     });
+ }
+ 
++void GStreamerMediaEndpoint::showLocalAddresses()
++{
++#if USE(LIBRICE)
++    if (!m_webrtcBin)
++        return;
++    GRefPtr<GstWebRTCICE> agent;
++    g_object_get(m_webrtcBin.get(), "ice-agent", &agent.outPtr(), nullptr);
++    if (WEBKIT_IS_GST_WEBRTC_ICE_BACKEND(agent.get()))
++        webkitGstWebRTCIceAgentSetHidesLocalAddresses(WEBKIT_GST_WEBRTC_ICE_BACKEND(agent.get()), false);
++#endif
++}
++
+ void GStreamerMediaEndpoint::close()
+ {
+     GST_DEBUG_OBJECT(m_pipeline.get(), "Closing");
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.h
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.h
+@@ -73,6 +73,7 @@
+ 
+     void addIceCandidate(const RTCIceCandidate&, PeerConnectionBackend::AddIceCandidateCallback&&);
+ 
++    void showLocalAddresses();
+     void prepareForClose();
+     void close();
+     void stop();
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerPeerConnectionBackend.cpp
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerPeerConnectionBackend.cpp
+@@ -113,8 +113,6 @@
+     , m_udpPortsRange(WTF::move(udpPortsRange))
+     , m_endpoint(GStreamerMediaEndpoint::create(*this))
+ {
+-    disableICECandidateFiltering();
+-
+ #if !RELEASE_LOG_DISABLED && !defined(GST_DISABLE_GST_DEBUG)
+     // PeerConnectionBackend relies on the Document logger, so to prevent duplicate messages in case
+     // more than one PeerConnection is created, we register a single observer.
+@@ -224,6 +222,12 @@
+     m_endpoint->doCreateAnswer();
+ }
+ 
++void GStreamerPeerConnectionBackend::disableICECandidateFiltering()
++{
++    PeerConnectionBackend::disableICECandidateFiltering();
++    m_endpoint->showLocalAddresses();
++}
++
+ void GStreamerPeerConnectionBackend::prepareForClose()
+ {
+     m_endpoint->prepareForClose();
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerPeerConnectionBackend.h
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerPeerConnectionBackend.h
+@@ -56,6 +56,7 @@
+     void dispatchSenderBitrateRequest(const GRefPtr<GstWebRTCDTLSTransport>&, uint32_t bitrate);
+ 
+ private:
++    void disableICECandidateFiltering() final;
+     void prepareForClose() final;
+     void close() final;
+     void doCreateOffer(RTCOfferOptions&&) final;
+--- a/Source/WebCore/history/BackForwardCache.cpp
++++ b/Source/WebCore/history/BackForwardCache.cpp
+@@ -52,6 +52,7 @@
+ #include "LocalFrameView.h"
+ #include "Logging.h"
+ #include "Page.h"
++#include "RTCController.h"
+ #include "ScriptDisallowedScope.h"
+ #include "SecurityOriginHash.h"
+ #include "Settings.h"
+@@ -262,6 +263,13 @@
+         }
+     }
+ #endif
++#if ENABLE(WEB_RTC)
++    // The GStreamer backend cannot suspend a connection: its sockets would stay open in the cached page.
++    if (page.rtcController().hasOpenConnection()) {
++        PCLOG("   -Page has an open RTCPeerConnection"_s);
++        isCacheable = false;
++    }
++#endif
+ #if ENABLE(DEVICE_ORIENTATION) && !PLATFORM(IOS_FAMILY)
+     if (DeviceMotionController::isActiveAt(&page)) {
+         PCLOG("   -Page is using DeviceMotion"_s);
+--- a/Source/WebKit/NetworkProcess/webrtc/rice/RiceBackend.cpp
++++ b/Source/WebKit/NetworkProcess/webrtc/rice/RiceBackend.cpp
+@@ -148,19 +148,13 @@
+ 
+ RiceBackend::~RiceBackend()
+ {
+-    auto streamIds = copyToVector(m_udpAddresses.keys());
++    Vector<unsigned> streamIds;
++    {
++        Locker locker { m_socketsLock };
++        streamIds = copyToVector(m_sockets.keys());
++    }
+     for (auto streamId : streamIds)
+         finalizeStream(streamId);
+-
+-    Locker locker { m_socketsLock };
+-    while (!m_sockets.isEmpty()) {
+-        auto socketData = m_sockets.takeFirst();
+-        GRefPtr source = socketData.source;
+-        if (!source)
+-            continue;
+-
+-        g_source_destroy(source.get());
+-    }
+ }
+ 
+ IPC::Connection* RiceBackend::messageSenderConnection() const
+@@ -298,38 +292,48 @@
+ 
+ void RiceBackend::finalizeStream(unsigned streamId)
+ {
+-    m_udpAddresses.removeIf([&](auto& keyValue) -> bool {
+-        auto& [key, addresses] = keyValue;
+-        if (key != streamId)
+-            return false;
+-
+-        auto riceSockets = getSocketsForStream(streamId);
+-        for (auto& udpAddress : addresses)
+-            rice_sockets_remove_udp(riceSockets.get(), udpAddress.get());
+-
+-        return true;
+-    });
+-
+-    m_tcpAddresses.removeIf([&](auto& keyValue) -> bool {
+-        auto& [key, addresses] = keyValue;
+-        if (key != streamId)
+-            return false;
+-
+-        auto riceSockets = getSocketsForStream(streamId);
+-        for (auto& [localAddressString, remoteAddressString] : addresses) {
+-            GUniquePtr<RiceAddress> localAddress(riceAddressFromString(localAddressString));
+-            GUniquePtr<RiceAddress> remoteAddress(riceAddressFromString(remoteAddressString));
+-            rice_sockets_remove_tcp(riceSockets.get(), localAddress.get(), remoteAddress.get());
+-        }
+-        return true;
+-    });
+-
++    // The last reference to the RiceSockets closes all sockets of the stream. This must be without the
++    // lock, because the notification of the RiceSockets also uses it.
++    SocketData data;
+     {
+         Locker locker { m_socketsLock };
+-        auto data = m_sockets.take(streamId);
+-        if (data.source)
+-            g_source_destroy(data.source.get());
++        data = m_sockets.take(streamId);
+     }
++    if (data.source)
++        g_source_destroy(data.source.get());
++}
++
++// librice has no function that releases a RiceTcpSocket, but a RiceSockets releases the ones that it has.
++static void closeTcpSocket(RiceTcpSocket* socket)
++{
++    auto owner = adoptGRef(rice_sockets_new());
++    rice_sockets_add_tcp(owner.get(), socket);
++}
++
++struct RouteProbe {
++    GSocketFamily family;
++    ASCIILiteral destination;
++};
++static constexpr std::array routeProbes {
++    RouteProbe { G_SOCKET_FAMILY_IPV4, "8.8.8.8"_s },
++    RouteProbe { G_SOCKET_FAMILY_IPV6, "2001:4860:4860::8888"_s },
++};
++
++// The address that this computer uses to reach the internet, as the host part of a URL. To connect a UDP
++// socket selects the route, but sends nothing.
++static String defaultRouteAddress(GSocketFamily family, ASCIILiteral destination)
++{
++    auto socket = adoptGRef(g_socket_new(family, G_SOCKET_TYPE_DATAGRAM, G_SOCKET_PROTOCOL_UDP, nullptr));
++    auto remote = adoptGRef(g_inet_socket_address_new_from_string(destination.characters(), 53));
++    if (!socket || !g_socket_connect(socket.get(), remote.get(), nullptr, nullptr))
++        return { };
++
++    auto local = adoptGRef(g_socket_get_local_address(socket.get(), nullptr));
++    if (!local)
++        return { };
++    GUniquePtr<char> address(g_inet_address_to_string(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(local.get()))));
++    auto host = String::fromUTF8(address.get());
++    return family == G_SOCKET_FAMILY_IPV6 ? makeString('[', host, ']') : host;
+ }
+ 
+ void RiceBackend::gatherSocketAddresses(ScriptExecutionContextIdentifier identifier, unsigned streamId, unsigned minRtpPort, unsigned maxRtpPort, GatherSocketAddressesCallback&& completionHandler)
+@@ -349,74 +353,37 @@
+             recvSourceWakeup(recvSource.get());
+     }, recvData2, reinterpret_cast<GDestroyNotify>(destroyRecvSourceData)));
+ 
+-    Vector<GUniquePtr<RiceAddress>> udpAddresses;
+-
+-    size_t totalInterfaces = 0;
+-    auto interfaces = rice_interfaces(&totalInterfaces);
+-    std::span<RiceAddress*> interfaceAddresses = WTF::unsafeMakeSpan(interfaces, totalInterfaces);
+-
+     // FIXME: Handle minRtpPort and maxRtpPort. https://bugs.webkit.org/show_bug.cgi?id=312255
+     UNUSED_PARAM(minRtpPort);
+     UNUSED_PARAM(maxRtpPort);
+ 
+-    for (size_t i = 0; i < totalInterfaces; i++) {
+-        auto ipAddress = riceAddressToString(interfaceAddresses[i], false);
+-        // mDNS address, not supported yet.
+-        auto name = emptyString();
+-        if (auto socket = rice_udp_socket_new(interfaceAddresses[i])) {
+-            GUniquePtr<RiceAddress> localAddress(rice_udp_socket_local_addr(socket));
+-
+-            gatheredAddresses.add({ riceAddressToString(localAddress.get()).convertToLowercaseWithoutLocale(), WebCore::RTCIceProtocol::Udp }, name);
+-            udpAddresses.append(WTF::move(localAddress));
+-            rice_sockets_add_udp(sockets.get(), socket);
+-        }
++    auto addSocket = [&](const RiceAddress* interfaceAddress) -> String {
++        auto socket = rice_udp_socket_new(interfaceAddress);
++        if (!socket)
++            return { };
++        GUniquePtr<RiceAddress> localAddress(rice_udp_socket_local_addr(socket));
++        auto address = riceAddressToString(localAddress.get()).convertToLowercaseWithoutLocale();
++        rice_sockets_add_udp(sockets.get(), socket);
++        return address;
++    };
+ 
+-        if (auto socket = rice_udp_socket_new(interfaceAddresses[i])) {
+-            GUniquePtr<RiceAddress> localAddress(rice_udp_socket_local_addr(socket));
++    for (auto& [family, destination] : routeProbes) {
++        auto host = defaultRouteAddress(family, destination);
++        if (host.isNull())
++            continue;
++        auto interfaceAddress = riceAddressFromString(makeString(host, ":0"_s));
+ 
+-            turnAddresses.append({ riceAddressToString(localAddress.get()).convertToLowercaseWithoutLocale(), WebCore::RTCIceProtocol::Udp });
+-            udpAddresses.append(WTF::move(localAddress));
+-            rice_sockets_add_udp(sockets.get(), socket);
+-        }
+-        {
+-            auto recvData = createRecvSourceData();
+-            recvData->backend = this;
+-            recvData->streamId = streamId;
+-            auto tcpListener = adoptGRef(rice_tcp_listen(interfaceAddresses[i], [](RiceTcpSocket* socket, void* userData) {
+-                auto recvData = reinterpret_cast<RecvSourceData*>(userData);
+-                RefPtr backend = recvData->backend.get();
+-                if (!backend)
+-                    return;
+-                auto sockets = backend->getSocketsForStream(recvData->streamId);
+-                rice_sockets_add_tcp(sockets.get(), socket);
+-                backend->configureSockets();
+-            }, recvData, reinterpret_cast<RiceIoDestroy>(destroyRecvSourceData)));
+-
+-            GUniquePtr<RiceAddress> localAddress(rice_tcp_listener_local_addr(tcpListener.get()));
+-            turnAddresses.append({ riceAddressToString(localAddress.get()).convertToLowercaseWithoutLocale(), WebCore::RTCIceProtocol::Tcp });
+-            m_tcpListeners.append(WTF::move(tcpListener));
+-        }
++        // mDNS address, not supported yet.
++        auto name = emptyString();
++        if (auto address = addSocket(interfaceAddress.get()); !address.isNull())
++            gatheredAddresses.add({ WTF::move(address), RTCIceProtocol::Udp }, name);
++        if (auto address = addSocket(interfaceAddress.get()); !address.isNull())
++            turnAddresses.append({ WTF::move(address), RTCIceProtocol::Udp });
+ 
+-        auto recvData = createRecvSourceData();
+-        recvData->backend = this;
+-        recvData->streamId = streamId;
+-        auto tcpListener = adoptGRef(rice_tcp_listen(interfaceAddresses[i], [](RiceTcpSocket* socket, void* userData) {
+-            auto recvData = reinterpret_cast<RecvSourceData*>(userData);
+-            RefPtr backend = recvData->backend.get();
+-            if (!backend)
+-                return;
+-            auto sockets = backend->getSocketsForStream(recvData->streamId);
+-            rice_sockets_add_tcp(sockets.get(), socket);
+-            backend->configureSockets();
+-        }, recvData, reinterpret_cast<RiceIoDestroy>(destroyRecvSourceData)));
+-
+-        GUniquePtr<RiceAddress> tcpListenerLocalAddress(rice_tcp_listener_local_addr(tcpListener.get()));
+-        gatheredAddresses.add({ riceAddressToString(tcpListenerLocalAddress.get()).convertToLowercaseWithoutLocale(), WebCore::RTCIceProtocol::Tcp }, name);
+-        m_tcpListeners.append(WTF::move(tcpListener));
++        // Connections only go out. No port listens, so this one is the "discard" port.
++        gatheredAddresses.add({ makeString(host, ":9"_s), RTCIceProtocol::Tcp }, name);
+     }
+ 
+-    rice_addresses_free(interfaces, totalInterfaces);
+-
+     auto source = recvSourceNew();
+     auto recvData = createRecvSourceData();
+     recvData->backend = this;
+@@ -462,7 +429,6 @@
+         Locker locker { m_socketsLock };
+         m_sockets.add(streamId, SocketData { WTF::move(sockets), WTF::move(source) });
+     }
+-    m_udpAddresses.add(streamId, WTF::move(udpAddresses));
+ 
+     completionHandler({ WTF::move(gatheredAddresses), WTF::move(turnAddresses) });
+ }
+@@ -510,21 +476,15 @@
+             return;
+ 
+         RefPtr backend = data->backend.get();
+-        if (!backend)
+-            return;
+-
+-        auto sockets = backend->getSocketsForStream(data->streamId);
+-        if (!sockets)
++        auto sockets = backend ? backend->getSocketsForStream(data->streamId) : nullptr;
++        if (!sockets) {
++            closeTcpSocket(socket);
+             return;
++        }
+ 
+         GUniquePtr<RiceAddress> localAddress(rice_tcp_socket_local_addr(socket));
+         auto localAddressString = riceAddressToString(localAddress.get());
+ 
+-        auto tcpAddresses = backend->m_tcpAddresses.ensure(data->streamId, [] {
+-            return Vector<std::pair<String, String>> { };
+-        });
+-        tcpAddresses.iterator->value.append({ localAddressString, data->to });
+-
+         rice_sockets_add_tcp(sockets.get(), socket);
+         backend->configureSockets();
+ 
+@@ -543,17 +503,10 @@
+     GUniquePtr<RiceAddress> localAddress(riceAddressFromString(from));
+     GUniquePtr<RiceAddress> remoteAddress(riceAddressFromString(to));
+     auto sockets = getSocketsForStream(streamId);
+-    rice_sockets_remove_tcp(sockets.get(), localAddress.get(), remoteAddress.get());
+-    m_tcpAddresses.removeIf([&](auto& item) -> bool {
+-        auto& [key, addresses] = item;
+-        if (key != streamId)
+-            return false;
+-
+-        addresses.removeFirstMatching([&](const auto& pair) -> bool {
+-            return pair.first == from && pair.second == to;
+-        });
+-        return addresses.isEmpty();
+-    });
++    if (!sockets)
++        return;
++    if (auto socket = rice_sockets_remove_tcp(sockets.get(), localAddress.get(), remoteAddress.get()))
++        closeTcpSocket(socket);
+ }
+ 
+ void RiceBackend::configureSockets()
+--- a/Source/WebKit/NetworkProcess/webrtc/rice/RiceBackend.h
++++ b/Source/WebKit/NetworkProcess/webrtc/rice/RiceBackend.h
+@@ -117,10 +117,6 @@
+     Lock m_socketsLock;
+     HashMap<unsigned, SocketData, WTF::IntHash<unsigned>, WTF::UnsignedWithZeroKeyHashTraits<unsigned>> m_sockets WTF_GUARDED_BY_LOCK(m_socketsLock);
+ 
+-    HashMap<unsigned, Vector<GUniquePtr<RiceAddress>>, WTF::IntHash<unsigned>, WTF::UnsignedWithZeroKeyHashTraits<unsigned>> m_udpAddresses;
+-    HashMap<unsigned, Vector<std::pair<String, String>>, WTF::IntHash<unsigned>, WTF::UnsignedWithZeroKeyHashTraits<unsigned>> m_tcpAddresses;
+-    Vector<GRefPtr<RiceTcpListener>> m_tcpListeners;
+-
+     HashMap<String, GUniquePtr<RiceAddress>> m_addressCache;
+ 
+     const RiceAddress* ensureRiceAddressFromCache(const String&);

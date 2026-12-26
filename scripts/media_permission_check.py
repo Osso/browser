@@ -2,12 +2,17 @@
 
 Run: python3 -B scripts/media_permission_check.py OUT [--binary PATH] [--engine HALCYON] [--case NAME]
 The binary must be a debug build: only that one has the mock devices (`BROWSER_MOCK_CAPTURE`).
+The case `addresses` also works with a release build.
 HALCYON is mounted over the installed engine for the browser under test only.
 """
 
 import argparse
 import http.server
 import json
+import re
+import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +22,7 @@ from desktop_downloads_check import TOP, wait_for
 from layout import PAGE_X, ROOT, SCREEN_WIDTH, page_point
 from links_check import navigate
 from print_check import INSTALLED_ENGINE
-from seat import FixtureServer, Seat
+from seat import FixtureServer, Seat, seat_processes
 from sidebar_check import words
 
 PAGE = """<!doctype html><title>Media fixture</title><style>body{margin:0}
@@ -57,6 +62,19 @@ async function call() {
   await playing();
   report({state: far.connectionState, received: kinds(received), bytes, width: video.videoWidth});
 }
+async function gather() {
+  const servers = [{urls: 'stun:' + new URLSearchParams(location.search).get('stun')}];
+  const near = new RTCPeerConnection({iceServers: servers});
+  const candidates = [];
+  near.onicecandidate = e => e.candidate && candidates.push(e.candidate.candidate);
+  near.createDataChannel('data');
+  await near.setLocalDescription();
+  while (!candidates.some(c => c.includes(' typ srflx'))) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 2000));  // for candidates that come later
+  const stats = JSON.stringify([...(await near.getStats()).values()]);
+  report({candidates, sdp: near.localDescription.sdp, stats});
+  onclick = () => { near.close(); report({closed: true}); };
+}
 report({loaded: location.pathname});
 %s</script>"""
 PAGES = {
@@ -68,6 +86,7 @@ PAGES = {
     "/screen": "onclick = () => navigator.mediaDevices.getDisplayMedia({video: true})"
     ".then(() => report({shared: true}), e => report({error: e.name}))",
     "/call": "call().catch(e => report({failed: String(e)}))",
+    "/addresses": "gather().catch(e => report({failed: String(e)}))",
     "/plain": "",
 }
 
@@ -86,7 +105,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        script = PAGES.get(self.path)
+        script = PAGES.get(self.path.partition("?")[0])
         self.reply(404) if script is None else self.reply(200, (PAGE % script).encode())
 
     def do_POST(self):
@@ -99,8 +118,8 @@ class Probe:
         self.seat, self.origin = seat, origin
         self.shots = 0
 
-    def open(self, path):
-        navigate(self.seat, self.origin + path)
+    def open(self, path, query=""):
+        navigate(self.seat, self.origin + path + query)
         self.wait_report({"loaded": path})
 
     def wait_report(self, expected):
@@ -217,6 +236,79 @@ def call(probe):
     assert result["received"] == ["audio:live", "video:live"], result
 
 
+MAPPED_ADDRESS = "203.0.113.7"
+
+
+def answer_stun(server):
+    """Tells every client that its public address is MAPPED_ADDRESS."""
+    while True:
+        request, client = server.recvfrom(2048)
+        magic, transaction = request[4:8], request[8:20]
+        mask = int.from_bytes(magic)
+        address = int.from_bytes(socket.inet_aton(MAPPED_ADDRESS)) ^ mask
+        body = struct.pack("!HHBBHI", 0x0020, 8, 0, 1, client[1] ^ (mask >> 16), address)
+        server.sendto(struct.pack("!HH", 0x0101, len(body)) + magic + transaction + body, client)
+
+
+def route_address(family, destination):
+    """The address that this computer uses to reach the internet."""
+    with socket.socket(family, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect((destination, 53))
+        except OSError:
+            return None
+        return probe.getsockname()[0]
+
+
+def network_sockets(seat):
+    """The protocol, state and local address of the sockets of the network process."""
+    pids = {str(pid) for pid in seat_processes(Path(seat.env["XDG_RUNTIME_DIR"]))}
+    listing = subprocess.run(["ss", "-Hantup"], capture_output=True, text=True, check=True)
+    sockets = []
+    for line in listing.stdout.splitlines():
+        owner = re.search(r'"WPENetworkProc[^"]*",pid=(\d+)', line)
+        if owner and owner[1] in pids:
+            protocol, state, _, _, local = line.split()[:5]
+            sockets.append((protocol, state, local.rpartition(":")[0].strip("[]")))
+    return sockets
+
+
+def has_udp_socket(seat):
+    return any(protocol == "udp" for protocol, *_ in network_sockets(seat))
+
+
+def addresses(probe):
+    routes = {
+        route_address(socket.AF_INET, "8.8.8.8"),
+        route_address(socket.AF_INET6, "2001:4860:4860::8888"),
+    } - {None}
+    [address] = [route for route in routes if ":" not in route]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind((address, 0))
+        threading.Thread(target=answer_stun, args=(server,), daemon=True).start()
+        query = f"?stun={address}:{server.getsockname()[1]}"
+        probe.open("/addresses", query)
+        result = probe.wait_result()
+        sockets = network_sockets(probe.seat)
+        used = {local for protocol, _, local in sockets if protocol == "udp"}
+        assert used and used <= routes, (sockets, routes)
+        assert not [entry for entry in sockets if entry[1] == "LISTEN"], sockets
+        assert any(MAPPED_ADDRESS in line for line in result["candidates"]), result
+        for text in (*result["candidates"], result["sdp"], result["stats"]):
+            assert " typ host" not in text and not any(route in text for route in routes), result
+
+        probe.seat.click(*page_point(500, 500))
+        probe.wait_report({"closed": True})
+        wait_for(lambda: not has_udp_socket(probe.seat), "close() closes the sockets")
+
+        Handler.reports.clear()
+        probe.open("/addresses", query)
+        probe.wait_result()
+        assert has_udp_socket(probe.seat)
+        probe.open("/plain")
+        wait_for(lambda: not has_udp_socket(probe.seat), "a page that the user leaves has no socket")
+
+
 CASES = {
     "allow-microphone": allow_microphone,
     "allow-camera": allow_camera,
@@ -228,6 +320,7 @@ CASES = {
     "private-window": private_window,
     "screen": screen,
     "call": call,
+    "addresses": addresses,
 }
 
 
