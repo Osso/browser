@@ -45,7 +45,7 @@ def start_browser(binary, out):
 
 
 def press_search(seat, text):
-    seat.key("f", CTRL)
+    seat.key("f", ("ctrl", "shift"))
     seat.type(text)
 
 
@@ -423,7 +423,7 @@ def check_keyed_bookmark_search(checks, seat):
 def check_search_disabled(checks, seat, base):
     navigate(seat, f"{base}/pine.html")
     checks.check(seat, "disabled-search profile loads the fixture", page_text("PINE LANDING"))
-    checks.check(seat, "none preference leaves the sidebar unchanged on Ctrl+F",
+    checks.check(seat, "none preference leaves the sidebar unchanged on Ctrl+Shift+F",
                  panel_text(("pine parent",), ("search sidebar", "orchard"), TAB_LIST_REGION),
                  action=lambda: press_search(seat, "Orchard"))
 

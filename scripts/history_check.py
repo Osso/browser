@@ -311,7 +311,7 @@ def check_panel(checks, seat, base):
         return "birch grove" in text and "alpine" not in text and "cedar" not in text, text
 
     def set_filter():
-        seat.key("f", ("ctrl",))
+        seat.key("f", ("ctrl", "shift"))
         seat.type("Birch")
 
     image = checks.check(seat, "filter retains only matching visit", filtered, action=set_filter)

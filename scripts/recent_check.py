@@ -312,7 +312,7 @@ def check_open_selection(checks, seat, base):
 def check_delete_selection(checks, seat):
     def search():
         seat.click(*TOP_HISTORY_BUTTON)
-        seat.key("f", ("ctrl",))
+        seat.key("f", ("ctrl", "shift"))
         seat.type("Archive")
 
     image = checks.check(
@@ -390,7 +390,7 @@ def check_footer(checks, seat, base):
 def check_prefix_delete_keeps_search(checks, seat):
     def filter_reference():
         seat.key("Escape")
-        seat.key("f", ("ctrl",))
+        seat.key("f", ("ctrl", "shift"))
         seat.type("Reference")
 
     search_area = (0, HIDDEN_PANELS_ROWS[1], SIDEBAR_WIDTH, HISTORY_DAYS[3])

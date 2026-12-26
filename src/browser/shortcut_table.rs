@@ -45,7 +45,7 @@ fn table() -> Vec<Shortcut> {
             #[cfg(feature = "bookmarks")]
             ("bookmark_page", ["ctrl-d"], "Bookmark this page", BookmarkCurrent),
             ("_execute_sidebar_action", ["ctrl-e"], "Show or hide the sidebar", SidebarCommand("_execute_sidebar_action")),
-            ("toggle_search", ["ctrl-f"], "Search the sidebar", ToggleSearch),
+            ("toggle_search", ["ctrl-shift-f"], "Search the sidebar", ToggleSearch),
             ("search", [], "Show the sidebar and search it", SidebarCommand("search")),
             #[cfg(feature = "bookmarks")]
             ("open_bookmarks_sub_panel", [], "Open the bookmarks sidebar", SidebarCommand("open_bookmarks_sub_panel")),
@@ -56,6 +56,9 @@ fn table() -> Vec<Shortcut> {
             ("forward", ["alt-right"], "Forward", GoForward),
             ("reload", ["f5", "ctrl-r"], "Reload", Reload),
             ("reload_bypass_cache", ["ctrl-shift-r", "ctrl-f5"], "Reload without the cache", ReloadBypassCache),
+            ("find_in_page", ["ctrl-f"], "Find in the page", FindInPage),
+            ("find_next", ["ctrl-g", "f3"], "Next match", FindNext),
+            ("find_previous", ["ctrl-shift-g", "shift-f3"], "Previous match", FindPrevious),
             ("print_page", ["ctrl-p"], "Print", PrintPage),
             ("zoom_in", ["ctrl-+", "ctrl-="], "Zoom in", ZoomIn),
             ("zoom_out", ["ctrl--"], "Zoom out", ZoomOut),

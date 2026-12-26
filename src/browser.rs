@@ -31,6 +31,7 @@ mod config_page;
 mod controls;
 mod copy_tabs;
 mod downloads;
+mod find_bar;
 mod history_actions;
 #[cfg(feature = "history")]
 mod history_panel;
@@ -96,6 +97,7 @@ pub(crate) use bookmarks_panel::BookmarkStore;
 #[cfg(feature = "bookmarks")]
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
+use find_bar::FindBar;
 #[cfg(feature = "history")]
 use history_panel::HistoryPanel;
 use logins::Logins;
@@ -122,6 +124,9 @@ actions!(
         NewPrivateWindow,
         QuitBrowser,
         ToggleSearch,
+        FindInPage,
+        FindNext,
+        FindPrevious,
         HideOverlays,
         FocusAddress,
         #[cfg(feature = "bookmarks")]
@@ -245,6 +250,7 @@ struct BrowserControls {
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
+    find_bar: FindBar,
 }
 
 impl BrowserControls {
@@ -268,6 +274,7 @@ impl BrowserControls {
             history_panel: cx.new(|_| HistoryPanel::new(history.clone(), prefs.clone())),
             config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
             sidebar_search: SidebarSearch::new(window, cx),
+            find_bar: FindBar::new(window, cx),
         }
     }
 }
@@ -341,6 +348,7 @@ pub struct Browser {
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
+    find_bar: FindBar,
     engine_error: Option<String>,
     session_path: PathBuf,
     window_controls: WindowControls,
@@ -367,6 +375,7 @@ impl Browser {
             history_panel,
             config_page,
             sidebar_search,
+            find_bar,
         } = BrowserControls::new(
             #[cfg(feature = "history")]
             &history,
@@ -443,6 +452,7 @@ impl Browser {
             history_panel,
             config_page,
             sidebar_search,
+            find_bar,
             engine_error: None,
             session_path: profile.session_path,
             window_controls: WindowControls::new(window, cx),
@@ -480,6 +490,7 @@ impl Browser {
                 window,
                 Self::on_sidebar_search_input,
             ),
+            cx.subscribe_in(self.find_bar.input(), window, Self::on_find_input),
         ];
     }
 
@@ -528,6 +539,9 @@ impl Browser {
                 self.set_page_stopped(tab, false, cx);
             }
             Event::Loading { tab, loading } => {
+                if loading {
+                    self.close_find_bar_of(tab, window, cx);
+                }
                 if loading && self.page_menu_is_for(tab) {
                     self.close_tab_menu(cx);
                     self.focus_content(window, cx);
@@ -585,6 +599,7 @@ impl Browser {
                 self.engine.send(Command::Print(tab));
             }
             Event::PrintRequested(_) => {}
+            Event::Found { tab, matches } => self.show_find_result(tab, matches, cx),
             Event::PrintFailed { reason, .. } => self.show_print_failure(reason, cx),
             Event::ControlledViewClosing(tab) => self.retire_controlled_tab(tab, window, cx),
             Event::Navigation {
@@ -1290,6 +1305,7 @@ impl Browser {
             self.script_dialog = None;
             self.passkey_chooser = None;
             self.close_logins(cx);
+            self.close_find_bar(window, cx);
             self.update_tree_activation(id, cx);
         }
         self.remember_activation(id);
@@ -1582,6 +1598,9 @@ impl Browser {
             cx.notify();
             return;
         }
+        if self.close_find_bar(window, cx) {
+            return;
+        }
         if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
         } else {
@@ -1629,6 +1648,9 @@ impl Render for Browser {
             .on_action(cx.listener(Self::new_private_window_action))
             .on_action(cx.listener(|_, _: &QuitBrowser, _, cx| cx.quit()))
             .on_action(cx.listener(Self::toggle_sidebar_search))
+            .on_action(cx.listener(Self::open_find_bar))
+            .on_action(cx.listener(Self::find_next))
+            .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::hide_overlays))
             .on_action(cx.listener(Self::focus_address));
         #[cfg(feature = "bookmarks")]
@@ -1727,6 +1749,7 @@ impl Browser {
                 this.children(self.render_page_notices(cx))
             })
             .children(self.render_media_permission(cx))
+            .children(self.render_find_bar(cx))
             .when(self.private, |this| {
                 this.child(private_windows::private_badge())
             })

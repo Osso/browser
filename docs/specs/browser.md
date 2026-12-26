@@ -383,7 +383,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [ ] `sidebar.nav_layout` defaults to `panels add_tp sp-0 settings`. Inline mode puts overflow in the hidden-panels picker; non-inline mode shows spacers and delimiters and wraps.
 - [ ] Show nonzero counts by default. Empty-panel visibility and empty-panel cycling exclusion are separate options. The picker can select hidden panels. Preferences control the Bookmarks, History, and Recently closed launchers.
 - [ ] New-tab shortcuts accept a full URL, `container:<id>`, or `container:<id>@<URL>`; separate shortcuts with spaces. Ctrl-click on the main plus opens a child.
-- [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
+- [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+Shift+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
 - [x] When the active Tabs panel is filtered, show its match count in place of its total (`panels_check.py`: `check_nav_controls`).
@@ -664,9 +664,16 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 `scripts/site_connection_check.py` checks these behaviors in a loopback-only private seat. The test trust root is visible only inside that test's mount namespace.
 
+### Find in page
+
+- [x] Ctrl+F opens a bar above the page and finds the typed text in it, including parts of words, without regard to case. The bar shows the number of matches or `No matches` (`find_check.py`).
+- [x] Enter and Ctrl+G go to the next match, Shift+Enter to the previous one, and the page scrolls to it. The search continues at the other end of the page (`find_check.py`).
+- [x] Escape closes the bar (`find_check.py`).
+- [ ] F3 and Shift+F3 also step through the matches. A new page load or another tab closes the bar. Browser's own pages have no find bar.
+
 ### Sidebar search
 
-- [x] Ctrl+F opens and focuses the dynamic sidebar search bar; Escape clears it. `search.bar_mode` defaults to `dynamic`; `static` always shows the bar and `none` disables it (`search_check.py`).
+- [x] Ctrl+Shift+F opens and focuses the dynamic sidebar search bar; Escape clears it. `search.bar_mode` defaults to `dynamic`; `static` always shows the bar and `none` disables it (`search_check.py`).
 - [x] The bar applies `search.input_timeout` (300 ms by default; 0 for immediate results) and filters by title or URL without navigation. Tab matches are highlighted and counted; other rows are hidden except ancestors. Matching descendants under a folded parent are visible without altering the fold (`sidebar_search/tests.rs`, `search_check.py`).
 - [x] Down and Up select results in display order without wrapping; Enter activates the selection or first result. Tab activation ends search unless `search.tab_switch` is enabled (`sidebar_search/tests.rs`, `search_check.py`).
 - [ ] When no tab in the current panel matches, Enter can switch to another tab panel with matches.

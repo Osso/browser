@@ -32,12 +32,14 @@ mod cosmetic;
 pub(crate) mod downloads;
 mod failed_requests;
 mod file_chooser;
+mod find;
 mod host_root;
 mod inline_favicon;
 pub(crate) mod media_permission;
 mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
+pub use find::{Find, MAX_COUNTED};
 pub use page_context_menu::PageContextMenuRow;
 mod print;
 pub(crate) mod script_dialog;
@@ -143,6 +145,7 @@ pub enum Command {
     Reload(TabId),
     ReloadBypassCache(TabId),
     Print(TabId),
+    Find(TabId, Find),
     Zoom(TabId, f64),
     TrustRejectedCertificate {
         tab: TabId,
@@ -317,6 +320,11 @@ pub enum Event {
     PrintFailed {
         tab: TabId,
         reason: String,
+    },
+    /// How many times the page has the text that [`Command::Find`] looks for.
+    Found {
+        tab: TabId,
+        matches: u32,
     },
     ControlledViewClosing(TabId),
     SessionHistory {
@@ -2162,6 +2170,7 @@ impl EngineState {
                 self.with_tab(tab, |t| t.web_view.reload_bypass_cache())
             }
             Command::Print(tab) => self.print(tab),
+            Command::Find(tab, find) => self.with_tab(tab, |t| find::run(&t.web_view, &find)),
             Command::Zoom(tab, factor) => self.with_tab(tab, |t| {
                 if let Err(error) = t.zoom.adjust(&t.web_view, factor) {
                     log::error!("Save site zoom: {error:#}");
@@ -2870,6 +2879,7 @@ fn connect_signals(
     }
     connect_favicon_signals(tab, web_view, events, private);
     connect_state_signals(tab, web_view, events);
+    find::connect(tab, web_view, events);
     tab_unload::connect_capture_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
     #[cfg(feature = "containers")]

@@ -220,6 +220,7 @@ impl Browser {
             | Event::BlankTabDownloaded(tab)
             | Event::PrintRequested(tab)
             | Event::PrintFailed { tab, .. }
+            | Event::Found { tab, .. }
             | Event::ControlledViewClosing(tab)
             | Event::Unloaded(tab)
             | Event::CliClicked { tab, .. }
