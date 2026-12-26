@@ -601,7 +601,9 @@ def check_platform_probe(seat, url, available):
 def register_platform_passkey(seat, url):
     page = check_platform_probe(seat, url, True)
     click_word(seat, page, 'Register')
-    prompt = wait_prompt(seat, 'platform-save', url, 'SAVE PASSKEY')
+    prompt = wait_prompt(
+        seat, 'platform-save', url, 'SAVE PASSKEY', app_id=PASSKEY_APP
+    )
     require_no_chooser(seat, 'platform registration')
     if f'Account: {REGISTRATION_ACCOUNT}' not in prompt_text(prompt):
         raise AssertionError(f'Wrong registration account in {prompt}')
