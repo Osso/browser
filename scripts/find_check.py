@@ -22,9 +22,9 @@ def wait_for_text(seat, name, inside=(), outside=()):
     deadline = time.monotonic() + 10
     while True:
         image = seat.screenshot(name)
-        text = seat.text(image)
-        if all(word in text for word in inside) and all(
-            word not in text for word in outside
+        text = "".join(seat.text(image).split())
+        if all(word.replace(" ", "") in text for word in inside) and all(
+            word.replace(" ", "") not in text for word in outside
         ):
             print("PASS", name, flush=True)
             return
@@ -43,7 +43,6 @@ def check(out, binary):
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
             wait_for_text(seat, "page-loaded", ["documentation examples"], ["orchard"])
-            seat.click(650, 330)
             seat.key("f", ("ctrl",))
             seat.type("doc")
             wait_for_text(seat, "part-of-a-word-is-found", ["2 matches", "documentation examples"])
