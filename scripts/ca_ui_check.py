@@ -64,19 +64,22 @@ def certificate_fingerprint(pem: Path) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
-def preview_fingerprint(seat: Seat, image: Path) -> str:
-    crop = seat.out / "fingerprint-line.png"
-    _, y = word_point(image, (210, 140, WIDTH, HEIGHT), "256")
+def read_line(seat: Seat, image: Path, word: str, *options: str) -> str:
+    """The text of the page line that contains the word."""
+    crop = seat.out / f"{word}-line.png"
+    _, y = word_point(image, (210, 140, WIDTH, HEIGHT), word)
     # Read dark text on white.
     with Image.open(image) as screen:
         line = screen.crop((210, y - 12, WIDTH, y + 12)).convert("L")
     line = ImageOps.invert(ImageOps.autocontrast(line))
     line.resize((line.width * 3, line.height * 3), Image.Resampling.LANCZOS).save(crop)
-    text = read_image_text(
-        crop, "--psm", "7", "-c", "tessedit_char_whitelist=0123456789abcdef"
-    )
+    return read_image_text(crop, "--psm", "7", *options).strip()
+
+
+def preview_fingerprint(seat: Seat, image: Path) -> str:
+    digits = "tessedit_char_whitelist=0123456789abcdef"
     # The digest comes after its SHA-256 label.
-    return text.strip()[-64:]
+    return read_line(seat, image, "256", "-c", digits)[-64:]
 
 
 def click_label(seat: Seat, word: str):
@@ -94,15 +97,16 @@ def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     wait_for_text(seat, pem.name)
     click_label(seat, pem.name)
     seat.click(1230, 22)  # Zenity's OK button on the 1280x720 private seat.
-    preview = wait_for_text(seat, "Review certificate before import")
+    wait_for_text(seat, "Review certificate before import")
     image = seat.screenshot("certificate-preview")
+    subject = read_line(seat, image, "Subject").lower()
     fingerprint = preview_fingerprint(seat, image)
     # The buttons are below the visible part of the settings.
     seat.move(WIDTH // 2, HEIGHT // 2)
     time.sleep(0.2)
     seat.scroll(20)
     time.sleep(0.5)
-    return preview, fingerprint
+    return subject, fingerprint
 
 
 def browser_command(binary: Path, workspace: Path) -> list[str]:
@@ -173,11 +177,11 @@ def run_check(binary: Path, out: Path) -> None:
             )
         seat.screenshot("empty-ca-list")
 
-        preview, shown_fingerprint = choose_ca(seat, pem)
-        if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
+        subject, shown_fingerprint = choose_ca(seat, pem)
+        if "cn=private seat ca" not in subject or shown_fingerprint != fingerprint:
             raise AssertionError(
                 "Preview did not show the expected subject and fingerprint: "
-                f"subject text={preview!r}; fingerprint OCR={shown_fingerprint!r}; "
+                f"subject text={subject!r}; fingerprint OCR={shown_fingerprint!r}; "
                 f"expected={fingerprint}"
             )
         click_label(seat, "Cancel")
@@ -190,8 +194,8 @@ def run_check(binary: Path, out: Path) -> None:
             raise AssertionError("Cancel kept the preview or wrote a browser CA PEM")
         seat.screenshot("preview-cancelled")
 
-        preview, shown_fingerprint = choose_ca(seat, pem)
-        if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
+        subject, shown_fingerprint = choose_ca(seat, pem)
+        if "cn=private seat ca" not in subject or shown_fingerprint != fingerprint:
             raise AssertionError("Import preview did not match the synthetic CA")
         click_label(seat, "Trust")
         imported = wait_for_text(seat, "Imported CN=Private Seat CA")
