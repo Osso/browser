@@ -8,7 +8,7 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::Button;
+use gpui_widgets::{Button, Palette, group};
 
 use super::{ConfigPage, style};
 #[cfg(feature = "panels")]
@@ -262,8 +262,11 @@ impl ConfigPage {
         if self.certificates.authorities.is_empty() && !self.certificates.busy {
             page = page.child("No browser-only CA roots are installed.");
         }
-        for authority in &self.certificates.authorities {
-            page = page.child(render_authority(authority, self, cx));
+        if !self.certificates.authorities.is_empty() {
+            let authorities = self.certificates.authorities.iter();
+            let rows = authorities.map(|authority| render_authority(authority, self, cx));
+            let rows = rows.collect();
+            page = page.child(group(&Palette::of(cx), None, rows));
         }
         page.child(
             div()
@@ -277,9 +280,6 @@ impl ConfigPage {
 fn render_pin_review(pin: &Pin, replace: bool, cx: &mut Context<ConfigPage>) -> Div {
     v_flex()
         .gap_2()
-        .p_3()
-        .border_1()
-        .border_color(style::indent_line())
         .child(format!("Signing host: {}", pin.host))
         .child(
             div()
@@ -314,9 +314,6 @@ fn render_import_confirmation(
 ) -> Div {
     v_flex()
         .gap_2()
-        .p_3()
-        .border_1()
-        .border_color(style::indent_line())
         .child(utility_heading("Review certificate before import"))
         .child(format!("Subject: {}", authority.subject))
         .child(
@@ -344,7 +341,11 @@ fn render_import_confirmation(
         )
 }
 
-fn render_authority(authority: &Authority, page: &ConfigPage, cx: &mut Context<ConfigPage>) -> Div {
+fn render_authority(
+    authority: &Authority,
+    page: &ConfigPage,
+    cx: &mut Context<ConfigPage>,
+) -> AnyElement {
     let fingerprint = authority.fingerprint.clone();
     let confirming = page.certificates.confirming_remove.as_deref() == Some(&fingerprint);
     let action = if confirming {
@@ -355,8 +356,6 @@ fn render_authority(authority: &Authority, page: &ConfigPage, cx: &mut Context<C
     v_flex()
         .gap_2()
         .py_2()
-        .border_b_1()
-        .border_color(style::indent_line())
         .child(authority.subject.clone())
         .child(
             div()
@@ -382,6 +381,7 @@ fn render_authority(authority: &Authority, page: &ConfigPage, cx: &mut Context<C
                     )
                 }),
         )
+        .into_any_element()
 }
 
 fn choose_certificate_file() -> Result<Option<PathBuf>, String> {

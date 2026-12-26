@@ -306,14 +306,11 @@ def config_page_button(index):
 
 CONFIG_FILTER = (CONFIG_LEFT + seat_px(200), PAGE_Y + seat_px(92))
 CONFIG_ROWS_TOP = PAGE_Y + seat_px(196)
-CONFIG_ROW_ACTION = (CONFIG_RIGHT - seat_px(27), CONFIG_ROWS_TOP + seat_px(34))
-# Table border and row padding; name and value share the remaining width 3:2
-# after three gaps and the fixed type/action columns.
-CONFIG_CELL_INSET = seat_px(12) + 1
+CONFIG_ROW_ACTION = (CONFIG_RIGHT - seat_px(14), CONFIG_ROWS_TOP + seat_px(34))
+# Name and value share the remaining width 3:2 after three gaps and the fixed type/action columns.
 CONFIG_CELL_GAP = seat_px(12)
-CONFIG_FLEX_WIDTH = (CONFIG_RIGHT - CONFIG_LEFT - 2 * CONFIG_CELL_INSET
-                     - 3 * CONFIG_CELL_GAP - seat_px(82 + 88))
-CONFIG_VALUE_LEFT = CONFIG_LEFT + CONFIG_CELL_INSET + CONFIG_FLEX_WIDTH * 3 // 5 + CONFIG_CELL_GAP
+CONFIG_FLEX_WIDTH = (CONFIG_RIGHT - CONFIG_LEFT - 3 * CONFIG_CELL_GAP - seat_px(82 + 88))
+CONFIG_VALUE_LEFT = CONFIG_LEFT + CONFIG_FLEX_WIDTH * 3 // 5 + CONFIG_CELL_GAP
 CONFIG_VALUE_EDIT = (CONFIG_VALUE_LEFT + seat_px(37), CONFIG_ROW_ACTION[1])
 # The search engines take two lines; Wikipedia starts the second.
 CONFIG_GOOGLE_CHOICE = (CONFIG_VALUE_LEFT + seat_px(44), CONFIG_ROWS_TOP + seat_px(23))
@@ -325,5 +322,5 @@ CONFIG_VALUE_REGION = (CONFIG_VALUE_LEFT - 1, CONFIG_ROWS_TOP,
 CONFIG_ERROR_REGION = (CONFIG_LEFT, CONFIG_ROWS_TOP, CONFIG_VALUE_LEFT - 5, CONFIG_ROWS_TOP + seat_px(130))
 # The key of the first action found on the Shortcuts page.
 SHORTCUT_SEARCH = CONFIG_FILTER
-SHORTCUT_FIRST_KEY = (CONFIG_RIGHT - seat_px(38), PAGE_Y + seat_px(203))
+SHORTCUT_FIRST_KEY = (CONFIG_RIGHT - seat_px(22), PAGE_Y + seat_px(203))
 SHORTCUT_ROWS = (CONFIG_LEFT, PAGE_Y + seat_px(76), CONFIG_RIGHT, SCREEN_HEIGHT - 20)

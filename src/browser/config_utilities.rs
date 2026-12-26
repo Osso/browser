@@ -1,6 +1,6 @@
 //! Native Settings tools that do not belong in the scalar preference table.
 
-use gpui_widgets::Button;
+use gpui_widgets::{Button, Palette, group};
 
 use std::fs;
 use std::io::Write as _;
@@ -27,15 +27,15 @@ pub(super) enum Utility {
 }
 
 impl Utility {
-    /// In the order of the page list.
-    pub(super) const PAGES: [(Self, &'static str); 7] = [
-        (Self::Preferences, "Preferences"),
-        (Self::Appearance, "Appearance"),
-        (Self::Shortcuts, "Shortcuts"),
-        (Self::Styles, "Sidebar styles"),
-        (Self::Backup, "Config backup"),
-        (Self::Storage, "Local storage"),
-        (Self::Certificates, "Certificates"),
+    /// In the order of the page list, each with its label and Lucide icon.
+    pub(super) const PAGES: [(Self, &'static str, &'static str); 7] = [
+        (Self::Preferences, "Preferences", "sliders-horizontal"),
+        (Self::Appearance, "Appearance", "sun"),
+        (Self::Shortcuts, "Shortcuts", "keyboard"),
+        (Self::Styles, "Sidebar styles", "panel-left"),
+        (Self::Backup, "Config backup", "archive"),
+        (Self::Storage, "Local storage", "hard-drive"),
+        (Self::Certificates, "Certificates", "shield-check"),
     ];
 }
 
@@ -367,11 +367,12 @@ impl ConfigPage {
 
     fn render_storage(&self, cx: &mut Context<Self>) -> Div {
         let text = "Clearing favicons does not remove cookies or session data.";
+        let entries = self.utilities.profile.iter().map(render_storage_entry);
         v_flex()
             .gap_3()
             .child(text)
             .child(self.render_storage_actions(cx))
-            .children(self.utilities.profile.iter().map(render_storage_entry))
+            .child(group(&Palette::of(cx), None, entries.collect()))
     }
 
     fn render_storage_actions(&self, cx: &mut Context<Self>) -> Div {
@@ -445,12 +446,10 @@ impl ConfigPage {
     }
 }
 
-fn render_storage_entry(entry: &StorageEntry) -> Div {
+fn render_storage_entry(entry: &StorageEntry) -> AnyElement {
     v_flex()
         .gap_1()
-        .p_2()
-        .border_b_1()
-        .border_color(style::indent_line())
+        .py_2()
         .child(
             h_flex()
                 .justify_between()
@@ -463,6 +462,7 @@ fn render_storage_entry(entry: &StorageEntry) -> Div {
                 .truncate()
                 .child(entry.path.display().to_string()),
         )
+        .into_any_element()
 }
 
 fn utility_button(label: &'static str) -> Button {

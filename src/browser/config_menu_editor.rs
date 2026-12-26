@@ -196,7 +196,7 @@ impl MenuEditor {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .border_1()
+            .border_t_1()
             .border_color(style::indent_line())
             .children(self.render_branch(&self.draft.entries, &[], cx))
     }
@@ -242,7 +242,7 @@ impl MenuEditor {
             .flex_none()
             .child(
                 div()
-                    .p_1()
+                    .py_1()
                     .border_b_1()
                     .border_color(style::indent_line())
                     .child(button),

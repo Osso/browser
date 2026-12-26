@@ -26,7 +26,7 @@ libc = "0.2"
 # gpui-fast: window composition, so pages present DMA-BUFs on a native subsurface.
 gpui-kit = { version = "1.1", features = ["gpui-fast"] }
 # Shared bevelled-metal controls. It selects no GPUI backend, so it uses GPUI Fast here.
-gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "6ad03db44cbccfed859dd1e8552ca8a719eb7e2a" }
+gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "77c8163ed0433dc3a436325f89e180a79134b727" }
 anyhow = "1"
 base64 = "0.22"
 # Public-domain 8x8 bitmap font for screenshot labels, with no dependencies.

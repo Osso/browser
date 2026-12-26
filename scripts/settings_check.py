@@ -22,7 +22,7 @@ PREFS = """"shortcuts.fold_branch" = "Alt+Period"
 "shortcuts.pin_tabs" = "alt-shift-k"
 "shortcuts.unload_tabs" = "alt-shift-k"
 """
-LARGER = (CONFIG_RIGHT - seat_px(33), PAGE_Y + seat_px(169))
+LARGER = (CONFIG_RIGHT - seat_px(17), PAGE_Y + seat_px(169))
 
 
 def wait(label, read, expected, timeout=8):

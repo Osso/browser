@@ -9,7 +9,7 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::{Button, SettingsPage, SettingsPanel, ShortcutsPage};
+use gpui_widgets::{Button, Palette, SettingsPage, SettingsPanel, ShortcutsPage, group};
 
 use super::style::{self, scaled_px};
 use crate::browser::controls::{Well, well};
@@ -367,11 +367,7 @@ impl ConfigPage {
             .id(name)
             .flex_none()
             .min_h(scaled_px(48.))
-            .border_b_1()
-            .border_color(style::indent_line())
-            .px_3()
             .py_2()
-            .hover(|row| row.bg(style::hover_overlay()))
             .when(is_bool, |row| {
                 row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     if event.click_count() == 2 {
@@ -500,27 +496,22 @@ impl ConfigPage {
             })
     }
 
-    fn render_rows(&self, cx: &mut Context<Self>) -> Div {
+    fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
-        v_flex()
-            .when(rows.is_empty(), |list| {
-                list.child(
-                    div()
-                        .p_4()
-                        .text_color(style::dim_fg())
-                        .child("No matching preferences."),
-                )
-            })
-            .children(rows.into_iter().map(|row| self.render_row(row, cx)))
+        let mut lines: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|row| self.render_row(row, cx).into_any_element())
+            .collect();
+        if lines.is_empty() {
+            let nothing = div().py_4().text_color(style::dim_fg());
+            lines.push(nothing.child("No matching preferences.").into_any_element());
+        }
+        group(&Palette::of(cx), None, lines)
     }
 
     fn render_table(&self, cx: &mut Context<Self>) -> Div {
-        v_flex()
-            .border_1()
-            .border_color(style::indent_line())
-            .child(render_header())
-            .child(self.render_rows(cx))
+        v_flex().child(render_header()).child(self.render_rows(cx))
     }
 
     fn render_preferences(&self, cx: &mut Context<Self>) -> Div {
@@ -532,7 +523,7 @@ impl ConfigPage {
 
     fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> SettingsPanel<Utility> {
         let page = cx.entity();
-        let pages = Utility::PAGES.map(|(view, label)| SettingsPage::new(view, label));
+        let pages = Utility::PAGES.map(|(view, label, icon)| SettingsPage::new(view, label, icon));
         let panel = SettingsPanel::new(
             pages.into(),
             self.utilities.view,
@@ -667,12 +658,10 @@ fn actions_cell() -> Div {
 
 fn render_header() -> impl IntoElement {
     h_flex()
-        .px_3()
         .h(scaled_px(34.))
         .items_center()
         .flex_none()
         .gap_3()
-        .bg(style::toolbar_bg())
         .text_size(scaled_px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(name_cell().child("Preference name"))
