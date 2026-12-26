@@ -11,8 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from enpass_check import prepare_vault
-from layout import focus
+from enpass_check import focus, prepare_vault
 from links_check import navigate
 from logins_check import picker_command, start_real_enpass, unlock_real_enpass
 from seat import Seat, serve_fixtures
