@@ -561,6 +561,14 @@ marks the frame only when it is in the tree.
 [The check](../../../scripts/zoomed_frame_check.py) measures such a frame at the text
 scale 1.35.
 
+A frame of another site gets an IndexedDB database that lives only in memory. WebKit
+refused a `Blob` for such a database only in private sessions. In a normal session it wrote
+the blob file `1.blob` to the working directory of the network process, which was the
+release folder on aso. An extra file there fails the health check and blocks an activation.
+[third-party-frame-blobs.patch](../../../prototypes/wpe-webgpu/third-party-frame-blobs.patch)
+refuses the blob for these frames too, and other values still work.
+[The check](../../../scripts/frame_blob_check.py) stores both from such a frame.
+
 ## Microphone and camera
 
 WebKit sends `permission-request` when a page calls `getUserMedia()`, one

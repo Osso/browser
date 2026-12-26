@@ -1,0 +1,13 @@
+--- a/Source/WebCore/Modules/indexeddb/IDBTransaction.cpp
++++ b/Source/WebCore/Modules/indexeddb/IDBTransaction.cpp
+@@ -1301,7 +1301,9 @@
+         return;
+     }
+ 
+-    bool isEphemeral = database().connectionProxy().sessionID().isEphemeral();
++    // The database of a third-party frame lives in memory and has no directory for blob files.
++    bool isTransient = context->canAccessResource(ScriptExecutionContext::ResourceType::IndexedDB) == ScriptExecutionContext::HasResourceAccess::DefaultForThirdParty;
++    bool isEphemeral = isTransient || database().connectionProxy().sessionID().isEphemeral();
+     // Due to current limitations on our ability to post tasks back to a worker thread,
+     // workers currently write blobs to disk synchronously.
+     // FIXME: https://bugs.webkit.org/show_bug.cgi?id=157958 - Make this asynchronous after refactoring allows it.
