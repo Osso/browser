@@ -13,11 +13,11 @@ from pathlib import Path
 from PIL import Image
 
 from favicon_edge_check import YELLOW, disc, icon_at, write_profile
-from layout import FIRST_PINNED_TILE, SECOND_PINNED_TILE, STYLE
+from layout import FIRST_PINNED_TILE, SECOND_PINNED_TILE, style_constants
 from seat import TARGET, Seat
 
 HIDDEN = {"dark": (0, 0, 0), "light": (255, 255, 255)}
-FADE = STYLE["UNLOADED_FAVICON_OPACITY"]
+FADE = style_constants()["UNLOADED_FAVICON_OPACITY"]
 
 
 def luminance(color):
