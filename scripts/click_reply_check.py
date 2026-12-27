@@ -82,7 +82,7 @@ def check(out: Path, app: str, binary: Path):
             lambda: call("title", tab), lambda t: t == "Replies", "page did not load"
         )
 
-        assert json.loads(timed("click", tab, "#alert")) == {"opened": []}
+        assert json.loads(timed("click_direct", tab, "#alert")) == {"opened": []}
         dismiss_dialog("one")
         wait_for(
             lambda: call("title", tab), lambda t: t == "Closed", "alert did not return"
@@ -95,12 +95,12 @@ def check(out: Path, app: str, binary: Path):
         [popup] = json.loads(call("click", tab, "#popup"))["opened"]
         assert popup["opener"] == tab, popup
         wait_for(lambda: call("title", popup["id"]), lambda t: t == "Popup", "no popup")
-        assert json.loads(timed("click", popup["id"], "#close")) == {"opened": []}
+        assert json.loads(timed("click_direct", popup["id"], "#close")) == {"opened": []}
         rows = lambda: [r["id"] for r in json.loads(call("list", 0))]
         wait_for(rows, lambda ids: popup["id"] not in ids, "the popup stayed open")
         print("PASS a click that closes its own tab gets a reply")
 
-        assert json.loads(timed("click", tab, "#next")) == {"opened": []}
+        assert json.loads(timed("click_direct", tab, "#next")) == {"opened": []}
         wait_for(lambda: call("title", tab), lambda t: t == "Next", "no navigation")
         print("PASS a navigation does not hold the reply")
 

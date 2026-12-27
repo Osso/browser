@@ -24,16 +24,20 @@ PAGE = """<!doctype html><title>NAME</title>
 <button id=corner style="left: 5px; top: 5px">Corner</button>
 <button id=go style="right: 40px; bottom: 40px">Go</button>
 <script>
-const log = [];
-let onMove = null;
-addEventListener("mousemove", (event) => {
-  log.push(["move", event.clientX, event.clientY, performance.now(), event.isTrusted]);
-  if (log.length === 5) onMove?.();
-});
-for (const type of ["mousedown", "mouseup", "click"])
+// browser-cli runs its scripts in another world, which shares only the DOM and the storage.
+const shared = document.body.dataset;
+shared.log = "[]";
+const actions = {
+  navigate: () => (location.href = "Next.html"),
+  alert: () => setTimeout(() => alert("stop")),
+};
+for (const type of ["mousemove", "mousedown", "mouseup", "click"])
   addEventListener(type, (event) => {
+    const log = JSON.parse(shared.log);
     log.push([type, event.clientX, event.clientY, performance.now(), event.isTrusted]);
-    localStorage.presses = Number(localStorage.presses ?? 0) + 1;
+    shared.log = JSON.stringify(log);
+    if (type !== "mousemove") localStorage.presses = Number(localStorage.presses ?? 0) + 1;
+    else if (log.length === 5) actions[shared.action]?.();
   });
 </script>"""
 APP_IDS = {"browser": "browser", "agent": "browser-agent"}
@@ -63,7 +67,8 @@ class Cli:
         return json.loads(self.call("eval", tab, script))
 
     def take_log(self, tab):
-        return self.eval(tab, "log.splice(0)")
+        script = "const {log} = document.body.dataset; document.body.dataset.log = '[]'; log"
+        return json.loads(self.eval(tab, script))
 
     def open(self, address):
         row = json.loads(self.call("new", 0, address))
@@ -77,11 +82,11 @@ class Cli:
 def check_path(cli: Cli, tab: int):
     cli.call("hover", tab, "#corner")
     first = cli.take_log(tab)
-    assert first and all(kind == "move" for kind, *_ in first), first
+    assert first and all(kind == "mousemove" for kind, *_ in first), first
     assert cli.call("click", tab, "#go")
     log = cli.take_log(tab)
-    moves = [row for row in log if row[0] == "move"]
-    assert [row[0] for row in log if row[0] != "move"] == ["mousedown", "mouseup", "click"]
+    moves = [row for row in log if row[0] == "mousemove"]
+    assert [row[0] for row in log if row[0] != "mousemove"] == ["mousedown", "mouseup", "click"]
     assert all(row[4] for row in log), log
     assert len(moves) > 10, moves
     start, end = first[-1], moves[-1]
@@ -99,10 +104,10 @@ def check_direct(cli: Cli, tab: int):
     cli.take_log(tab)
     cli.call("click_direct", tab, "#go")
     kinds = [row[0] for row in cli.take_log(tab)]
-    assert kinds == ["move", "mousedown", "mouseup", "click"], kinds
+    assert kinds == ["mousemove", "mousedown", "mouseup", "click"], kinds
     cli.call("hover_direct", tab, "#corner")
     kinds = [row[0] for row in cli.take_log(tab)]
-    assert kinds == ["move"], kinds
+    assert kinds == ["mousemove"], kinds
     print("PASS the direct commands send one move")
 
 
@@ -121,22 +126,23 @@ def check_other_tab(cli: Cli, tab: int, other: int):
 
 
 def check_interruptions(cli: Cli, origin: str):
-    def interrupted(script):
+    def interrupted(action):
         row = cli.open(f"{origin}/Page.html")
         tab = row["id"]
         cli.call("hover", tab, "#corner")
-        cli.eval(tab, f"log.length = 0; localStorage.presses = 0; onMove = () => {{ {script} }}; true")
+        cli.take_log(tab)
+        cli.eval(tab, f"localStorage.presses = 0; document.body.dataset.action = '{action}'")
         reply = cli.reply("click", tab, "#go")
         assert not reply["ok"], reply
         return row, reply["error"]
 
-    row, error = interrupted("location.href = 'Next.html'")
+    row, error = interrupted("navigate")
     assert "document changed" in error, error
     wait_for(lambda: cli.call("title", row["id"]), lambda t: t == "Next", "no page")
     assert cli.eval(row["id"], "Number(localStorage.presses)") == 0
     print("PASS a navigation stops the click")
 
-    row, error = interrupted("setTimeout(() => alert('stop'))")
+    row, error = interrupted("alert")
     assert "dialog" in error.lower(), error
     target = {"instance": row["instance"]}
     dialog = json.loads(cli.call("dialog", row["id"], **target))
