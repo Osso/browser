@@ -62,7 +62,8 @@ def darkest_excess(screen, center, scale):
     assert min(tile) > 200, f"the tile is {tile}"
     assert middle != tile, "the icon is not drawn"
     limits = [min(pair) for pair in zip(tile, middle)]
-    return max(limit - value for pixel in icon.getdata() for limit, value in zip(limits, pixel))
+    pixels = [icon.getpixel((x, y)) for x in range(icon.width) for y in range(icon.height)]
+    return max(limit - value for pixel in pixels for limit, value in zip(limits, pixel))
 
 
 def check(out, binary, scale):
