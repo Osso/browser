@@ -65,18 +65,22 @@ fn scale(image: &RenderImage, side: u32) -> Option<Arc<RenderImage>> {
 /// The order of the color channels does not matter.
 fn resize_blended(pixels: &RgbaImage, width: u32, height: u32) -> RgbaImage {
     let mut blended = Rgba32FImage::from_fn(pixels.width(), pixels.height(), |x, y| {
-        let [a, b, c, alpha] = pixels.get_pixel(x, y).0.map(f32::from);
+        let [a, b, c, alpha] = pixels
+            .get_pixel(x, y)
+            .0
+            .map(|value| f32::from(value) / 255.);
         image::Rgba([a * alpha, b * alpha, c * alpha, alpha])
     });
     blended = resize(&blended, width, height, FilterType::Triangle);
     RgbaImage::from_fn(width, height, |x, y| {
         let [a, b, c, weight] = match blended.get_pixel(x, y).0 {
             // GPUI can still mix this pixel with the visible ones beside it.
-            [.., alpha] if alpha < 0.5 => sum_around(&blended, x, y),
+            [.., alpha] if alpha < 0.5 / 255. => sum_around(&blended, x, y),
             visible => visible,
         };
-        let channel = |sum: f32| (sum / weight.max(f32::MIN_POSITIVE)).round() as u8;
-        let alpha = blended.get_pixel(x, y).0[3].round() as u8;
+        let byte = |value: f32| (value * 255.).round() as u8;
+        let channel = |sum: f32| byte(sum / weight.max(f32::MIN_POSITIVE));
+        let alpha = byte(blended.get_pixel(x, y).0[3]);
         image::Rgba([channel(a), channel(b), channel(c), alpha])
     })
 }

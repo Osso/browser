@@ -290,7 +290,8 @@ mod tests {
         assert_eq!(style::on_accent(), black().into());
         let surface = Hsla::from(rgba(style::colors(false).frame_bg));
         assert!(contrast(style::accent_mark(false).into(), surface) >= 4.5);
-        assert_eq!(style::accent_mark(true), style::accent());
+        let sidebar = Hsla::from(rgba(style::colors(true).frame_bg));
+        assert!(contrast(style::accent_mark(true).into(), sidebar) >= 4.5);
     }
 
     #[test]
