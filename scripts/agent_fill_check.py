@@ -18,7 +18,7 @@ from seat import Seat, serve_fixtures
 from shared_tab_check import CLI_TESTS
 
 INSTALLED_CLI = Path.home() / ".cargo/bin/browser-cli"
-LIVE_ENPASS = Path.home() / ".local/libexec/enpass-gui/live/enpass-gui"
+LIVE_ENPASS = Path("/srv/releases/enpass-gui/current/enpass-gui")
 PAGE = """<!doctype html>
 <title>Agent fill</title>
 <form>

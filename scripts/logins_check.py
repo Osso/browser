@@ -2,7 +2,8 @@
 
 Build: cargo build --release --bins && cargo build --example vpointer
 Run with real Enpass: python scripts/logins_check.py target/logins-proof --enpass ../enpass/target/release/enpass-gui
-For installed Halcyon, pass --binary <tree>/bin/browser --enpass <tree>/enpass-gui.
+For the installed programs, pass --binary <tree>/bin/browser
+--enpass /srv/releases/enpass-gui/current/enpass-gui.
 Use a fresh output directory under trusted, non-writable-by-others ancestors.
 Run with a fake socket: python scripts/logins_check.py target/logins-fake-proof --fake
 Run only the modal regression: python scripts/logins_check.py target/logins-shadow-modal-proof --fake --shadow-modal-only
