@@ -16,6 +16,11 @@ use wpe_webkit::{CookieManager, NetworkSession};
 /// Joins the cookie changes of a page load into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
+/// A session cookie of a host that cannot exist, so no site receives it. The network process keeps
+/// it only in memory: without it, that process is new and has no session cookies. This occurs at
+/// each stop, because systemd stops the network process at the same time as Browser.
+const MARKER_HOST: &str = "session-cookies.invalid";
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct SavedCookie {
     /// Starts with a dot if the cookie also belongs to subdomains.
@@ -74,6 +79,8 @@ impl SessionCookies {
             let restored = manager.add_cookie_future(&cookie.to_cookie()).await;
             restored.with_context(|| format!("restore a cookie of {}", cookie.domain))?;
         }
+        let marker = soup::Cookie::new("marker", "1", MARKER_HOST, "/", -1);
+        manager.add_cookie_future(&marker).await?;
         let cookies = Rc::new(Self {
             network: network.clone(),
             path,
@@ -109,10 +116,14 @@ impl SessionCookies {
 
     async fn write_changes(&self) -> Result<()> {
         let cookies = cookie_manager(&self.network)?.all_cookies_future().await?;
-        let mut cookies: Vec<_> = cookies
+        let (marker, mut cookies): (Vec<_>, Vec<_>) = cookies
             .into_iter()
             .filter_map(SavedCookie::from_session_cookie)
-            .collect();
+            .partition(|cookie| cookie.domain == MARKER_HOST);
+        if marker.is_empty() {
+            log::info!("the network process stopped; keep {}", self.path.display());
+            return Ok(());
+        }
         cookies.sort();
         if *self.saved.borrow() == cookies {
             return Ok(());

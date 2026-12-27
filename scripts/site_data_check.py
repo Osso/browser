@@ -8,7 +8,7 @@ import json
 import os
 import signal
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -90,10 +90,23 @@ def signed_in(value, **cookies):
     return {"basket": value, "step": value, "sent": sent, "readable": sorted(set(sent) - {"login"})}
 
 
+def process_tree(root):
+    """Returns the process and its descendants, each parent before its children."""
+    tree = [root]
+    for pid in tree:
+        for children in Path(f"/proc/{pid}/task").glob("*/children"):
+            tree += map(int, children.read_text().split())
+    require(len(tree) > 1, "Browser has no engine processes")
+    return tree
+
+
 def terminate_browser(private):
-    (pid,) = {window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
-              if window["app_id"] == "browser"}
-    os.kill(pid, signal.SIGTERM)
+    """Stops all processes of Browser at the same time, as systemd does. The children go first."""
+    (browser,) = {window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
+                  if window["app_id"] == "browser"}
+    for pid in reversed(process_tree(browser)):
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
     private.wait_for_app_exit()
 
 
