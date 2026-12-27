@@ -18,6 +18,7 @@ pub struct Colors {
     pub toolbar_fg: u32,
     pub active_bg: u32,
     pub active_fg: u32,
+    #[cfg(feature = "panels")]
     pub nav_active_bg: u32,
     pub hover_overlay: u32,
     pub pressed_overlay: u32,
@@ -33,6 +34,7 @@ pub struct Colors {
     pub nav_enabled_fg: u32,
     pub nav_disabled_fg: u32,
     pub danger_fg: u32,
+    #[cfg(feature = "history")]
     pub clear_confirm_fg: u32,
     pub page_border: u32,
     pub selected_border: u32,
@@ -47,6 +49,7 @@ const DARK_COLORS: Colors = Colors {
     active_bg: 0xffffff24,
     active_fg: 0xffffffff,
     // Composited Sidebery active nav fill in the reference screenshot.
+    #[cfg(feature = "panels")]
     nav_active_bg: 0x444444ff,
     hover_overlay: 0xffffff16,
     pressed_overlay: 0xffffff24,
@@ -63,6 +66,7 @@ const DARK_COLORS: Colors = Colors {
     nav_enabled_fg: 0xe6e6e6ff,
     nav_disabled_fg: 0x969696ff,
     danger_fg: 0xff613dff,
+    #[cfg(feature = "history")]
     clear_confirm_fg: 0xdf6464ff,
     page_border: 0x14367bff,
     selected_border: 0xffffff12,
@@ -76,6 +80,7 @@ const LIGHT_COLORS: Colors = Colors {
     toolbar_fg: 0x111111ff,
     active_bg: 0xffffffff,
     active_fg: 0x000000ff,
+    #[cfg(feature = "panels")]
     nav_active_bg: 0xffffffff,
     hover_overlay: 0x00000012,
     pressed_overlay: 0x0000001f,
@@ -91,6 +96,7 @@ const LIGHT_COLORS: Colors = Colors {
     nav_enabled_fg: 0x2b2b30ff,
     nav_disabled_fg: 0xa0a0a6ff,
     danger_fg: 0xb3261eff,
+    #[cfg(feature = "history")]
     clear_confirm_fg: 0xb3261eff,
     page_border: 0xa9c1eeff,
     selected_border: 0x00000012,

@@ -164,6 +164,7 @@ impl SidebarAppearance {
             .unwrap_or_else(|| rgba(self.colors().active_bg))
     }
 
+    #[cfg(feature = "panels")]
     /// The current panel in the navigation bar.
     pub fn nav_active_bg(&self) -> Rgba {
         self.variables
