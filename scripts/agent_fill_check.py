@@ -65,6 +65,29 @@ TWO_STEPS = """<!doctype html>
 </script>
 """
 
+# The fields of the XenForo form are behind the cookie notice or below the window.
+BEHIND_NOTICE = """<!doctype html>
+<title>Agent fill behind a notice</title>
+<style>
+  form { margin: 60vh 0 100vh }
+  input { display: block; height: 40px; margin-bottom: 30px }
+  #notice { position: fixed; inset: 55vh 0 0; background: silver }
+</style>
+<p id="status">Waiting</p>
+<form action="/forum/login/login" method="post">
+  <input id="_xfUid-1" type="text" name="login" autocomplete="username">
+  <input id="_xfUid-2" type="password" name="password" autocomplete="current-password">
+</form>
+<div id="notice">Cookies</div>
+<script>
+  const { login, password } = document.forms[0].elements;
+  document.addEventListener('input', () => {
+    const exact = login.value === 'agent-test-user' && password.value === 'fixture-agent-password';
+    document.getElementById('status').textContent = exact ? 'Exact synthetic fill' : 'Waiting';
+  });
+</script>
+"""
+
 
 class Cli:
     def __init__(self, program, env, origin):
@@ -124,6 +147,14 @@ def check_two_steps(cli):
     print("PASS login in two steps: username, then password")
 
 
+def check_behind_notice(cli):
+    cli.call("open", cli.origin + "/notice.html")
+    cli.call("wait", "--ready", "#notice")
+    cli.call("enpass-fill", "--origin", cli.origin, "--username", "agent-test-user")
+    cli.check_status("Exact synthetic fill")
+    print("PASS fields behind a cookie notice and below the window")
+
+
 def check_fills(seat, cli, enpass):
     no_match = "denied: Enpass did not find exactly one login"
     cli.call("open", cli.origin + "/index.html")
@@ -141,6 +172,7 @@ def check_fills(seat, cli, enpass):
     cli.check_refused("account of another port", no_match, account="test-rp-user")
     cli.check_filled()
     check_two_steps(cli)
+    check_behind_notice(cli)
     cli.call("open", cli.origin + "/empty.html")
     cli.call("wait", "--ready", "#status")
     cli.check_refused(
@@ -158,6 +190,7 @@ def check(out, binary, enpass):
     web.mkdir(parents=True)
     (web / "index.html").write_text(PAGE)
     (web / "steps.html").write_text(TWO_STEPS)
+    (web / "notice.html").write_text(BEHIND_NOTICE)
     (web / "empty.html").write_text("<!doctype html><p id=status>Waiting</p>")
     with (
         serve_fixtures(web) as server,

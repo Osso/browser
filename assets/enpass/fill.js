@@ -29,6 +29,12 @@
     for (let node = input; node; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host) {
       if (!(Number(getComputedStyle(node).opacity) > 0)) return false;
     }
+    return isExposedInViewport(input) || (requestId !== null && isExposedAfterScroll(input));
+  }
+
+  // Nobody scrolls the page for an agent. A cookie notice can cover the field, or the window can be too small.
+  function isExposedAfterScroll(input) {
+    input.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     return isExposedInViewport(input);
   }
 

@@ -14,6 +14,7 @@ class Input {
   set value(value) { this.#value = value; }
   matches(selector) { return selector === ':disabled' && this.disabled; }
   getBoundingClientRect() { return this.rect; }
+  scrollIntoView() { Object.assign(this, this.afterScroll); }
   contains(element) { return element === this; }
   getRootNode() { return this.ownerDocument ?? {}; }
   dispatchEvent(event) { this.events.push([event.type, this.#value, event.bubbles]); }
@@ -326,6 +327,22 @@ test('agent preflight rejects absent, hidden or ambiguous login fields', () => {
     assert.equal(fixture.run(agentFill), false);
     for (const field of fields) assert.equal(field.value, '');
   }
+});
+
+test('agent fill scrolls to fields that a notice covers or that are below the window', () => {
+  const form = {};
+  const [notice, inView] = [{}, { left: 10, right: 50, top: 200, bottom: 230 }];
+  const email = new Input('email', form, { hit: notice, afterScroll: { hit: undefined } });
+  const below = { left: 10, right: 50, top: 600, bottom: 630 };
+  const pass = new Input('password', form, { rect: below, afterScroll: { rect: inView } });
+  assert.equal(run([email, pass]), false, 'only a request of an agent scrolls');
+  const fixture = page([email, pass]);
+  assert.equal(fixture.run(agentPreflight), 'password');
+  assert.equal(fixture.run(agentFill), true);
+  assert.deepEqual([email.value, pass.value], ['alex@test', 'pass"word']);
+
+  const covered = page([new Input('password', form, { hit: notice })]);
+  assert.equal(covered.run(agentPreflight), 'no_login_field');
 });
 
 test('agent fill writes only the username in a first step without a password field', () => {
