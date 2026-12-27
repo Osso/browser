@@ -77,7 +77,7 @@ impl Browser {
             .map(|c| {
                 (
                     PanelIcon::container_icon(&c.icon),
-                    self.sidebar_appearance.marker_color(c.color),
+                    style::marker_color(c.color, style::is_dark()),
                 )
             });
         Row::Item(Item {

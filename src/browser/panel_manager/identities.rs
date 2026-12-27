@@ -294,7 +294,7 @@ impl Browser {
                             .child(crate::browser::sidebar::icon_svg(
                                 PanelIcon::container_icon(&entry.icon).asset(),
                                 16.,
-                                self.sidebar_appearance.marker_color(entry.color),
+                                style::marker_color(entry.color, style::is_dark()),
                             ))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.edit_container(Some(&id), None, window, cx)

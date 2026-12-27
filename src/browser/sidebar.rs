@@ -14,7 +14,7 @@ use super::mouse::{self, WheelZone};
 #[cfg(feature = "panels")]
 use super::panel_nav::NavMode;
 use super::sidebar_search::{Destination, ResultKey, result_style};
-use super::style::{self, icon, scaled_px};
+use super::style::{self, SiteIcon, icon, scaled_px, site_icon};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
@@ -173,6 +173,14 @@ impl Browser {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let is_dark = self.sidebar_appearance.dark;
+        let sidebar = style::in_scheme(is_dark, || self.render_tab_bar(window, cx));
+        #[cfg(feature = "panels")]
+        let sidebar = sidebar.children(self.render_panel_popup(cx));
+        sidebar
+    }
+
+    fn render_tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let appearance = &self.sidebar_appearance;
         let contents = self.render_sidebar_contents(window, cx);
         #[cfg(feature = "panels")]
@@ -215,9 +223,7 @@ impl Browser {
             .children(self.render_sidebar_notices(cx))
             .children(self.render_selection_count(cx));
         #[cfg(feature = "panels")]
-        let sidebar = sidebar
-            .children(self.render_recent_nav_popup(cx))
-            .children(self.render_panel_popup(cx));
+        let sidebar = sidebar.children(self.render_recent_nav_popup(cx));
         sidebar
     }
 
@@ -1108,7 +1114,7 @@ fn favicon_box(
 
 fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba) -> AnyElement {
     if let Some(image) = tab.and_then(|tab| tab.favicon.clone()) {
-        return img(image).size(scaled_px(size)).into_any_element();
+        return site_icon(SiteIcon::Image(image), scaled_px(size)).into_any_element();
     }
     let globe = move || {
         icon_svg(icon::WEB, size, fg)
@@ -1116,8 +1122,7 @@ fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba) -> AnyElement 
             .into_any_element()
     };
     if let Some(path) = tab.and_then(|tab| tab.cached_favicon.clone()) {
-        return img(path)
-            .size(scaled_px(size))
+        return site_icon(SiteIcon::File(path.into()), scaled_px(size))
             .with_fallback(globe)
             .into_any_element();
     }

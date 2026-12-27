@@ -1,6 +1,6 @@
 //! Visit rows, repeat disclosure, selection, and drag payloads.
 
-use crate::browser::style::scaled_px;
+use crate::browser::style::{SiteIcon, scaled_px, site_icon};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,9 +43,10 @@ impl HistoryPanel {
         let host = visit_host(&visit.url);
         let icon = host.as_ref().and_then(|host| self.icons.get(host));
         let graphic = match icon {
-            Some(image) => img(image.clone())
-                .size(scaled_px(style::FAVICON))
-                .into_any_element(),
+            Some(image) => {
+                let icon = SiteIcon::Image(image.clone());
+                site_icon(icon, scaled_px(style::FAVICON)).into_any_element()
+            }
             None => panel_icon(icon::WEB)
                 .text_color(style::dim_fg())
                 .into_any_element(),

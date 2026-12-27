@@ -747,7 +747,7 @@ impl Browser {
             .text_color(style::toolbar_fg())
             .text_size(style::tab_font())
             .aria_label("Search sidebar");
-        well(field, &self.sidebar_search.input, cx)
+        well(field, &self.sidebar_search.input, cx).in_sidebar(&self.sidebar_appearance, cx)
     }
 
     fn render_search_clear(&self, cx: &mut Context<Self>) -> Stateful<Div> {

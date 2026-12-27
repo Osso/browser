@@ -15,7 +15,7 @@ use super::bookmark_menu::{BookmarkPopup, FolderAction};
 use super::sidebar_search::{
     Destination, ResultKey, matches_text, result_style, retain_matches_and_ancestors,
 };
-use super::style::{self, scaled_px};
+use super::style::{self, SiteIcon, scaled_px, site_icon};
 use super::{BookmarkCurrent, Browser};
 use crate::bookmarks::{
     BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Drop, Kind, Node, OTHER, SavedBookmark,
@@ -733,7 +733,7 @@ impl Browser {
             .as_ref()
             .and_then(|url| self.bookmarks.icons.get(url))
         {
-            return slot.child(img(image.clone()).size(size));
+            return slot.child(site_icon(SiteIcon::Image(image.clone()), size));
         }
         slot.child(
             svg()

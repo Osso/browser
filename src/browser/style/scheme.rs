@@ -125,6 +125,15 @@ pub fn is_dark() -> bool {
     IS_DARK.get()
 }
 
+/// Draws a part of the window that has its own scheme, such as the sidebar. Only the colors that
+/// `draw` itself asks for change, not those of elements that GPUI draws later.
+pub fn in_scheme<T>(is_dark: bool, draw: impl FnOnce() -> T) -> T {
+    let outer = IS_DARK.replace(is_dark);
+    let drawn = draw();
+    IS_DARK.set(outer);
+    drawn
+}
+
 pub fn is_system_dark() -> bool {
     IS_SYSTEM_DARK.get()
 }
@@ -196,6 +205,14 @@ fn is_dark_appearance(appearance: WindowAppearance) -> bool {
 mod tests {
     use super::*;
     use crate::prefs::appearance::SYSTEM;
+
+    #[test]
+    fn a_part_with_its_own_scheme_does_not_change_the_others() {
+        assert!(is_dark());
+        let inner = in_scheme(false, || current(|colors| colors.frame_bg));
+        assert_eq!(inner, rgba(LIGHT_COLORS.frame_bg));
+        assert!(is_dark());
+    }
 
     #[test]
     fn browser_follows_the_system_unless_the_user_chose_a_scheme() {

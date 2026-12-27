@@ -19,7 +19,7 @@ use super::SidebarView;
 #[cfg(feature = "panels")]
 use super::sidebar::{DragPreview, SidebarTransfer};
 #[cfg(feature = "panels")]
-use super::style::{self, icon};
+use super::style::{self, SiteIcon, icon, site_icon};
 use super::{Browser, TabState, is_internal_url};
 use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
 use crate::engine::{Command, RestoredView, TabId};
@@ -453,7 +453,7 @@ fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
 fn closed_icon(tab: &ClosedTab) -> AnyElement {
     let size = scaled_px(style::FAVICON);
     match &tab.favicon {
-        Some(image) => img(image.clone()).size(size).flex_none().into_any_element(),
+        Some(image) => site_icon(SiteIcon::Image(image.clone()), size).into_any_element(),
         None => svg()
             .data(icon::WEB)
             .size(size)

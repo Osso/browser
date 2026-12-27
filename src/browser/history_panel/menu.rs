@@ -131,6 +131,7 @@ impl HistoryPanel {
             .w(scaled_px(MENU_WIDTH))
             .p(scaled_px(style::MARGIN))
             .plate(&Palette::of(cx))
+            .text_color(style::frame_fg())
             .rounded(scaled_px(style::RADIUS))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {

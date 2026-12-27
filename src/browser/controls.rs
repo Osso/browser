@@ -31,23 +31,35 @@ impl TextField for Textarea {
 pub(super) struct Well<E: TextField> {
     field: E,
     focus: FocusHandle,
+    palette: Palette,
 }
 
 pub(super) fn well<E: TextField>(field: E, state: &Entity<impl Focusable>, cx: &App) -> Well<E> {
     Well {
         field: field.unframed(),
         focus: state.focus_handle(cx),
+        palette: Palette::of(cx),
+    }
+}
+
+impl<E: TextField> Well<E> {
+    pub(super) fn in_sidebar(mut self, appearance: &SidebarAppearance, cx: &App) -> Self {
+        self.palette = Palette {
+            sunken: appearance.well_bg().into(),
+            ..sidebar_palette(appearance, appearance.frame_bg(), cx)
+        };
+        self
     }
 }
 
 impl<E: TextField> RenderOnce for Well<E> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
-        self.field.well(&Palette::of(cx), focused)
+        self.field.well(&self.palette, focused)
     }
 }
 
-/// The sidebar can be light, or have its own colors, while the rest of Browser is dark.
+/// The sidebar has its own scheme, and can have its own colors.
 pub(super) fn sidebar_palette(appearance: &SidebarAppearance, surface: Rgba, cx: &App) -> Palette {
     Palette {
         dark: appearance.dark,

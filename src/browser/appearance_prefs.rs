@@ -141,9 +141,9 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
     ),
     choice(
         "sidebar.color_scheme",
-        "ff",
+        "dark",
         &["dark", "light", "sys", "ff"],
-        "Sidebar palette: dark, light, system, or browser theme.",
+        "Sidebar palette: dark, light, system, or the theme of Browser's other controls.",
     ),
     choice(
         "tabs.url_in_tooltip",

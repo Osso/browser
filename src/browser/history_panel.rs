@@ -11,6 +11,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::appearance::is_sidebar_dark;
 use super::sidebar_search::{Direction, next_result, result_style};
 use super::site_icons::SiteIcons;
 use super::style::{self, icon, scaled_px};
@@ -447,7 +448,10 @@ impl HistoryPanel {
         uniform_list("history-list", self.rows.len(), move |range, _, cx| {
             panel.update(cx, |this, cx| {
                 this.query_rendered_icons(range.clone(), cx);
-                range.map(|index| this.render_row(index, cx)).collect()
+                let is_dark = is_sidebar_dark(&this.prefs.borrow());
+                style::in_scheme(is_dark, || {
+                    range.map(|index| this.render_row(index, cx)).collect()
+                })
             })
         })
         .track_scroll(&self.scroll)
@@ -546,6 +550,14 @@ pub(super) fn render_time(timestamp: i64, prefs: &Prefs) -> Div {
 
 impl Render for HistoryPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = is_sidebar_dark(&self.prefs.borrow());
+        let menu = self.menu.map(|menu| self.render_menu(menu, window, cx));
+        style::in_scheme(is_dark, || self.render_history(cx)).children(menu)
+    }
+}
+
+impl HistoryPanel {
+    fn render_history(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .w(scaled_px(style::SIDEBAR_WIDTH))
             .flex_1()
@@ -568,9 +580,6 @@ impl Render for HistoryPanel {
                     .map(|_| self.render_site_deletion(cx)),
             )
             .child(self.render_clear(cx))
-            .when_some(self.menu, |panel, menu| {
-                panel.child(self.render_menu(menu, window, cx))
-            })
     }
 }
 

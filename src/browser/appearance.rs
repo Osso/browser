@@ -14,8 +14,6 @@ use super::style;
 use crate::colors::ContainerColor;
 use crate::prefs::Prefs;
 
-const LIGHT_YELLOW: u32 = 0xf7c500;
-const LIGHT_PURPLE: u32 = 0xaf51f5;
 const DARK_SCROLLBAR: u32 = 0xffffff46;
 const LIGHT_SCROLLBAR: u32 = 0x00000046;
 
@@ -39,7 +37,7 @@ impl SidebarAppearance {
         let font = prefs.str("sidebar.font_family").trim();
         Self {
             font: (!font.is_empty()).then(|| SharedString::from(font.to_owned())),
-            dark: is_dark(prefs.str("sidebar.color_scheme")),
+            dark: is_sidebar_dark(prefs),
             plain,
             margin,
             radius,
@@ -143,13 +141,15 @@ impl SidebarAppearance {
             .unwrap_or_else(|| rgba(self.colors().toolbar_fg))
     }
 
+    /// The bottom of a text field.
+    pub fn well_bg(&self) -> Rgba {
+        rgba(self.colors().address_bg)
+    }
+
     pub fn marker_color(&self, color: ContainerColor) -> Rgba {
-        // Sidebery darkens yellow and purple on a light toolbar.
-        match (color, self.dark) {
-            (ContainerColor::Toolbar, _) => self.toolbar_fg(),
-            (ContainerColor::Yellow, false) => rgb(LIGHT_YELLOW),
-            (ContainerColor::Purple, false) => rgb(LIGHT_PURPLE),
-            _ => style::container_color(color),
+        match color {
+            ContainerColor::Toolbar => self.toolbar_fg(),
+            _ => style::marker_color(color, self.dark),
         }
     }
 
@@ -261,6 +261,11 @@ fn density(setting: &str, plain: bool) -> (f32, f32, f32) {
         (_, true) => (style::MARGIN, 3., 0.),
         _ => (style::MARGIN, style::RADIUS, 0.),
     }
+}
+
+/// Browser's own scheme must be in use, not that of a part.
+pub(super) fn is_sidebar_dark(prefs: &Prefs) -> bool {
+    is_dark(prefs.str("sidebar.color_scheme"))
 }
 
 fn is_dark(setting: &str) -> bool {
@@ -495,6 +500,7 @@ mod tests {
         let blank = appearance(&[("sidebar.font_family", text("   "))]);
         assert!(blank.font.is_none());
         assert!(blank.dark);
+        assert!(style::in_scheme(false, || appearance(&[]).dark));
         assert_eq!(
             blank.marker_color(ContainerColor::Purple),
             style::container_color(ContainerColor::Purple)

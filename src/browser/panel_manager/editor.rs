@@ -3,12 +3,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::Metal as _;
+use gpui_widgets::{Metal as _, Palette};
 
 use super::shortcuts::{format_shortcut, parse_shortcuts};
 use super::{Browser, EditTarget, PanelPopup};
-use crate::browser::appearance::SidebarAppearance;
-use crate::browser::controls::{sidebar_palette, well};
+use crate::browser::controls::well;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, scaled_px};
 use crate::colors::ContainerColor;
@@ -125,7 +124,7 @@ impl Browser {
                         .bottom(scaled_px(style::MARGIN))
                         .left(scaled_px(style::MARGIN))
                         .right(scaled_px(style::MARGIN))
-                        .child(panel_popup_frame(content, &self.sidebar_appearance, cx)),
+                        .child(panel_popup_frame(content, cx)),
                 )
                 .into_any_element(),
         )
@@ -146,17 +145,9 @@ impl Browser {
             }))
             .child(well(Input::new(&editor.name).small(), &editor.name, cx))
             .child(field_label("Icon"))
-            .child(render_icon_picker(
-                &editor.draft,
-                &self.sidebar_appearance,
-                cx,
-            ))
+            .child(render_icon_picker(&editor.draft, cx))
             .child(field_label("Color"))
-            .child(render_color_picker(
-                editor.draft.color,
-                &self.sidebar_appearance,
-                cx,
-            ))
+            .child(render_color_picker(editor.draft.color, cx))
             .children({
                 #[cfg(feature = "containers")]
                 {
@@ -492,11 +483,7 @@ fn format_rule(rule: &MoveRule) -> String {
     }
 }
 
-fn render_icon_picker(
-    panel: &Panel,
-    appearance: &SidebarAppearance,
-    cx: &mut Context<Browser>,
-) -> Div {
+fn render_icon_picker(panel: &Panel, cx: &mut Context<Browser>) -> Div {
     h_flex()
         .flex_wrap()
         .gap_1()
@@ -510,7 +497,7 @@ fn render_icon_picker(
                         .child(icon_svg(
                             icon.asset(),
                             15.,
-                            appearance.marker_color(panel.color),
+                            style::marker_color(panel.color, style::is_dark()),
                         ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.update_panel_draft(window, cx, |panel| panel.icon = icon)
@@ -519,11 +506,7 @@ fn render_icon_picker(
         )
 }
 
-fn render_color_picker(
-    current: ContainerColor,
-    appearance: &SidebarAppearance,
-    cx: &mut Context<Browser>,
-) -> Div {
+fn render_color_picker(current: ContainerColor, cx: &mut Context<Browser>) -> Div {
     h_flex()
         .flex_wrap()
         .gap_1()
@@ -537,7 +520,7 @@ fn render_color_picker(
                 div()
                     .size(scaled_px(11.))
                     .rounded_full()
-                    .bg(appearance.marker_color(color)),
+                    .bg(style::marker_color(color, style::is_dark())),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.update_panel_draft(window, cx, |panel| panel.color = color)
@@ -642,18 +625,18 @@ pub(super) fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
     }))
 }
 
-fn panel_popup_frame(
-    content: AnyElement,
-    appearance: &SidebarAppearance,
-    cx: &App,
-) -> Stateful<Div> {
+fn panel_popup_frame(content: AnyElement, cx: &App) -> Stateful<Div> {
     v_flex()
         .id("panel-popup")
         .max_h_full()
         .overflow_y_scroll()
         .p_2()
         .rounded(scaled_px(style::RADIUS))
-        .plate(&sidebar_palette(appearance, appearance.toolbar_bg(), cx))
+        .plate(&Palette {
+            raised: style::toolbar_bg().into(),
+            ..Palette::of(cx)
+        })
+        .text_color(style::frame_fg())
         .child(div().flex_none().child(content))
 }
 

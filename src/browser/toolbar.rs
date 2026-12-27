@@ -19,7 +19,7 @@ use super::panel_commands::{
 };
 #[cfg(feature = "history")]
 use super::site_icons::SiteIcons;
-use super::style::{self, scaled_px};
+use super::style::{self, SiteIcon, scaled_px, site_icon};
 use crate::engine::{TabId, site_connection::SiteConnection};
 #[cfg(feature = "history")]
 use crate::history::History;
@@ -680,10 +680,8 @@ impl Toolbar {
     fn suggestion_icon(&self, row: &Suggestion) -> AnyElement {
         #[cfg(feature = "history")]
         if let Some(image) = row.visited_url().and_then(|url| self.icons.get(url)) {
-            return img(image.clone())
-                .size(scaled_px(style::SUGGESTION_ICON))
-                .flex_shrink_0()
-                .into_any_element();
+            let icon = SiteIcon::Image(image.clone());
+            return site_icon(icon, scaled_px(style::SUGGESTION_ICON)).into_any_element();
         }
         toolbar_icon(row.icon, style::SUGGESTION_ICON, style::address_detail_fg())
             .into_any_element()

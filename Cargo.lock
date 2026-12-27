@@ -841,6 +841,7 @@ dependencies = [
  "gpui-widgets",
  "icu_collator",
  "icu_locale_core",
+ "image",
  "indexmap",
  "libc",
  "log",

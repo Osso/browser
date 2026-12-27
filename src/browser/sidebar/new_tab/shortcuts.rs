@@ -182,9 +182,8 @@ impl Browser {
             && let Some(host) = shortcut.url.as_deref().and_then(visit_host)
             && let Some(image) = self.shortcut_icons.get(&host)
         {
-            return img(image.clone())
-                .size(scaled_px(style::FAVICON))
-                .into_any_element();
+            let icon = style::SiteIcon::Image(image.clone());
+            return style::site_icon(icon, scaled_px(style::FAVICON)).into_any_element();
         }
         icon_svg(glyph, style::FAVICON, color).into_any_element()
     }

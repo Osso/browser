@@ -7,11 +7,13 @@
 
 mod noctalia;
 mod scheme;
+mod site_icon;
 
 pub(crate) use noctalia::{apply_highlight, follow_accent};
 use scheme::current;
-pub use scheme::{Colors, colors, is_dark, is_system_dark};
+pub use scheme::{Colors, colors, in_scheme, is_dark, is_system_dark};
 pub(crate) use scheme::{apply_color_scheme, follow_system, read_system_scheme};
+pub use site_icon::{SiteIcon, site_icon};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -226,13 +228,10 @@ pub fn sidebar_accent(dark: bool) -> Rgba {
     noctalia::primary().unwrap_or_else(|| rgba(colors(dark).accent))
 }
 
-/// The accent as text, an icon or a thin line. It is darker in the light scheme where it would
-/// be hard to see.
+/// The accent as text, an icon or a thin line. It is darker or lighter where it would be hard to
+/// see, as the accent of a light desktop can be on the dark sidebar.
 pub fn accent_mark(dark: bool) -> Rgba {
     let accent = sidebar_accent(dark);
-    if dark {
-        return accent;
-    }
     gpui_widgets::readable(accent.into(), rgba(colors(dark).frame_bg).into()).into()
 }
 
@@ -254,6 +253,18 @@ pub fn with_opacity(color: Rgba, opacity: f32) -> Hsla {
     let mut color: Hsla = color.into();
     color.a *= opacity;
     color
+}
+
+/// The color of a panel or a container. Sidebery darkens yellow and purple on a light toolbar.
+pub fn marker_color(color: ContainerColor, dark: bool) -> Rgba {
+    const LIGHT_YELLOW: u32 = 0xf7c500;
+    const LIGHT_PURPLE: u32 = 0xaf51f5;
+    match (color, dark) {
+        (ContainerColor::Toolbar, _) => rgba(colors(dark).toolbar_fg),
+        (ContainerColor::Yellow, false) => rgb(LIGHT_YELLOW),
+        (ContainerColor::Purple, false) => rgb(LIGHT_PURPLE),
+        _ => container_color(color),
+    }
 }
 
 pub fn container_color(color: ContainerColor) -> Rgba {

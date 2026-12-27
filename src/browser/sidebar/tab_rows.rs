@@ -69,8 +69,11 @@ impl Browser {
             inline,
             embedded_bar,
         };
-        let render =
-            cx.processor(move |this, index, _, cx| this.render_list_item(&visible, index, cx));
+        let render = cx.processor(move |this, index, _, cx| {
+            style::in_scheme(this.sidebar_appearance.dark, || {
+                this.render_list_item(&visible, index, cx)
+            })
+        });
         let list = list(state.clone(), render)
             .flex_none()
             .h(height)
