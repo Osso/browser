@@ -294,6 +294,21 @@ mod tests {
     }
 
     #[test]
+    fn the_accent_of_a_light_desktop_is_readable_on_the_dark_sidebar() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("colors.json");
+        std::fs::write(&path, r##"{"mPrimary":"#1a4a8a","mOnPrimary":"#ffffff"}"##).unwrap();
+        record_palette(read_accent(&path));
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut colors = *ThemeColor::light();
+        changed_accent(&prefs).apply(&mut colors);
+
+        let sidebar = Hsla::from(rgba(style::colors(true).frame_bg));
+        assert!(contrast(style::accent().into(), sidebar) < 4.5);
+        assert!(contrast(style::accent_mark(true).into(), sidebar) >= 4.5);
+    }
+
+    #[test]
     fn blue_overrides_noctalia_and_survives_restart_until_system_is_selected() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("colors.json");

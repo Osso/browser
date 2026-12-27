@@ -96,7 +96,9 @@ fn sum_around(blended: &Rgba32FImage, x: u32, y: u32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use image::RgbaImage;
+
+    use super::resize_blended;
 
     const YELLOW: [u8; 3] = [0xec, 0xb2, 0x2e];
 

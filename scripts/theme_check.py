@@ -1,4 +1,5 @@
-"""Check that Browser's own controls follow the desktop's light or dark scheme.
+"""Check that Browser's own controls follow the desktop's light or dark scheme, and that the
+sidebar stays dark.
 
 Run: python scripts/theme_check.py OUT_DIR [--binary PATH]
 OUT_DIR must be empty. It gets a picture of each part in both schemes: window, Settings,
@@ -20,10 +21,12 @@ from pathlib import Path
 from PIL import Image
 
 from color_scheme_check import set_scheme
-from layout import NAV_HEIGHT, PAGE_MIDDLE, SIDEBAR_WIDTH, TAB_HEIGHT, config_page_button
+from layout import (NAV_HEIGHT, PAGE_MIDDLE, SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_HEIGHT,
+                    config_page_button)
 from seat import TARGET, Seat
 
-FRAME = {"dark": (0x28, 0x28, 0x28), "light": (0xEA, 0xEA, 0xEA)}
+SIDEBAR = (0x28, 0x28, 0x28)
+TOOLBAR = {"dark": (0x39, 0x38, 0x3C), "light": (0xF6, 0xF6, 0xF8)}
 WEBSITE = {"dark": (0x10, 0x20, 0x30), "light": (0xF0, 0xE0, 0xD0)}
 # Ayu, whose own light foreground is hard to read on its orange.
 ACCENTS = {"dark": ("#e6b450", "#0b0e14"), "light": ("#ff8f40", "#f8f9fa")}
@@ -33,8 +36,10 @@ PAGE = (
     "@media(prefers-color-scheme:dark){body{background:rgb(16,32,48)}}</style>"
     "<body onclick=confirm('Question')>"
 )
-# Below the tabs, where the sidebar is empty, and beside the text of a page.
+# Below the tabs, where the sidebar is empty.
 SIDEBAR_POINT = (SIDEBAR_WIDTH // 2, 500)
+# The toolbar, between its upper edge and the address field.
+TOOLBAR_POINT = (SCREEN_WIDTH // 2, 2)
 FIRST_TAB = (SIDEBAR_WIDTH // 2, NAV_HEIGHT + TAB_HEIGHT // 2)
 BEHIND_DIALOG = 1 - 0x60 / 0xFF
 SETTING = "appearance.color_scheme"
@@ -51,6 +56,12 @@ def wait_pixel(seat, name, point, expected, timeout=15):
         if time.monotonic() >= deadline:
             raise AssertionError(f"{name}: {point} is {pixel}, not {expected}")
         time.sleep(0.2)
+
+
+def wait_scheme(seat, name, scheme, light=1.0):
+    """The toolbar has the scheme, and the sidebar is dark."""
+    wait_pixel(seat, name, TOOLBAR_POINT, [light * channel for channel in TOOLBAR[scheme]])
+    wait_pixel(seat, f"{name}-sidebar", SIDEBAR_POINT, [light * channel for channel in SIDEBAR])
 
 
 def wait_text(seat, word, timeout=15):
@@ -86,7 +97,7 @@ def check_start(binary, out, scheme):
     out.mkdir(parents=True)
     write_system_scheme(out, scheme)
     with Seat([str(binary)], out, env={"HOME": str(out)}) as seat:
-        wait_pixel(seat, f"start-{scheme}", SIDEBAR_POINT, FRAME[scheme])
+        wait_scheme(seat, f"start-{scheme}", scheme)
 
 
 class Website(BaseHTTPRequestHandler):
@@ -111,8 +122,7 @@ class Desktop:
         """Changes the scheme while `part` is open. A dialog lets less `light` through."""
         set_scheme(self.address, scheme)
         write_accent(self.home, scheme)
-        frame = [light * channel for channel in FRAME[scheme]]
-        wait_pixel(self.seat, f"{part}-{scheme}", SIDEBAR_POINT, frame)
+        wait_scheme(self.seat, f"{part}-{scheme}", scheme, light)
         # Browser reads the accent once per second.
         time.sleep(1.5)
         self.seat.screenshot(f"{part}-{scheme}")
@@ -150,8 +160,12 @@ def check_parts(desktop, seat):
 def check_choice(desktop, seat, out):
     """The user's choice holds against the desktop, but websites follow the desktop."""
     seat.click(*config_page_button(1))
+    set_scheme(desktop.address, "dark")
+    seat.click(*wait_text(seat, "Light"))
+    wait_scheme(seat, "choice-light", "light")
+    set_scheme(desktop.address, "light")
     seat.click(*wait_text(seat, "Dark"))
-    wait_pixel(seat, "choice-dark", SIDEBAR_POINT, FRAME["dark"])
+    wait_scheme(seat, "choice-dark", "dark")
     (path,) = (out / "config").glob("browser*/prefs.toml")
     saved = tomllib.loads(path.read_text()).get(SETTING)
     assert saved == "dark", saved
@@ -160,7 +174,7 @@ def check_choice(desktop, seat, out):
     seat.key("t", ("ctrl",))
     seat.navigate(desktop.website)
     wait_pixel(seat, "choice-website-light", PAGE_MIDDLE, WEBSITE["light"])
-    wait_pixel(seat, "choice-holds", SIDEBAR_POINT, FRAME["dark"])
+    wait_scheme(seat, "choice-holds", "dark")
 
 
 def main():
@@ -172,7 +186,7 @@ def main():
     if out.exists() and any(out.iterdir()):
         parser.error("OUT_DIR must be empty")
     binary = args.binary.resolve()
-    for scheme in FRAME:
+    for scheme in TOOLBAR:
         check_start(binary, out / f"start-{scheme}", scheme)
     parts = out / "parts"
     parts.mkdir()
@@ -182,7 +196,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Website)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with Seat(command, parts, env={"HOME": str(parts)}) as seat:
-        wait_pixel(seat, "start", SIDEBAR_POINT, FRAME["dark"])
+        wait_scheme(seat, "start", "dark")
         time.sleep(3)
         desktop = Desktop(seat, parts, f"http://127.0.0.1:{server.server_port}/")
         check_parts(desktop, seat)
