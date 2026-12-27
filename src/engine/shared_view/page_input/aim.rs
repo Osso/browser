@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use glib::object::ObjectExt as _;
-use pointer_path::{Point, Rect, Step};
+use pointer_path::{Point, Rect, Step, correction, movement};
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{WebView, WebViewExt as _};
 
@@ -12,6 +12,9 @@ use crate::{engine::script_dialog::Dialogs, shared_tab::PointerStyle};
 
 /// How often the pointer moves to a target that moves away or gets covered.
 const MOVEMENTS: usize = 3;
+
+/// Plans the way from a point to a target in the view, with a seed.
+type Path = fn(Point, Rect, Rect, u64) -> Vec<Step>;
 
 /// Where browser-cli left the pointer in a tab.
 pub(in crate::engine) type PointerPlace = Rc<Cell<Option<Point>>>;
@@ -63,10 +66,9 @@ impl Hand<'_> {
     /// the exact center, because the corners of a target can belong to another element.
     async fn reach(&self) -> Result<Point, String> {
         let mut rect = self.find(None).await?;
-        let mut goal = rect;
+        let mut point = self.walk(rect, movement).await?;
         let mut failure = String::new();
-        for _ in 0..MOVEMENTS {
-            let point = self.walk(goal).await?;
+        for corrections_left in (0..MOVEMENTS).rev() {
             match self.find(Some(fractions(point, rect))).await {
                 Ok(now) if is_same(now, rect) => return Ok(point),
                 Ok(now) => {
@@ -76,13 +78,17 @@ impl Hand<'_> {
                 Err(error) if error.contains(" timed out: ") => failure = error,
                 Err(error) => return Err(error),
             }
-            let Point { x, y } = center(rect);
-            goal = Rect {
-                x,
-                y,
-                width: 0.0,
-                height: 0.0,
-            };
+            if corrections_left > 0 {
+                let Point { x, y } = center(rect);
+                let (width, height) = (0.0, 0.0);
+                let goal = Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                point = self.walk(goal, correction).await?;
+            }
         }
         Err(failure)
     }
@@ -92,8 +98,8 @@ impl Hand<'_> {
         find_target(&view, self.allowed, self.operation, self.target, place).await
     }
 
-    async fn walk(&self, goal: Rect) -> Result<Point, String> {
-        let steps = self.plan(goal)?;
+    async fn walk(&self, goal: Rect, path: Path) -> Result<Point, String> {
+        let steps = self.plan(goal, path)?;
         let start = Instant::now();
         let mut steps = steps.iter().peekable();
         let mut last = None;
@@ -111,7 +117,7 @@ impl Hand<'_> {
         last.ok_or_else(|| "the pointer has no way to the target".to_owned())
     }
 
-    fn plan(&self, goal: Rect) -> Result<Vec<Step>, String> {
+    fn plan(&self, goal: Rect, path: Path) -> Result<Vec<Step>, String> {
         let view = self.view.upgrade().ok_or(TAB_CLOSED)?;
         let surface = view.wpe_view().ok_or("WPE page view is unavailable")?;
         let area = Rect {
@@ -122,7 +128,7 @@ impl Hand<'_> {
         };
         let from = self.place.get().filter(|place| is_inside(*place, area));
         let from = from.unwrap_or_else(|| pointer_path::start_point(area, random_seed()));
-        Ok(pointer_path::movement(from, goal, area, random_seed()))
+        Ok(path(from, goal, area, random_seed()))
     }
 
     fn move_to(&self, point: Point) -> Result<(), String> {

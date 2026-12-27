@@ -100,6 +100,7 @@ def check_path(cli: Cli, tab: int):
     down, up = log[len(moves)], log[len(moves) + 1]
     assert down[1:3] == end[1:3] == up[1:3], (end, down, up)
     assert up[3] - down[3] > 40, (down, up)
+    assert 800 < end[3] - moves[0][3] < 2000, moves
     print(f"PASS a hand of {len(moves)} moves in {end[3] - moves[0][3]:.0f} ms")
 
 

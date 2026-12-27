@@ -390,7 +390,7 @@ fn handle_connection(
         }
         return;
     }
-    let result = parse_request(&request, session)
+    let pending = parse_request(&request, session)
         .and_then(|request| verify_fill_caller(request, &stream))
         .and_then(|request| dispatch_command(request, dispatch.as_ref()));
     let limit = match name {
@@ -399,8 +399,15 @@ fn handle_connection(
         }
         _ => MAX_REPLY_BYTES,
     };
-    if let Err(error) = write_limited_response(&mut stream, result, limit) {
-        log::debug!("shared tab reply failed: {error}");
+    // A command can take seconds, and the other callers must not wait for it.
+    let reply = move || {
+        let result = pending.and_then(PendingReply::wait);
+        if let Err(error) = write_limited_response(&mut stream, result, limit) {
+            log::debug!("shared tab reply failed: {error}");
+        }
+    };
+    if let Err(error) = thread::Builder::new().name("cli-reply".into()).spawn(reply) {
+        log::warn!("shared tab reply has no thread: {error}");
     }
 }
 
@@ -755,10 +762,23 @@ fn parse_selector_text(argument: &str) -> Result<[String; 2], String> {
         .map_err(|_| "command argument must be a JSON array of two strings".to_string())
 }
 
+struct PendingReply {
+    receiver: mpsc::Receiver<Result<String, String>>,
+    timeout: Duration,
+}
+
+impl PendingReply {
+    fn wait(self) -> Result<String, String> {
+        self.receiver
+            .recv_timeout(self.timeout)
+            .map_err(|_| "command dispatch timed out".to_string())?
+    }
+}
+
 fn dispatch_command(
     request: SharedRequest,
     dispatch: &impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<PendingReply, String> {
     let timeout = match request.command {
         SharedCommand::EnpassFill { .. } => Duration::from_secs(66),
         SharedCommand::Click(..) | SharedCommand::Hover(..) => POINTER_TIMEOUT,
@@ -766,9 +786,7 @@ fn dispatch_command(
     };
     let (sender, receiver) = mpsc::sync_channel(1);
     dispatch(request, sender)?;
-    receiver
-        .recv_timeout(timeout)
-        .map_err(|_| "command dispatch timed out".to_string())?
+    Ok(PendingReply { receiver, timeout })
 }
 
 fn write_response(stream: &mut UnixStream, result: Result<String, String>) -> std::io::Result<()> {
@@ -1827,7 +1845,10 @@ mod tests {
             *pending.lock().unwrap() = Some(reply);
             Ok(())
         });
-        assert_eq!(result.unwrap_err(), "command dispatch timed out");
+        assert_eq!(
+            result.and_then(PendingReply::wait).unwrap_err(),
+            "command dispatch timed out"
+        );
     }
 
     #[test]
@@ -1844,8 +1865,40 @@ mod tests {
                 });
                 Ok(())
             })
+            .and_then(PendingReply::wait)
         });
         assert_eq!(result.unwrap(), "done");
+    }
+
+    #[test]
+    fn a_waiting_command_does_not_hold_the_next_caller() {
+        let signer = Signer::new();
+        let (keep, kept) = mpsc::channel();
+        let dispatch = Arc::new(
+            move |request: SharedRequest, reply: SyncSender<Result<String, String>>| {
+                match request.command {
+                    SharedCommand::Click(..) => keep.send(reply).unwrap(),
+                    _ => reply.send(Ok("title".into())).unwrap(),
+                }
+                Ok(())
+            },
+        );
+        let send = |command: &str| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let request = json!({"tab": 3, "command": command, "argument": "#go"});
+            client.write_all(&signer.line(request)).unwrap();
+            handle_connection(server, Some(signer.pin.clone()), &dispatch);
+            BufReader::new(client)
+        };
+        let read = |mut client: BufReader<UnixStream>| {
+            let mut line = String::new();
+            client.read_line(&mut line).unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
+        };
+        let click = send("click");
+        assert_eq!(read(send("title")), "title");
+        kept.recv().unwrap().send(Ok("clicked".into())).unwrap();
+        assert_eq!(read(click), "clicked");
     }
 
     struct EnvVar {

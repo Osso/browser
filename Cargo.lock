@@ -5617,7 +5617,7 @@ dependencies = [
 [[package]]
 name = "pointer-path"
 version = "0.1.0"
-source = "git+https://github.com/Osso/browser-cli?rev=591b7939ca8d0a8b51681ae22ba74c3c49f674cf#591b7939ca8d0a8b51681ae22ba74c3c49f674cf"
+source = "git+https://github.com/Osso/browser-cli?rev=9703b80e4bd187c5104d760a6df4f0ac4a6b230d#9703b80e4bd187c5104d760a6df4f0ac4a6b230d"
 
 [[package]]
 name = "polling"
