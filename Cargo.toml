@@ -27,6 +27,8 @@ libc = "0.2"
 gpui-kit = { version = "1.1", features = ["gpui-fast"] }
 # Shared bevelled-metal controls. It selects no GPUI backend, so it uses GPUI Fast here.
 gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "eb096617391570058ce6ade892cf4bcb01248011" }
+# The movement of the pointer for browser-cli, shared with its Chromium backend.
+pointer-path = { git = "https://github.com/Osso/browser-cli", rev = "591b7939ca8d0a8b51681ae22ba74c3c49f674cf" }
 anyhow = "1"
 base64 = "0.22"
 # Public-domain 8x8 bitmap font for screenshot labels, with no dependencies.

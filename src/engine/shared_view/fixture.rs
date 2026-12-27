@@ -4,6 +4,7 @@ use crate::engine::{
     failed_requests::FailedRequests,
     page_context_menu::tests::{fixture_view, wait_for_load},
 };
+use crate::shared_tab::PointerStyle;
 use glib::object::ObjectExt as _;
 use serde_json::{Value, json};
 use std::{
@@ -38,10 +39,17 @@ fn serve() -> String {
 
 async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<String, String> {
     let command = match command {
-        SharedCommand::Click(target) => {
-            let point = page_input::find_click_point(view, origin, "click", &target).await?;
-            page_input::click(view, point, None).await?;
+        SharedCommand::Click(target, style) => {
+            let order = ("click", target.as_str(), style);
+            let place = Default::default();
+            let point = page_input::aim(view.clone(), origin, order, &place, None).await?;
+            page_input::click(&view.downgrade(), point, style, None).await?;
             return Ok("clicked".into());
+        }
+        SharedCommand::Hover(target, style) => {
+            let order = ("hover", target.as_str(), style);
+            page_input::aim(view.clone(), origin, order, &Default::default(), None).await?;
+            return Ok("ok".into());
         }
         SharedCommand::Press(key) => {
             page_input::press(view, &key, None).await?;
@@ -78,7 +86,10 @@ async fn check_readiness(view: &WebView, origin: &str) {
         assert_eq!(state, expected, "{kind}");
     }
     for (op, reason) in [
-        (Click("button".into()), "click timed out: disabled"),
+        (
+            Click("button".into(), PointerStyle::Hand),
+            "click timed out: disabled",
+        ),
         (Fill("#locked".into(), "x".into()), "not editable"),
         (Type(".dup".into(), "x".into()), "ambiguous target"),
     ] {
@@ -131,7 +142,7 @@ async fn check_snapshots(view: &WebView, origin: &str) {
     .await
     .unwrap();
     assert_eq!(
-        issue(view, origin, Click(reference.into()))
+        issue(view, origin, Click(reference.into(), PointerStyle::Direct))
             .await
             .unwrap_err(),
         "stale reference"
@@ -154,7 +165,7 @@ async fn check_controls(view: &WebView, origin: &str) {
         Select("#land".into(), "it".into()),
         Check("#news".into(), true),
         Check("#news".into(), true),
-        Hover("#preview".into()),
+        Hover("#preview".into(), PointerStyle::Hand),
     ] {
         assert_eq!(issue(view, origin, op).await.unwrap(), "ok");
     }
@@ -220,7 +231,9 @@ async fn check_clicks(view: &WebView, origin: &str) {
     "#;
     issue(view, origin, Eval(setup.into())).await.unwrap();
     for selector in ["#open", "#ok", "#late"] {
-        issue(view, origin, Click(selector.into())).await.unwrap();
+        issue(view, origin, Click(selector.into(), PointerStyle::Direct))
+            .await
+            .unwrap();
     }
     let events = issue(
         view,
@@ -243,6 +256,49 @@ async fn check_clicks(view: &WebView, origin: &str) {
             ["click", 0, true]
         ])
     );
+}
+
+/// The page logs the moves and presses of `#aim`, which moves or gets a cover on the first move.
+async fn check_hand(view: &WebView, origin: &str) {
+    use SharedCommand::*;
+    let setup = r#"
+        document.body.innerHTML = `<div style="height:300px"></div>
+            <button id=aim style="position:relative;width:120px;height:40px">Aim</button>
+            <div id=cover hidden style="position:fixed;inset:0"></div>`;
+        const aim = document.querySelector('#aim');
+        globalThis.hand = {moves: 0, clicks: [], first: null};
+        addEventListener('mousemove', () => { hand.moves++; hand.first?.(); hand.first = null; });
+        aim.addEventListener('mousedown', () => hand.down = performance.now());
+        aim.addEventListener('click', e => hand.clicks.push([e.offsetX, e.offsetY, performance.now() - hand.down]));
+        true
+    "#;
+    issue(view, origin, Eval(setup.into())).await.unwrap();
+    let click = || Click("#aim".into(), PointerStyle::Hand);
+    let start = |script: &str| {
+        Eval(format!(
+            "hand.moves = 0; hand.clicks = []; hand.first = () => {{ {script} }}; true"
+        ))
+    };
+    let read = || Eval("[hand.moves, hand.clicks]".into());
+    for script in ["", "aim.style.left = '200px'; aim.style.top = '60px'"] {
+        let script = script.replace("aim.", "document.querySelector('#aim').");
+        issue(view, origin, start(&script)).await.unwrap();
+        issue(view, origin, click()).await.unwrap();
+        let log = issue(view, origin, read()).await.unwrap();
+        let (moves, clicks): (usize, Vec<[f64; 3]>) = serde_json::from_str(&log).unwrap();
+        assert!(moves > 5, "{log}");
+        assert!(
+            matches!(clicks[..], [[x, y, held]] if (0.0..120.0).contains(&x)
+            && (0.0..40.0).contains(&y) && held > 40.0),
+            "{script}: {log}"
+        );
+    }
+    let cover = "document.querySelector('#cover').hidden = false";
+    issue(view, origin, start(cover)).await.unwrap();
+    let error = issue(view, origin, click()).await.unwrap_err();
+    assert_eq!(error, "click timed out: obstructed");
+    let log = issue(view, origin, read()).await.unwrap();
+    assert!(log.ends_with(",[]]"), "{log}");
 }
 
 async fn check_fields(view: &WebView, origin: &str) {
@@ -353,12 +409,16 @@ async fn check_click_wait(view: &WebView, origin: &str) {
     });
     for (target, opened) in [("#link", 1), ("#script", 2)] {
         asked.set(0);
-        issue(view, origin, Click(target.into())).await.unwrap();
+        issue(view, origin, Click(target.into(), PointerStyle::Direct))
+            .await
+            .unwrap();
         assert_eq!(asked.get(), opened, "{target}");
     }
     view.disconnect(create);
     let started = std::time::Instant::now();
-    issue(view, origin, Click("#busy".into())).await.unwrap();
+    issue(view, origin, Click("#busy".into(), PointerStyle::Direct))
+        .await
+        .unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
@@ -595,6 +655,7 @@ fn shared_document_fixture() {
         attach_dummy(&view, &origin).await;
         check_controls(&view, &origin).await;
         check_clicks(&view, &origin).await;
+        check_hand(&view, &origin).await;
         check_screenshots(&view, &origin).await;
         check_fields(&view, &origin).await;
         check_keys(&view, &origin).await;

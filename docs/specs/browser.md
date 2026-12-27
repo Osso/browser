@@ -99,7 +99,12 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 - [ ] `list` rows include `opener`: the ID of the tab whose page opened this one. It is `null` for other tabs, after a restart, and when the opener is closed or is outside the Agent panel.
 - [ ] `select` acts on a native select control. Select the first option with the exact value, not the label. If no option matches, the failure reason is `target not found`. If the matching option is disabled, the reason is `disabled`. On success, send bubbling `input` and `change` events.
 - [ ] `check` and `uncheck` act on native checkbox and radio inputs. Click only if the input is not already in the requested state. If it does not reach that state, return `invalid argument`. A checked radio button cannot normally be unchecked by clicking it.
-- [ ] `hover` moves the page pointer to the target’s center without clicking.
+- [ ] `hover` moves the page pointer to the target without clicking.
+- [ ] `click` and `hover` move the pointer like a hand: many timed moves from the place where browser-cli left the pointer in this tab, to a point near the center of the target. Without such a place in the view, they start at a random point. `click` holds the button for 50 to 110 ms. The path comes from the `pointer-path` crate of browser-cli (`pointer_check.py`).
+- [ ] After the movement, check the target again at the pointer. If it moved or is covered there, move to its exact center, at most three movements in total. Then fail with the reason of the target check, without a press (`check_hand` in the WPE fixture).
+- [ ] If the tab closes, commits another document, shows a JavaScript dialog or loses its process during the movement, fail without a press. The movement does not hold other tabs (`pointer_check.py`).
+- [ ] `click_direct` and `hover_direct` send one move to the exact center, and `click_direct` has no pause. They have the permission and signing rules of `click` and `hover` (`pointer_check.py`).
+- [ ] The daemon waits up to 10 seconds for these four commands.
 - [ ] `scroll` applies relative offsets `x` and `y` as signed 32-bit integers in CSS pixels. An empty target scrolls the viewport; any other target must match exactly one element. Do not apply the click target checks. A successful request returns `ok` even if the target cannot scroll farther.
 - [ ] On the socket, `check`, `uncheck` and `hover` take the target directly as `argument`. `select` takes a JSON object encoded as a string with string fields `target` and `value`; `scroll` takes one with string field `target` and integer fields `x` and `y`. All five commands return `ok` as text on success.
 

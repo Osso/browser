@@ -119,7 +119,6 @@ pub(super) fn execute(
         SharedCommand::RuntimeExceptions => {
             read_runtime(web_view, "globalThis.__browserRuntime('exceptions')", reply)
         }
-        SharedCommand::Hover(target) => hover(web_view, &committed, target, reply),
         SharedCommand::Screenshot => capture_viewport(web_view, reply),
         SharedCommand::ScreenshotFull => capture_document(web_view, &committed, reply),
         SharedCommand::ScreenshotElement(target) => {
@@ -199,23 +198,6 @@ async fn run_page_operation(
         Some(error) => Err(error.to_owned()),
         None => Ok(value),
     }
-}
-
-fn hover(
-    view: &WebView,
-    committed: &str,
-    target: String,
-    reply: SyncSender<Result<String, String>>,
-) {
-    let view = view.clone();
-    let committed = committed.to_owned();
-    glib::MainContext::ref_thread_default().spawn_local(async move {
-        let result = page_input::find_click_point(&view, &committed, "hover", &target)
-            .await
-            .and_then(|point| page_input::hover(&view, &point))
-            .map(|_| "ok".to_owned());
-        answer(&reply, result);
-    });
 }
 
 /// Keep the operation in the message and retain the WebKit/glib cause so a

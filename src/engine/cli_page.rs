@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     enpass,
-    shared_tab::{CliCaller, SharedCommand},
+    shared_tab::{CliCaller, PointerStyle, SharedCommand},
 };
 use futures::future::{Either, select};
 use glib::object::ObjectExt as _;
@@ -157,24 +157,37 @@ impl EngineState {
             return;
         }
         match command {
-            SharedCommand::Click(target) => self.click_when_ready(tab, entry, target, reply),
+            SharedCommand::Click(target, style) => {
+                self.click_when_ready(tab, entry, (target, style), reply)
+            }
+            SharedCommand::Hover(target, style) => hover_when_ready(entry, target, style, reply),
             SharedCommand::Press(key) => press_when_ready(entry, key, reply),
             command => dispatch_when_ready(&entry.web_view, &entry.passkeys, command, reply),
         }
     }
 
     /// Replies through the events, so that the window knows every tab the click opened.
-    fn click_when_ready(&self, tab: TabId, entry: &EngineTab, target: String, reply: CliReply) {
+    fn click_when_ready(
+        &self,
+        tab: TabId,
+        entry: &EngineTab,
+        (target, style): (String, PointerStyle),
+        reply: CliReply,
+    ) {
         let ready = ready_document(&entry.web_view, &entry.passkeys, RETRIED_LOAD_WAIT);
         let dialogs = entry.dialogs.clone();
+        let place = entry.cli_pointer.clone();
         let events = self.events.clone();
         let tab_ids = self.tab_ids.clone();
         glib::MainContext::default().spawn_local(async move {
             let clicked = async {
                 let (view, origin) = ready.await?;
-                let point = page_input::find_click_point(&view, &origin, "click", &target).await?;
+                let page = view.downgrade();
+                let order = ("click", target.as_str(), style);
+                let dialogs = dialogs.as_deref();
+                let point = page_input::aim(view, &origin, order, &place, dialogs).await?;
                 let first_opened = tab_ids.load(Ordering::Relaxed);
-                page_input::click(&view, point, dialogs.as_deref()).await?;
+                page_input::click(&page, point, style, dialogs).await?;
                 Ok::<_, String>(first_opened)
             };
             match clicked.await {
@@ -190,6 +203,20 @@ impl EngineState {
             }
         });
     }
+}
+
+fn hover_when_ready(entry: &EngineTab, target: String, style: PointerStyle, reply: CliReply) {
+    let ready = ready_document(&entry.web_view, &entry.passkeys, RETRIED_LOAD_WAIT);
+    let dialogs = entry.dialogs.clone();
+    let place = entry.cli_pointer.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let hovered = async {
+            let (view, origin) = ready.await?;
+            let order = ("hover", target.as_str(), style);
+            page_input::aim(view, &origin, order, &place, dialogs.as_deref()).await
+        };
+        let _ = reply.send(hovered.await.map(|_| "ok".into()));
+    });
 }
 
 fn press_when_ready(entry: &EngineTab, key: String, reply: CliReply) {
@@ -221,9 +248,7 @@ pub(super) fn dispatch_when_ready(
 
 fn load_wait(command: &SharedCommand) -> Duration {
     match command {
-        SharedCommand::Hover(_) | SharedCommand::Check(..) | SharedCommand::Select(..) => {
-            RETRIED_LOAD_WAIT
-        }
+        SharedCommand::Check(..) | SharedCommand::Select(..) => RETRIED_LOAD_WAIT,
         _ => DOCUMENT_WAIT,
     }
 }

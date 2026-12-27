@@ -419,6 +419,25 @@ test("click returns the stable centre rect for a unique visible enabled hit-test
   assert.deepEqual(page.timers, [50]);
 });
 
+test("click checks the given place in the target only for a short time", async () => {
+  const element = new FakeElement({ rect: rect() });
+  const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });
+  const points = [];
+  page.document.elementsFromPoint = (x, y) => {
+    points.push([x, y]);
+    return page.stack;
+  };
+  assert.deepEqual(await page.run("click", "#go", "[0.25,0.75]"), rect());
+  const { x, y, width, height } = rect();
+  assert.deepEqual(points, [[x + width * 0.25, y + height * 0.75]]);
+  page.stack = [new FakeElement()];
+  const before = page.elapsed;
+  assert.deepEqual(await page.run("click", "#go", "[0.25,0.75]"), {
+    error: "click timed out: obstructed",
+  });
+  assert.ok(page.elapsed - before <= 600);
+});
+
 test("click lets the browser wait until the page has handled the pointer release", async () => {
   const element = new FakeElement({ rect: rect() });
   const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });

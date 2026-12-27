@@ -25,6 +25,9 @@ const MAX_REPLY_BYTES: usize = 1024 * 1024;
 const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// The wait for the target, the movement of the pointer and the reaction of the page.
+/// browser-cli waits 12 seconds for the reply.
+const POINTER_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -94,8 +97,8 @@ pub enum SharedCommand {
     /// Inner HTML of one element, without password values.
     Html(String),
     WaitState(String, String),
-    Click(String),
-    Hover(String),
+    Click(String, PointerStyle),
+    Hover(String, PointerStyle),
     Check(String, bool),
     Select(String, String),
     Scroll(String, i32, i32),
@@ -111,6 +114,15 @@ pub enum SharedCommand {
         username: String,
         caller: Option<CliCaller>,
     },
+}
+
+/// How the pointer gets to the target of a click or hover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PointerStyle {
+    /// Many moves, like a hand.
+    Hand,
+    /// One move to the center.
+    Direct,
 }
 
 impl fmt::Debug for SharedCommand {
@@ -141,11 +153,11 @@ impl fmt::Debug for SharedCommand {
             Self::WaitState(..) => formatter.write_str("WaitState(<redacted>)"),
             Self::Count(_) => formatter.debug_tuple("Count").field(&"<redacted>").finish(),
             Self::Text(_) => formatter.debug_tuple("Text").field(&"<redacted>").finish(),
-            Self::Hover(_) => formatter.write_str("Hover(<redacted>)"),
+            Self::Hover(..) => formatter.write_str("Hover(<redacted>)"),
             Self::Check(..) => formatter.write_str("Check(<redacted>)"),
             Self::Select(..) => formatter.write_str("Select(<redacted>)"),
             Self::Scroll(..) => formatter.write_str("Scroll(<redacted>)"),
-            Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
+            Self::Click(..) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
             Self::New(_) => formatter.debug_tuple("New").field(&"<redacted>").finish(),
@@ -504,11 +516,13 @@ fn capabilities(stream: &UnixStream) -> Value {
         "html",
         "eval",
         "click",
+        "click_direct",
         "click_opened",
         "select",
         "check",
         "uncheck",
         "hover",
+        "hover_direct",
         "scroll",
         "press",
         "press_modifiers",
@@ -583,8 +597,10 @@ fn parse_request(request: &Value, session: String) -> Result<SharedRequest, Stri
         }
         "html" => SharedCommand::Html(argument()?),
         "eval" => SharedCommand::Eval(argument()?),
-        "click" => SharedCommand::Click(argument()?),
-        "hover" => SharedCommand::Hover(argument()?),
+        "click" => SharedCommand::Click(argument()?, PointerStyle::Hand),
+        "click_direct" => SharedCommand::Click(argument()?, PointerStyle::Direct),
+        "hover" => SharedCommand::Hover(argument()?, PointerStyle::Hand),
+        "hover_direct" => SharedCommand::Hover(argument()?, PointerStyle::Direct),
         "check" | "uncheck" => SharedCommand::Check(argument()?, name == "check"),
         "select" => {
             #[derive(serde::Deserialize)]
@@ -743,10 +759,10 @@ fn dispatch_command(
     request: SharedRequest,
     dispatch: &impl Fn(SharedRequest, SyncSender<Result<String, String>>) -> Result<(), String>,
 ) -> Result<String, String> {
-    let timeout = if matches!(request.command, SharedCommand::EnpassFill { .. }) {
-        Duration::from_secs(66)
-    } else {
-        DISPATCH_TIMEOUT
+    let timeout = match request.command {
+        SharedCommand::EnpassFill { .. } => Duration::from_secs(66),
+        SharedCommand::Click(..) | SharedCommand::Hover(..) => POINTER_TIMEOUT,
+        _ => DISPATCH_TIMEOUT,
     };
     let (sender, receiver) = mpsc::sync_channel(1);
     dispatch(request, sender)?;
@@ -1041,6 +1057,7 @@ mod tests {
             ("text", "Text"),
             ("eval", "Eval"),
             ("click", "Click"),
+            ("click_direct", "Click"),
             ("press", "Press"),
             ("open", "Open"),
             ("new", "New"),
@@ -1051,7 +1068,7 @@ mod tests {
             let value = match &command {
                 SharedCommand::Text(value)
                 | SharedCommand::Eval(value)
-                | SharedCommand::Click(value)
+                | SharedCommand::Click(value, _)
                 | SharedCommand::Press(value)
                 | SharedCommand::Open(value)
                 | SharedCommand::Count(value) => value,

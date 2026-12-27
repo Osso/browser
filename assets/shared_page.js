@@ -55,14 +55,16 @@ const isInOwnLabel = (element, hit) =>
   hit.closest("label,a[href],button,input,select,textarea")?.control ===
   element;
 
-// Only the top element at the centre receives the click; an element lower in
-// the stack is covered even though elementsFromPoint still lists it.
-const pointerRect = (element, rect) => {
+// Only the top element at the point receives the click; an element lower in
+// the stack is covered even though elementsFromPoint still lists it. `place`
+// is the point as fractions of the size of the element.
+const pointerRect = (element, rect, place) => {
   let { x, y, width, height } = rect;
+  const [left, top] = [width * place[0], height * place[1]];
   let node = element;
   while (node) {
     const root = node.getRootNode();
-    const hit = root.elementsFromPoint(x + width / 2, y + height / 2)[0];
+    const hit = root.elementsFromPoint(x + left, y + top)[0];
     if (!hit) return null;
     if (!node.contains(hit) && !isInOwnLabel(node, hit)) return null;
     if (root === document) return { x, y, width, height };
@@ -81,7 +83,9 @@ const pointerRect = (element, rect) => {
   return null;
 };
 
-const actionableTarget = async (selector) => {
+const CENTRE = [0.5, 0.5];
+
+const actionableTarget = async (selector, place = CENTRE) => {
   const resolved = uniqueTarget(selector);
   if (resolved.error) return resolved;
   let element = resolved.element;
@@ -105,7 +109,7 @@ const actionableTarget = async (selector) => {
   if (isDisabled(element)) return fail("disabled");
   const after = element.getBoundingClientRect();
   if (!rectsEqual(before, after)) return fail("not stable");
-  const rect = pointerRect(element, after);
+  const rect = pointerRect(element, after, place);
   if (!rect) return fail("obstructed");
   return { element, rect };
 };
@@ -119,9 +123,11 @@ const RETRYABLE_ERRORS = new Set([
 ]);
 const RETRY_WINDOW_MS = 3000;
 const RETRY_DELAY_MS = 50;
+// The pointer has moved to the target before this check.
+const RECHECK_WINDOW_MS = 500;
 
-const retryTransient = async () => {
-  const deadline = performance.now() + RETRY_WINDOW_MS;
+const retryTransient = async (retryWindow) => {
+  const deadline = performance.now() + retryWindow;
   let result;
   do {
     result = await performAction(operation, target, value);
@@ -145,8 +151,12 @@ const pointerRelease = (element) =>
     );
   });
 
+const isPointerAction = (operation) =>
+  operation === "click" || operation === "hover";
+
 const performAction = async (operation, target, value) => {
-  const result = await actionableTarget(target);
+  const place = isPointerAction(operation) && value ? JSON.parse(value) : CENTRE;
+  const result = await actionableTarget(target, place);
   if (result.error) return result;
   const el = result.element;
   if (operation === "click") {
@@ -342,7 +352,9 @@ switch (operation) {
   case "check":
   case "hover":
   case "click":
-    return retryTransient();
+    return retryTransient(
+      isPointerAction(operation) && value ? RECHECK_WINDOW_MS : RETRY_WINDOW_MS,
+    );
   case "snapshot": {
     const controls = globalThis.__browserControls;
     if (!controls?.snapshot) return fail("controls unavailable");
