@@ -1,4 +1,5 @@
-"""Verify that a page stays responsive when a muted, looping video starts out of view and moves in.
+"""Verify that a page stays responsive when a muted, looping video starts out of view and moves in,
+and that such a video plays again after its end.
 
 From scripts/: python video_loop_check.py OUT [--binary BROWSER] [--engine HALCYON] [--no-loop]
 HALCYON is mounted over the installed engine for the browser under test only. A hang leaves the
@@ -24,6 +25,7 @@ from site_data_check import process_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTEMPTS = 40
+CLIP_SECONDS = 6
 PAGE = """<!DOCTYPE html><title>Video</title>
 <video id="v" muted %s playsinline preload="auto" src="/clip.mp4"
  style="position:absolute;top:5000px;left:0;width:320px;height:180px"></video>
@@ -48,6 +50,19 @@ v.addEventListener("canplay", () => {
   }, 250);
 }, { once: true });
 </script>"""
+LOOPS = """<!DOCTYPE html><title>Loops</title>
+<video id="v" muted loop autoplay playsinline src="/clip.mp4" style="width:320px;height:180px"></video>
+<script>
+let last = 0, restarts = 0, late = 0;
+const timer = setInterval(() => {
+  if (v.currentTime < last - 1) restarts++;
+  last = v.currentTime;
+  late = Math.max(late, last);
+  if (restarts < 3) return;
+  clearInterval(timer);
+  fetch("/report", { method: "POST", body: JSON.stringify({ restarts, late, state: v.paused ? "paused" : "plays" }) });
+}, 50);
+</script>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/clip.mp4"):
             self.send_clip()
+        elif self.path == "/loops":
+            self.send_body(200, "text/html; charset=utf-8", LOOPS.encode())
         elif self.path == "/" or self.path.startswith("/?"):
             self.send_body(200, "text/html; charset=utf-8", self.server.page.encode())
         else:
@@ -103,7 +120,7 @@ def video_site(clip, loop):
 
 
 def make_clip(path):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=30:duration={CLIP_SECONDS}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)], check=True)
     return path.read_bytes()
 
@@ -144,8 +161,15 @@ def main():
                 states.append(server.reports.get(timeout=15)["state"])
             except Empty:
                 raise AssertionError(f"attempt {attempt}: the page hangs; {record_stacks(private, out)}") from None
+        private.navigate(f"http://127.0.0.1:{server.server_port}/loops")
+        try:
+            loops = server.reports.get(timeout=6 * CLIP_SECONDS)
+        except Empty:
+            raise AssertionError("the video did not play again three times") from None
+    require(loops["state"] == "plays" and loops["late"] > CLIP_SECONDS - 0.5, f"the end is missing: {loops}")
     require(states.count("plays") == ATTEMPTS, f"the video did not play: {states}")
     print(f"PASS {ATTEMPTS} videos start in view")
+    print("PASS a looping video plays to its end and starts again")
 
 
 if __name__ == "__main__":
