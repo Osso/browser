@@ -36,6 +36,7 @@ class FakeElement {
     this.clickCalls = 0;
     this.events = [];
     this.idle = options.idle ?? false;
+    this.closestInteractive = options.closestInteractive ?? null;
   }
 
   getRootNode() {
@@ -75,6 +76,10 @@ class FakeElement {
 
   contains(node) {
     return node === this || this.children.includes(node);
+  }
+
+  closest() {
+    return this.closestInteractive;
   }
 
   scrollIntoView(options) {
@@ -444,6 +449,31 @@ test("click accepts only a descendant at the top of the hit stack", async () => 
   assert.deepEqual(await page.run("click", "#go"), {
     error: "click timed out: obstructed",
   });
+});
+
+test("uncheck accepts a drawing over the checkbox in its label, but not a link", async () => {
+  const box = new FakeElement({
+    localName: "input",
+    type: "checkbox",
+    checked: true,
+    rect: rect(),
+  });
+  const link = new FakeElement({ localName: "a" });
+  const inLink = new FakeElement({ closestInteractive: link });
+  const page = makePage({
+    bySelector: { "#remember": [box] },
+    stack: [inLink, box],
+  });
+  assert.deepEqual(await page.run("check", "#remember", "false"), {
+    error: "check timed out: obstructed",
+  });
+  const otherLabel = { control: new FakeElement() };
+  page.stack = [new FakeElement({ closestInteractive: otherLabel }), box];
+  assert.deepEqual(await page.run("check", "#remember", "false"), {
+    error: "check timed out: obstructed",
+  });
+  page.stack = [new FakeElement({ closestInteractive: { control: box } }), box];
+  assert.equal((await page.run("check", "#remember", "false")).error, undefined);
 });
 
 test("click rejects a target covered at the top of the hit stack", async () => {

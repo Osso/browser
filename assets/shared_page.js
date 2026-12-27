@@ -50,6 +50,11 @@ const rectsEqual = (first, second) =>
   first.width === second.width &&
   first.height === second.height;
 
+// A label passes a click to its control, but not from a link or a button in it.
+const isInOwnLabel = (element, hit) =>
+  hit.closest("label,a[href],button,input,select,textarea")?.control ===
+  element;
+
 // Only the top element at the centre receives the click; an element lower in
 // the stack is covered even though elementsFromPoint still lists it.
 const pointerRect = (element, rect) => {
@@ -58,7 +63,8 @@ const pointerRect = (element, rect) => {
   while (node) {
     const root = node.getRootNode();
     const hit = root.elementsFromPoint(x + width / 2, y + height / 2)[0];
-    if (!hit || !node.contains(hit)) return null;
+    if (!hit) return null;
+    if (!node.contains(hit) && !isInOwnLabel(node, hit)) return null;
     if (root === document) return { x, y, width, height };
     if (root.host) {
       node = root.host;
