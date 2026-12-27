@@ -41,8 +41,7 @@ impl HistoryPanel {
 
     fn render_favicon(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
         let host = visit_host(&visit.url);
-        let icon = host.as_ref().and_then(|host| self.icons.get(host));
-        let graphic = match icon {
+        let graphic = match self.icons.get(&visit.url) {
             Some(image) => {
                 let icon = SiteIcon::Image(image.clone());
                 site_icon(icon, scaled_px(style::FAVICON), style::frame_bg()).into_any_element()
