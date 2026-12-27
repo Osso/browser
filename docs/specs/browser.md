@@ -243,6 +243,7 @@ When a normal window restores this page as its active tab, the list must appear 
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent with the default settings in the tested WPE WebKit build (`gpu_check.py`). See [GPU features and video](../wiki/systems/engine.md#gpu-features-and-video) for the separate adapter test.
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py` checks playback and the corresponding decoder creation during each clip: `vah264dec`, `vavp9dec`, `vaav1dec`)
+- [x] A page stays responsive when a looping video moves into view while it starts (`video_loop_check.py`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
 
 ### Site-specific cosmetic filtering
@@ -483,6 +484,9 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>` (`containers_check.py`)
 - [x] Tabs with no container share one persistent session across panels. Data goes to `$XDG_DATA_HOME/browser/no-container/data`; cache goes to `$XDG_CACHE_HOME/browser/no-container` (`containers_check.py` verifies restart; smoke verifies sharing across panels)
 - [x] After a stop and start, and after a crash, a site has the same cookies as before, also those without an end date. They are in `session-cookies.json` beside the cookie database, which only the user can read. A cookie that the site deleted does not come back. Private windows save nothing (`site_data_check.py`)
+- [x] After a stop and start, and after a crash, a site has the same `localStorage` and `sessionStorage` as before. A change in the last moment before the stop can be lost. Private windows save nothing (`site_data_check.py`)
+- [ ] A tab that wakes from sleep, and a closed tab that the user opens again, have the same `sessionStorage` as before. A change of the container drops it
+- [x] Other users of the computer cannot open `$XDG_DATA_HOME/browser` and `$XDG_CACHE_HOME/browser` (`site_data_check.py`)
 - [x] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar` (`containers.rs` and `containers_check.py`)
 - [x] The Firefox importer skips identities with a missing or `false` `public` flag. An explicit non-boolean flag stops the import before it replaces the existing configuration. The importer also preserves the configuration if a public container has no usable name, an unsupported color, or a non-string icon. A missing `storage-local-data` assignment store stops the import without replacing the configuration; an empty store is valid. Firefox `gray` maps to `toolbar` (`test_import_firefox_containers.py`).
 - [x] The new-tab menu can create a named container and open the new tab in it without restarting. The first HTTP request uses the user-agent override (`containers_check.py`: `check_live_container_edit`).

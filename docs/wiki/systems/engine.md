@@ -569,6 +569,34 @@ release folder on aso. An extra file there fails the health check and blocks an 
 refuses the blob for these frames too, and other values still work.
 [The check](../../../scripts/frame_blob_check.py) stores both from such a frame.
 
+## Site data after a restart
+
+WebKit saves cookies with an end date and `localStorage` itself, in the data directory of the
+session. It keeps the rest in memory, so Browser saves it:
+
+- [session_cookies.rs](../../../src/engine/session_cookies.rs) writes the cookies without an end
+  date to `session-cookies.json`. systemd stops the network process together with Browser, and a
+  new network process has no cookies. A marker cookie, `session-cookies.invalid`, shows which
+  process answers, so that an empty answer never replaces the file.
+- [session_storage.rs](../../../src/engine/session_storage.rs) saves the `sessionStorage` of each
+  tab with the tab in `session.sqlite`. WebKit has no public functions for this.
+  [session-storage.patch](../../../prototypes/wpe-webgpu/session-storage.patch) adds a signal and
+  the functions to read and restore the data. Browser restores it before the first load.
+
+Browser reads the `sessionStorage` 0.5 s after a change, so a stop can lose the last moment.
+[The check](../../../scripts/site_data_check.py) stops and kills Browser and compares what the
+site gets.
+
+## Looping video
+
+To loop without a gap, WebKit sends a seek to the pipeline when a looping video starts. It sent
+the seek from a helper thread, which held the lock of the pipeline and waited for the main thread.
+If the video moved into view at that moment, the main thread waited for the same lock, and all
+pages in that process stopped. Amazon product pages did this.
+[looping-video.patch](../../../prototypes/wpe-webgpu/looping-video.patch) is a backport of WebKit
+330010@main and 330151@main, which send the seek from the main thread. Remove it with an engine
+that contains both. [The check](../../../scripts/video_loop_check.py) starts 40 such videos.
+
 ## Microphone and camera
 
 WebKit sends `permission-request` when a page calls `getUserMedia()`, one
