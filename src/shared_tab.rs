@@ -1564,7 +1564,7 @@ mod tests {
         let request = signer.line(account_request("https://example.test", "alice"));
         assert_eq!(
             response_with_pin(&request, Some(signer.pin.clone())),
-            json!({"ok": false, "error": "denied"})
+            json!({"ok": false, "error": "unavailable: no_connection"})
         );
     }
 
