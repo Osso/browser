@@ -284,7 +284,7 @@ async fn open_persistent_session(
         CookiePersistentStorage::Sqlite,
     );
     // A file that cannot be read stays as it is, and the session works without it.
-    match SessionCookies::open(manager, data.join("session-cookies.json")).await {
+    match SessionCookies::open(&session, data.join("session-cookies.json")).await {
         Ok(cookies) => session_cookies.push(cookies),
         Err(error) => log::error!("session cookies: {error:#}"),
     }

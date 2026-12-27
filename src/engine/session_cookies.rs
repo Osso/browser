@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use glib::translate::{FromGlib as _, IntoGlib as _};
 use serde::{Deserialize, Serialize};
-use wpe_webkit::CookieManager;
+use wpe_webkit::{CookieManager, NetworkSession};
 
 /// Joins the cookie changes of a page load into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -58,7 +58,8 @@ impl SavedCookie {
 
 /// Keeps the session cookies of one network session in a file.
 pub(super) struct SessionCookies {
-    manager: CookieManager,
+    /// Owns the cookie manager, which crashes if it is dropped after its session.
+    network: NetworkSession,
     path: PathBuf,
     saved: RefCell<Vec<SavedCookie>>,
     is_scheduled: Cell<bool>,
@@ -66,20 +67,21 @@ pub(super) struct SessionCookies {
 
 impl SessionCookies {
     /// Restores the saved cookies, then saves each later change.
-    pub async fn open(manager: CookieManager, path: PathBuf) -> Result<Rc<Self>> {
+    pub async fn open(network: &NetworkSession, path: PathBuf) -> Result<Rc<Self>> {
         let saved = read(&path)?;
+        let manager = cookie_manager(network)?;
         for cookie in &saved {
             let restored = manager.add_cookie_future(&cookie.to_cookie()).await;
             restored.with_context(|| format!("restore a cookie of {}", cookie.domain))?;
         }
         let cookies = Rc::new(Self {
-            manager,
+            network: network.clone(),
             path,
             saved: RefCell::new(saved),
             is_scheduled: Cell::new(false),
         });
         let weak = Rc::downgrade(&cookies);
-        cookies.manager.connect_changed(move |_| {
+        manager.connect_changed(move |_| {
             if let Some(cookies) = weak.upgrade() {
                 cookies.schedule_save();
             }
@@ -106,7 +108,7 @@ impl SessionCookies {
     }
 
     async fn write_changes(&self) -> Result<()> {
-        let cookies = self.manager.all_cookies_future().await?;
+        let cookies = cookie_manager(&self.network)?.all_cookies_future().await?;
         let mut cookies: Vec<_> = cookies
             .into_iter()
             .filter_map(SavedCookie::from_session_cookie)
@@ -122,6 +124,10 @@ impl SessionCookies {
         self.saved.replace(cookies);
         Ok(())
     }
+}
+
+fn cookie_manager(network: &NetworkSession) -> Result<CookieManager> {
+    network.cookie_manager().context("no cookie manager")
 }
 
 fn read(path: &Path) -> Result<Vec<SavedCookie>> {
