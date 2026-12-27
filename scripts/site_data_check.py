@@ -24,7 +24,7 @@ from session_check import kill_browser, profile_env
 from sidebar_check import require
 
 ROOT = Path(__file__).resolve().parent.parent
-PREFS = "[sidebar]\nhide_empty_panels = false\n"
+PREFS = "[sidebar]\nhide_empty_panels = false\n[shortcuts]\nunload_tabs = \"alt-shift-u\"\n"
 YEAR = 365 * 24 * 60 * 60
 SAVE_TIME = 2  # A stop or a crash loses only the last moment.
 PRIVATE = "only-in-a-private-window"
@@ -164,6 +164,23 @@ class Restarts:
             self.expect_no_private_data()
             with self.browser("4-after-private") as private:
                 self.expect(server, "after a private window", signed_in("two"))
+                self.leave_and_return(private, server)
+
+    def leave_and_return(self, private, server):
+        private.key("t", ("ctrl",))  # Another tab keeps the window open and becomes active.
+        time.sleep(1)
+        private.key("Tab", ("ctrl", "shift"))
+        time.sleep(1)
+        private.key("u", ("alt", "shift"))
+        time.sleep(1)
+        log = (private.out / "app.log").read_text()
+        require("unloaded: retired WebKit view" in log, "the tab does not sleep")
+        private.key("Tab", ("ctrl", "shift"))
+        self.expect(server, "after sleep", signed_in("two"))
+        private.key("w", ("ctrl",))
+        time.sleep(1)
+        private.key("t", ("ctrl", "shift"))
+        self.expect(server, "after the tab opens again", signed_in("two"))
 
     def visit_privately(self, private, server):
         private.key("p", ("ctrl", "shift"))
