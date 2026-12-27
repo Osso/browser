@@ -34,7 +34,7 @@ def contrast(one, other):
 
 def check(out, binary, scheme):
     write_profile(out, scheme, [disc(64, HIDDEN[scheme]), disc(64, YELLOW)])
-    with Seat([str(binary)], out) as seat:
+    with Seat([str(binary)], out, scale=1.0) as seat:
         seat.wait_for_window("browser")
         time.sleep(3)
         with Image.open(seat.screenshot("icons")) as screen:
