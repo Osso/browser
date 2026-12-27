@@ -183,7 +183,12 @@ impl Browser {
             && let Some(image) = self.shortcut_icons.get(&host)
         {
             let icon = style::SiteIcon::Image(image.clone());
-            return style::site_icon(icon, scaled_px(style::FAVICON)).into_any_element();
+            return style::site_icon(
+                icon,
+                scaled_px(style::FAVICON),
+                self.sidebar_appearance.frame_bg(),
+            )
+            .into_any_element();
         }
         icon_svg(glyph, style::FAVICON, color).into_any_element()
     }

@@ -1,4 +1,4 @@
-//! Website icons, scaled to the pixels they cover.
+//! Website icons, scaled to the pixels they cover and visible on their background.
 //!
 //! GPUI scales an image with its colors and its transparency apart. The color of a transparent
 //! pixel, which is black in most icons, then shows as a dark edge on a light background, and a
@@ -11,6 +11,8 @@ use gpui_kit::*;
 use image::imageops::{FilterType, resize};
 use image::{Frame, Rgba32FImage, RgbaImage};
 
+use super::visible_icon::make_visible;
+
 /// The bytes of an icon, or the file that has them.
 #[derive(Clone, Hash)]
 pub enum SiteIcon {
@@ -21,12 +23,12 @@ pub enum SiteIcon {
 enum ScaledIcon {}
 
 impl Asset for ScaledIcon {
-    /// The icon, and how many pixels its longest side covers.
-    type Source = (SiteIcon, u32);
+    /// The icon, how many pixels its longest side covers, and its background as `0xRRGGBBAA`.
+    type Source = (SiteIcon, u32, u32);
     type Output = Result<Arc<RenderImage>, ImageCacheError>;
 
     fn load(
-        (icon, side): Self::Source,
+        (icon, side, background): Self::Source,
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
@@ -39,26 +41,28 @@ impl Asset for ScaledIcon {
                 }
             };
             let decoded = image.to_image_data(renderer)?;
-            Ok(scale(&decoded, side).unwrap_or(decoded))
+            Ok(draw(&decoded, side, rgba(background)).unwrap_or(decoded))
         }
     }
 }
 
-pub fn site_icon(icon: SiteIcon, size: Pixels) -> Img {
+/// `background` is the color behind the icon.
+pub fn site_icon(icon: SiteIcon, size: Pixels, background: Rgba) -> Img {
     let load = move |window: &mut Window, cx: &mut App| {
         let side = (f32::from(size) * window.scale_factor()).round().max(1.) as u32;
-        window.use_asset::<ScaledIcon>(&(icon.clone(), side), cx)
+        window.use_asset::<ScaledIcon>(&(icon.clone(), side, background.into()), cx)
     };
     img(load).size(size).flex_none()
 }
 
-fn scale(image: &RenderImage, side: u32) -> Option<Arc<RenderImage>> {
+fn draw(image: &RenderImage, side: u32, background: Rgba) -> Option<Arc<RenderImage>> {
     let size = image.size(0);
     let (width, height) = (size.width.0 as u32, size.height.0 as u32);
     let pixels = RgbaImage::from_raw(width, height, image.as_bytes(0)?.to_vec())?;
     let longest = width.max(height).max(1);
     let scaled = |length: u32| (length * side).div_ceil(longest).max(1);
-    let pixels = resize_blended(&pixels, scaled(width), scaled(height));
+    let mut pixels = resize_blended(&pixels, scaled(width), scaled(height));
+    make_visible(&mut pixels, background);
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
 }
 

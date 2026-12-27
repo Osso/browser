@@ -1093,7 +1093,7 @@ fn favicon_box(
     let unloaded = tab.is_some_and(|tab| tab.view == super::ViewLifecycle::Unloaded);
     let loading = !unloaded && tab.is_some_and(|t| t.loading);
     let fg = appearance.tab_fg(active);
-    let icon = tab_favicon_image(tab, size, fg);
+    let icon = tab_favicon_image(tab, size, fg, appearance.frame_bg());
     div()
         .relative()
         .size(scaled_px(size))
@@ -1112,9 +1112,10 @@ fn favicon_box(
         })
 }
 
-fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba) -> AnyElement {
+/// The icon does not change when its row is selected, so `background` is that of the tab bar.
+fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba, background: Rgba) -> AnyElement {
     if let Some(image) = tab.and_then(|tab| tab.favicon.clone()) {
-        return site_icon(SiteIcon::Image(image), scaled_px(size)).into_any_element();
+        return site_icon(SiteIcon::Image(image), scaled_px(size), background).into_any_element();
     }
     let globe = move || {
         icon_svg(icon::WEB, size, fg)
@@ -1122,7 +1123,7 @@ fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba) -> AnyElement 
             .into_any_element()
     };
     if let Some(path) = tab.and_then(|tab| tab.cached_favicon.clone()) {
-        return site_icon(SiteIcon::File(path.into()), scaled_px(size))
+        return site_icon(SiteIcon::File(path.into()), scaled_px(size), background)
             .with_fallback(globe)
             .into_any_element();
     }

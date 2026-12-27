@@ -672,16 +672,18 @@ impl Toolbar {
     ) -> Stateful<Div> {
         let target = row.target.clone();
         let selected = index == self.selected;
-        suggestion_row(index, row, self.suggestion_icon(row), selected).on_click(
+        suggestion_row(index, row, self.suggestion_icon(row, cx), selected).on_click(
             cx.listener(move |this, _, window, cx| this.submit_target(target.clone(), window, cx)),
         )
     }
 
-    fn suggestion_icon(&self, row: &Suggestion) -> AnyElement {
+    fn suggestion_icon(&self, row: &Suggestion, cx: &App) -> AnyElement {
         #[cfg(feature = "history")]
         if let Some(image) = row.visited_url().and_then(|url| self.icons.get(url)) {
             let icon = SiteIcon::Image(image.clone());
-            return site_icon(icon, scaled_px(style::SUGGESTION_ICON)).into_any_element();
+            let background = Palette::of(cx).raised.into();
+            return site_icon(icon, scaled_px(style::SUGGESTION_ICON), background)
+                .into_any_element();
         }
         toolbar_icon(row.icon, style::SUGGESTION_ICON, style::address_detail_fg())
             .into_any_element()

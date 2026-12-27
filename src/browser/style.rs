@@ -8,6 +8,7 @@
 mod noctalia;
 mod scheme;
 mod site_icon;
+mod visible_icon;
 
 pub(crate) use noctalia::{apply_highlight, follow_accent};
 use scheme::current;

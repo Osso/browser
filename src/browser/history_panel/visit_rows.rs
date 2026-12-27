@@ -45,7 +45,7 @@ impl HistoryPanel {
         let graphic = match icon {
             Some(image) => {
                 let icon = SiteIcon::Image(image.clone());
-                site_icon(icon, scaled_px(style::FAVICON)).into_any_element()
+                site_icon(icon, scaled_px(style::FAVICON), style::frame_bg()).into_any_element()
             }
             None => panel_icon(icon::WEB)
                 .text_color(style::dim_fg())

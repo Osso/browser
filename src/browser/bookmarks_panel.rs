@@ -733,7 +733,11 @@ impl Browser {
             .as_ref()
             .and_then(|url| self.bookmarks.icons.get(url))
         {
-            return slot.child(site_icon(SiteIcon::Image(image.clone()), size));
+            return slot.child(site_icon(
+                SiteIcon::Image(image.clone()),
+                size,
+                self.sidebar_appearance.frame_bg(),
+            ));
         }
         slot.child(
             svg()

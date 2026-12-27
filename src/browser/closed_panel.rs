@@ -373,7 +373,7 @@ impl Browser {
             .rounded(scaled_px(style::RADIUS))
             .cursor_pointer()
             .hover(|row| row.bg(style::hover_overlay()))
-            .child(closed_icon(tab))
+            .child(closed_icon(tab, self.sidebar_appearance.toolbar_bg()))
             .child(div().flex_1().truncate().child(tab.title.clone()))
             .when(branch, |row| row.child(branch_button(id, cx)))
             .child(super::history_panel::render_time(
@@ -450,10 +450,12 @@ fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
 }
 
 #[cfg(feature = "panels")]
-fn closed_icon(tab: &ClosedTab) -> AnyElement {
+fn closed_icon(tab: &ClosedTab, background: Rgba) -> AnyElement {
     let size = scaled_px(style::FAVICON);
     match &tab.favicon {
-        Some(image) => site_icon(SiteIcon::Image(image.clone()), size).into_any_element(),
+        Some(image) => {
+            site_icon(SiteIcon::Image(image.clone()), size, background).into_any_element()
+        }
         None => svg()
             .data(icon::WEB)
             .size(size)
