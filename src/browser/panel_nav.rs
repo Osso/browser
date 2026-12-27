@@ -272,7 +272,7 @@ impl Browser {
             .when_some(updates, |button, updates| {
                 button.child(panel_update_badge(
                     updates,
-                    self.sidebar_appearance.accent(),
+                    self.sidebar_appearance.accent_text(),
                 ))
             })
             .children(self.render_panel_audio(id, cx))

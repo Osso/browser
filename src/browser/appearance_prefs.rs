@@ -5,12 +5,22 @@ use super::{PrefEntry, boolean, choice, integer, text};
 #[path = "config_backup.rs"]
 mod backup;
 
+pub(crate) const COLOR_SCHEME: &str = "appearance.color_scheme";
+pub(crate) const SYSTEM: &str = "system";
+pub(crate) const LIGHT: &str = "light";
+pub(crate) const DARK: &str = "dark";
 pub(crate) const HIGHLIGHT: &str = "appearance.highlight";
 pub(crate) const HIGHLIGHT_SYSTEM: &str = "system";
 pub(crate) const HIGHLIGHT_BLUE: &str = "blue";
 pub(crate) const INTERFACE_SIZE: &str = "appearance.interface_size";
 
 pub(super) const ENTRIES: &[PrefEntry] = &[
+    choice(
+        COLOR_SCHEME,
+        SYSTEM,
+        &[SYSTEM, LIGHT, DARK],
+        "Browser's own controls are light or dark: follow the system, or always the same.",
+    ),
     choice(
         HIGHLIGHT,
         "system",

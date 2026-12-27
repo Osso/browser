@@ -89,7 +89,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
-use crate::prefs::appearance::{HIGHLIGHT, INTERFACE_SIZE};
+use crate::prefs::appearance::{COLOR_SCHEME, HIGHLIGHT, INTERFACE_SIZE};
 use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 #[cfg(feature = "bookmarks")]
@@ -383,8 +383,7 @@ impl Browser {
             window,
             cx,
         );
-        let sidebar_appearance =
-            appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
+        let sidebar_appearance = appearance::SidebarAppearance::read(&prefs.borrow());
         let tab_badges = tab_adornments::BadgeRules::read(&prefs.borrow());
         let active_panel = prefs.borrow().panel_layout().panels()[0].id;
         let mut browser = Self {
@@ -468,9 +467,10 @@ impl Browser {
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions = vec![
             self.intercept_sidebar_search_keys(cx),
-            cx.observe_window_appearance(window, |this, window, _| {
-                this.engine
-                    .send(Command::SetWebsiteAppearance(window.appearance()));
+            cx.observe_window_appearance(window, |this, window, cx| {
+                let system = window.appearance();
+                this.engine.send(Command::SetWebsiteAppearance(system));
+                style::follow_system(system, &this.prefs.borrow(), cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -940,6 +940,7 @@ impl Browser {
             }
             "session.restore" => self.session_changed(cx),
             HIGHLIGHT => style::apply_highlight(&self.prefs.borrow(), cx),
+            COLOR_SCHEME => style::apply_color_scheme(&self.prefs.borrow(), cx),
             INTERFACE_SIZE => style::apply_interface_size(&self.prefs.borrow(), cx),
             _ => (),
         }
@@ -1626,8 +1627,7 @@ impl Browser {
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
-        let appearance =
-            appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
+        let appearance = appearance::SidebarAppearance::read(&self.prefs.borrow());
         self.resize_tab_rows(&appearance);
         self.sidebar_appearance = appearance;
         self.advance_row_motion(window);
@@ -1772,13 +1772,13 @@ impl Browser {
                         div()
                             .size_full()
                             .border(style::scaled_px(style::PAGE_BORDER))
-                            .border_color(rgb(style::PAGE_BORDER_COLOR))
+                            .border_color(style::page_border_color())
                             .child(content),
                     )
                     .when(!covered, |this| {
                         this.children(self.page.read(cx).corner_overlay(
                             style::frame_bg(),
-                            rgb(style::PAGE_BORDER_COLOR),
+                            style::page_border_color(),
                             style::scaled_px(style::PAGE_BORDER),
                         ))
                     }),

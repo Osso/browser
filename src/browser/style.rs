@@ -6,8 +6,12 @@
 //! Sidebery's dark fallbacks, used when the Firefox theme gives none.
 
 mod noctalia;
+mod scheme;
 
 pub(crate) use noctalia::{apply_highlight, follow_accent};
+use scheme::current;
+pub use scheme::{Colors, colors, is_dark, is_system_dark};
+pub(crate) use scheme::{apply_color_scheme, follow_system, read_system_scheme};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -158,7 +162,7 @@ pub const DROP_LEVEL_STEP: f32 = 12.0;
 /// Width of the left-side drag marker region.
 pub const DRAG_POINTER_WIDTH: f32 = 32.0;
 
-/// Gives shared widgets Browser's dark surfaces instead of the theme's own.
+/// Gives shared widgets Browser's own surfaces instead of the theme's own.
 pub fn use_surface_colors(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.colors.background = frame_bg().into();
@@ -166,55 +170,52 @@ pub fn use_surface_colors(cx: &mut App) {
 }
 
 pub fn frame_bg() -> Rgba {
-    rgb(0x282828)
+    current(|colors| colors.frame_bg)
 }
 
 pub fn frame_fg() -> Rgba {
-    rgb(0xcccccc)
+    current(|colors| colors.frame_fg)
 }
 
 pub fn toolbar_bg() -> Rgba {
-    rgb(0x323232)
+    current(|colors| colors.toolbar_bg)
 }
 
 pub fn toolbar_fg() -> Rgba {
-    rgb(0xeeeeee)
+    current(|colors| colors.toolbar_fg)
 }
 
-/// Composited Sidebery active nav fill in the reference screenshot.
 #[cfg(feature = "panels")]
 pub fn nav_active_bg() -> Rgba {
-    rgb(0x444444)
+    current(|colors| colors.nav_active_bg)
 }
 
-/// Overlay on hovered rows and buttons (`#ffffff16`).
+/// Overlay on hovered rows and buttons.
 pub fn hover_overlay() -> Rgba {
-    rgba(0xffffff16)
+    current(|colors| colors.hover_overlay)
 }
 
-/// Overlay on pressed rows and buttons (`#ffffff24`).
+/// Overlay on pressed rows and buttons.
 pub fn pressed_overlay() -> Rgba {
-    rgba(0xffffff24)
+    current(|colors| colors.pressed_overlay)
 }
 
 /// Active tab background (`--active-el-bg`).
 pub fn active_bg() -> Rgba {
-    rgba(0xffffff24)
+    current(|colors| colors.active_bg)
 }
 
 pub fn active_fg() -> Rgba {
-    rgb(0xffffff)
+    current(|colors| colors.active_fg)
 }
 
-const DEFAULT_ACCENT: u32 = 0x47cfff;
-
 pub fn accent() -> Rgba {
-    sidebar_accent(true)
+    sidebar_accent(is_dark())
 }
 
 /// What the System highlight shows, whichever highlight is in use.
 pub fn system_accent() -> Rgba {
-    noctalia::system_primary().unwrap_or_else(|| rgb(DEFAULT_ACCENT))
+    noctalia::system_primary().unwrap_or_else(|| current(|colors| colors.accent))
 }
 
 pub fn blue_accent() -> Rgba {
@@ -222,21 +223,30 @@ pub fn blue_accent() -> Rgba {
 }
 
 pub fn sidebar_accent(dark: bool) -> Rgba {
-    noctalia::primary().unwrap_or_else(|| rgb(if dark { DEFAULT_ACCENT } else { 0x146fd9 }))
+    noctalia::primary().unwrap_or_else(|| rgba(colors(dark).accent))
+}
+
+/// The accent as text or an icon. It is darker in the light scheme where it would be hard to read.
+pub fn accent_text(dark: bool) -> Rgba {
+    let accent = sidebar_accent(dark);
+    if dark {
+        return accent;
+    }
+    gpui_widgets::readable(accent.into(), rgba(colors(dark).frame_bg).into()).into()
 }
 
 pub fn on_accent() -> Rgba {
     noctalia::foreground().unwrap_or_else(address_bg)
 }
 
-/// Tree level lines: 85% frame background, 15% frame foreground.
+/// Tree level lines.
 pub fn indent_line() -> Rgba {
-    rgb(0x414141)
+    current(|colors| colors.indent_line)
 }
 
 /// The spinner's track (`--tabs-progress-bg`).
 pub fn progress_track() -> Rgba {
-    rgba(0xffffff16)
+    current(|colors| colors.progress_track)
 }
 
 pub fn with_opacity(color: Rgba, opacity: f32) -> Hsla {
@@ -294,7 +304,7 @@ pub mod icon {
 }
 
 pub mod menu {
-    use gpui_kit::{Pixels, Rgba, rgba};
+    use gpui_kit::{Pixels, Rgba};
 
     pub const WIDTH: f32 = 192.;
     pub const ROW: f32 = 26.;
@@ -323,7 +333,7 @@ pub mod menu {
     }
 
     pub fn hover() -> Rgba {
-        rgba(0xcccccc29)
+        super::current(|colors| colors.menu_hover)
     }
 }
 
@@ -347,15 +357,18 @@ pub const SUGGESTION_ICON_GAP: f32 = 8.0;
 // Balance Firefox's asymmetric insets with the page frame's uniform gap.
 pub const PAGE_GAP: f32 = 1.0;
 pub const PAGE_BORDER: f32 = 1.0;
-pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
+
+pub fn page_border_color() -> Rgba {
+    current(|colors| colors.page_border)
+}
 
 pub fn address_bg() -> Rgba {
-    rgb(0x1c1c1c)
+    current(|colors| colors.address_bg)
 }
 
 /// The path and query after the highlighted host.
 pub fn dim_fg() -> Rgba {
-    rgb(0x8a8a8a)
+    current(|colors| colors.dim_fg)
 }
 
 // Page toolbar tokens must not change the Sidebery navigation bar.
@@ -365,11 +378,47 @@ pub const ADDRESS_FONT: f32 = 15.4;
 pub const SUGGESTION_HEIGHT: f32 = 32.0;
 /// A row with the page title above its address.
 pub const SUGGESTION_PAGE_HEIGHT: f32 = 36.0;
-pub const PAGE_TOOLBAR_BG: u32 = 0x39383c;
-pub const ADDRESS_DETAIL_FG: u32 = 0xa3a3a3;
-pub const SECURITY_ICON_FG: u32 = 0xb8b8b8;
-pub const NAV_ENABLED_FG: u32 = 0xe6e6e6;
-pub const NAV_DISABLED_FG: u32 = 0x969696;
+
+pub fn page_toolbar_bg() -> Rgba {
+    current(|colors| colors.page_toolbar_bg)
+}
+
+pub fn address_detail_fg() -> Rgba {
+    current(|colors| colors.address_detail_fg)
+}
+
+pub fn security_icon_fg() -> Rgba {
+    current(|colors| colors.security_icon_fg)
+}
+
+/// The text of an error.
+pub fn danger_fg() -> Rgba {
+    current(|colors| colors.danger_fg)
+}
+
+/// A clear button that waits for its second click.
+#[cfg(feature = "history")]
+pub fn clear_confirm_fg() -> Rgba {
+    current(|colors| colors.clear_confirm_fg)
+}
+
+/// The edge of the selected suggestion.
+pub fn selected_border() -> Rgba {
+    current(|colors| colors.selected_border)
+}
+
+/// The edge of the audio badge on a pinned tab.
+pub fn badge_border() -> Rgba {
+    current(|colors| colors.badge_border)
+}
+
+pub fn nav_enabled_fg() -> Rgba {
+    current(|colors| colors.nav_enabled_fg)
+}
+
+pub fn nav_disabled_fg() -> Rgba {
+    current(|colors| colors.nav_disabled_fg)
+}
 
 #[cfg(test)]
 mod tests {

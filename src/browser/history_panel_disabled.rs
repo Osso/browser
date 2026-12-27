@@ -22,7 +22,7 @@ pub(super) fn render_time(timestamp: i64, prefs: &Prefs) -> Div {
     let root = super::style::sidebar_root_font(prefs.str("sidebar.font_size"));
     gpui_kit::div()
         .flex_none()
-        .text_color(gpui_kit::rgb(0xa3a3a3))
+        .text_color(super::style::address_detail_fg())
         .text_size(super::style::sidebar_text_size(root, 11.))
         .text_align(gpui_kit::TextAlign::Right)
         .child(format!(

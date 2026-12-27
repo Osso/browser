@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarPlacement};
 use gpui_kit::{Div, InteractiveElement, Pixels, Rgba, SharedString, Stateful, Styled};
-use gpui_kit::{WindowAppearance, px, rgb, rgba};
+use gpui_kit::{px, rgb, rgba};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 #[path = "style_variables.rs"]
@@ -14,14 +14,6 @@ use super::style;
 use crate::colors::ContainerColor;
 use crate::prefs::Prefs;
 
-const LIGHT_FRAME_BG: u32 = 0xeaeaea;
-const LIGHT_FRAME_FG: u32 = 0x222222;
-const LIGHT_TOOLBAR_BG: u32 = 0xfafafa;
-const LIGHT_TOOLBAR_FG: u32 = 0x111111;
-const LIGHT_ACTIVE_BG: u32 = 0xffffff;
-const LIGHT_ACTIVE_FG: u32 = 0x000000;
-const LIGHT_HOVER: u32 = 0x00000012;
-const LIGHT_INDENT: u32 = 0xcccccc;
 const LIGHT_YELLOW: u32 = 0xf7c500;
 const LIGHT_PURPLE: u32 = 0xaf51f5;
 const DARK_SCROLLBAR: u32 = 0xffffff46;
@@ -41,13 +33,13 @@ pub(super) struct SidebarAppearance {
 }
 
 impl SidebarAppearance {
-    pub fn read(prefs: &Prefs, system: WindowAppearance) -> Self {
+    pub fn read(prefs: &Prefs) -> Self {
         let plain = prefs.str("sidebar.theme") == "plain";
         let (margin, radius, height_delta) = density(prefs.str("sidebar.density"), plain);
         let font = prefs.str("sidebar.font_family").trim();
         Self {
             font: (!font.is_empty()).then(|| SharedString::from(font.to_owned())),
-            dark: is_dark(prefs.str("sidebar.color_scheme"), system),
+            dark: is_dark(prefs.str("sidebar.color_scheme")),
             plain,
             margin,
             radius,
@@ -130,25 +122,25 @@ impl SidebarAppearance {
     pub fn frame_bg(&self) -> Rgba {
         self.variables
             .frame_bg
-            .unwrap_or_else(|| self.palette(style::frame_bg(), LIGHT_FRAME_BG))
+            .unwrap_or_else(|| rgba(self.colors().frame_bg))
     }
 
     pub fn frame_fg(&self) -> Rgba {
         self.variables
             .frame_fg
-            .unwrap_or_else(|| self.palette(style::frame_fg(), LIGHT_FRAME_FG))
+            .unwrap_or_else(|| rgba(self.colors().frame_fg))
     }
 
     pub fn toolbar_bg(&self) -> Rgba {
         self.variables
             .toolbar_bg
-            .unwrap_or_else(|| self.palette(style::toolbar_bg(), LIGHT_TOOLBAR_BG))
+            .unwrap_or_else(|| rgba(self.colors().toolbar_bg))
     }
 
     pub fn toolbar_fg(&self) -> Rgba {
         self.variables
             .toolbar_fg
-            .unwrap_or_else(|| self.palette(style::toolbar_fg(), LIGHT_TOOLBAR_FG))
+            .unwrap_or_else(|| rgba(self.colors().toolbar_fg))
     }
 
     pub fn marker_color(&self, color: ContainerColor) -> Rgba {
@@ -169,25 +161,29 @@ impl SidebarAppearance {
     pub fn active_bg(&self) -> Rgba {
         self.variables
             .active_bg
-            .unwrap_or_else(|| self.palette(style::active_bg(), LIGHT_ACTIVE_BG))
+            .unwrap_or_else(|| rgba(self.colors().active_bg))
+    }
+
+    /// The current panel in the navigation bar.
+    pub fn nav_active_bg(&self) -> Rgba {
+        self.variables
+            .active_bg
+            .filter(|_| !self.dark)
+            .unwrap_or_else(|| rgba(self.colors().nav_active_bg))
     }
 
     pub fn tab_fg(&self, active: bool) -> Rgba {
         if active {
             self.variables
                 .active_fg
-                .unwrap_or_else(|| self.palette(style::active_fg(), LIGHT_ACTIVE_FG))
+                .unwrap_or_else(|| rgba(self.colors().active_fg))
         } else {
             self.frame_fg()
         }
     }
 
     pub fn hover_overlay(&self) -> Rgba {
-        if self.dark {
-            style::hover_overlay()
-        } else {
-            rgba(LIGHT_HOVER)
-        }
+        rgba(self.colors().hover_overlay)
     }
 
     /// Drop markers, selection and highlights (`--accent`).
@@ -195,12 +191,17 @@ impl SidebarAppearance {
         style::sidebar_accent(self.dark)
     }
 
-    pub fn indent_line(&self) -> Rgba {
-        self.palette(style::indent_line(), LIGHT_INDENT)
+    /// Counts and marked titles (`--accent` as text).
+    pub fn accent_text(&self) -> Rgba {
+        style::accent_text(self.dark)
     }
 
-    fn palette(&self, dark: Rgba, light: u32) -> Rgba {
-        if self.dark { dark } else { rgb(light) }
+    pub fn indent_line(&self) -> Rgba {
+        rgba(self.colors().indent_line)
+    }
+
+    fn colors(&self) -> &'static style::Colors {
+        style::colors(self.dark)
     }
 
     pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Option<Scrollbar> {
@@ -261,15 +262,13 @@ fn density(setting: &str, plain: bool) -> (f32, f32, f32) {
     }
 }
 
-fn is_dark(setting: &str, system: WindowAppearance) -> bool {
+fn is_dark(setting: &str) -> bool {
     match setting {
         "light" => false,
-        "sys" => matches!(
-            system,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
-        // Firefox theme mode uses the browser's own chrome palette, which is dark.
-        _ => true,
+        "dark" => true,
+        "sys" => style::is_system_dark(),
+        // Firefox theme mode uses the scheme of Browser's other controls.
+        _ => style::is_dark(),
     }
 }
 
@@ -357,7 +356,7 @@ mod tests {
     fn sidebar_defaults_keep_one_line_and_use_sideberys_medium_font() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        let original = SidebarAppearance::read(&prefs, WindowAppearance::Dark);
+        let original = SidebarAppearance::read(&prefs);
         assert_eq!(original.row_height(), style::TAB_HEIGHT);
         assert_eq!(original.tab_font(), style::scaled_px(15.));
         prefs
@@ -369,7 +368,7 @@ mod tests {
                 crate::prefs::PrefValue::Str("xxl".into()),
             )
             .unwrap();
-        let changed = SidebarAppearance::read(&prefs, WindowAppearance::Dark);
+        let changed = SidebarAppearance::read(&prefs);
         assert_eq!(
             changed.row_height(),
             style::TAB_HEIGHT + 2. * style::TITLE_LINE
@@ -390,11 +389,11 @@ mod tests {
     }
 
     #[test]
-    fn browser_palette_remains_dark_but_system_mode_tracks_system() {
-        assert!(is_dark("ff", WindowAppearance::Light));
-        assert!(!is_dark("sys", WindowAppearance::Light));
-        assert!(is_dark("sys", WindowAppearance::Dark));
-        assert!(!is_dark("light", WindowAppearance::Dark));
+    fn the_sidebar_has_the_scheme_of_the_browser_or_its_own() {
+        assert!(is_dark("ff") && style::is_dark());
+        assert!(is_dark("sys") && style::is_system_dark());
+        assert!(is_dark("dark"));
+        assert!(!is_dark("light"));
     }
 
     fn appearance(settings: &[(&str, crate::prefs::PrefValue)]) -> SidebarAppearance {
@@ -403,7 +402,7 @@ mod tests {
         for (name, value) in settings {
             prefs.set(name, value.clone()).unwrap();
         }
-        SidebarAppearance::read(&prefs, WindowAppearance::Light)
+        SidebarAppearance::read(&prefs)
     }
 
     fn text(value: &str) -> crate::prefs::PrefValue {
@@ -480,15 +479,12 @@ mod tests {
         ]);
         assert!(!light.dark);
         assert_eq!(light.font.as_deref(), Some("Inter"));
-        assert_eq!(light.frame_bg(), rgb(LIGHT_FRAME_BG));
-        assert_eq!(light.tab_fg(true), rgb(LIGHT_ACTIVE_FG));
-        assert_eq!(light.tab_fg(false), rgb(LIGHT_FRAME_FG));
-        assert_eq!(light.hover_overlay(), rgba(LIGHT_HOVER));
+        assert_eq!(light.frame_bg(), rgb(0xeaeaea));
+        assert_eq!(light.tab_fg(true), rgb(0x000000));
+        assert_eq!(light.tab_fg(false), rgb(0x222222));
+        assert_eq!(light.hover_overlay(), rgba(0x00000012));
         assert_eq!(light.accent(), rgb(0x146fd9));
-        assert_eq!(
-            light.marker_color(ContainerColor::Toolbar),
-            rgb(LIGHT_TOOLBAR_FG)
-        );
+        assert_eq!(light.marker_color(ContainerColor::Toolbar), rgb(0x111111));
         assert_eq!(light.marker_color(ContainerColor::Yellow), rgb(0xf7c500));
         assert_eq!(light.marker_color(ContainerColor::Purple), rgb(0xaf51f5));
         assert_eq!(

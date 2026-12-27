@@ -654,7 +654,7 @@ impl Browser {
         let needle = self.sidebar_search.needle();
         let matched = needle.is_some_and(|needle| self.tab_matches_search(id, needle));
         let selected = self.sidebar_search.selected(&ResultKey::Tab(id));
-        result_style(body, matched, selected, self.sidebar_appearance.accent())
+        result_style(body, matched, selected, self.sidebar_appearance.dark)
     }
 
     fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool, cx: &App) -> Div {
@@ -1026,12 +1026,7 @@ pub(super) fn nav_button_content(
         .justify_center()
         .rounded(scaled_px(appearance.radius))
         .when(active, |this| {
-            let fill = if appearance.dark {
-                style::nav_active_bg()
-            } else {
-                appearance.active_bg()
-            };
-            this.bg(fill).shadow(vec![
+            this.bg(appearance.nav_active_bg()).shadow(vec![
                 BoxShadow::new(px(0.), px(0.), rgba(0xffffff12).into())
                     .spread_radius(scaled_px(1.))
                     .inset(),
@@ -1186,7 +1181,7 @@ fn pinned_audio_badge(appearance: &SidebarAppearance, tab: &TabState) -> Div {
         .rounded(scaled_px(style::RADIUS - 1.0))
         .bg(appearance.frame_bg())
         .border_1()
-        .border_color(rgb(0x7a7a7a))
+        .border_color(style::badge_border())
         .child(icon_svg(
             tab_audio_icon(tab),
             style::AUDIO_ICON_SIZE,

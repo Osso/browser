@@ -45,7 +45,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gio::prelude::SettingsExt as _;
-use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
@@ -139,9 +138,8 @@ fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
 
 fn initialize_app(prefs: Rc<RefCell<prefs::Prefs>>, cx: &mut App) {
     gpui_kit::init(cx);
-    Theme::change(ThemeMode::Dark, None, cx);
-    browser::style::apply_interface_size(&prefs.borrow(), cx);
-    browser::style::use_surface_colors(cx);
+    browser::style::read_system_scheme();
+    browser::style::apply_color_scheme(&prefs.borrow(), cx);
     browser::style::follow_accent(prefs.clone(), cx);
     browser::bind_keys(prefs, cx);
 }

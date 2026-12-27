@@ -147,11 +147,7 @@ impl MenuEditor {
             .child(self.render_entries(cx))
             .child(self.render_restore(cx))
             .when_some(self.error.as_ref(), |view, error| {
-                view.child(
-                    div()
-                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
-                        .child(error.clone()),
-                )
+                view.child(div().text_color(style::danger_fg()).child(error.clone()))
             })
             .child(self.render_footer(cx))
     }

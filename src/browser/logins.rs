@@ -364,7 +364,7 @@ fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
         .px_2()
         .py_2()
         .text_sm()
-        .text_color(rgb(style::ADDRESS_DETAIL_FG))
+        .text_color(style::address_detail_fg())
         .child(message)
         .into_any_element()
 }
@@ -443,7 +443,7 @@ fn render_account_text(account: &LoginAccount) -> Div {
                 .flex()
                 .gap(scaled_px(8.))
                 .text_xs()
-                .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                .text_color(style::address_detail_fg())
                 .child(div().min_w_0().truncate().child(account.username.clone()))
                 .when(!account.has_password, |row| {
                     row.child(div().flex_shrink_0().child("No password"))

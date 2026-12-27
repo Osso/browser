@@ -88,7 +88,7 @@ fn site_info_button(icon: &'static [u8], open: bool) -> Button {
         .child(toolbar_icon(
             icon,
             style::ADDRESS_ICON,
-            rgb(style::SECURITY_ICON_FG),
+            style::security_icon_fg(),
         ))
 }
 
@@ -144,7 +144,7 @@ fn render_trust_action(popup: Div, hostname: String, toolbar: WeakEntity<Toolbar
         });
     popup.child(trust).child(
         div()
-            .text_color(rgb(style::ADDRESS_DETAIL_FG))
+            .text_color(style::address_detail_fg())
             .text_size(style::scaled_px(12.))
             .child(format!(
                 "Trusts this certificate for {hostname} across {SCOPE}. Renewals from the same issuer keep working. Saved until removed in about:certificates."
@@ -220,7 +220,7 @@ fn detail_row(label: &'static str, value: &str) -> Div {
     div()
         .child(
             div()
-                .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                .text_color(style::address_detail_fg())
                 .text_size(style::scaled_px(11.))
                 .child(label),
         )

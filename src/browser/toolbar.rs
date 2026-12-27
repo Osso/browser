@@ -609,9 +609,9 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let color = if enabled {
-            rgb(style::NAV_ENABLED_FG)
+            style::nav_enabled_fg()
         } else {
-            rgb(style::NAV_DISABLED_FG)
+            style::nav_disabled_fg()
         };
         let plate = div()
             .flex()
@@ -654,7 +654,7 @@ impl Toolbar {
         if self.page_url.is_empty() {
             return field.child(
                 div()
-                    .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                    .text_color(style::address_detail_fg())
                     .child(PLACEHOLDER),
             );
         }
@@ -685,12 +685,8 @@ impl Toolbar {
                 .flex_shrink_0()
                 .into_any_element();
         }
-        toolbar_icon(
-            row.icon,
-            style::SUGGESTION_ICON,
-            rgb(style::ADDRESS_DETAIL_FG),
-        )
-        .into_any_element()
+        toolbar_icon(row.icon, style::SUGGESTION_ICON, style::address_detail_fg())
+            .into_any_element()
     }
 
     fn render_suggestions(&self, cx: &mut Context<Self>) -> Deferred {
@@ -781,16 +777,16 @@ impl Toolbar {
             .track_focus(&self.login_focus)
             .h(scaled_px(style::ADDRESS_HEIGHT - 4.))
             .w(scaled_px(style::ADDRESS_HEIGHT - 2.))
-            .text_color(rgb(style::SECURITY_ICON_FG))
+            .text_color(style::security_icon_fg())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::ToggleLogins)))
     }
 
     #[cfg(feature = "bookmarks")]
     fn render_bookmark_star(&self, cx: &mut Context<Self>) -> Button {
         let (color, label) = if self.bookmarked {
-            (style::accent(), "Edit bookmark")
+            (style::accent_text(style::is_dark()), "Edit bookmark")
         } else {
-            (rgb(style::SECURITY_ICON_FG), "Bookmark this page")
+            (style::security_icon_fg(), "Bookmark this page")
         };
         let icon = svg()
             .data(&bookmark_star_svg(self.bookmarked))
@@ -912,7 +908,7 @@ fn suggestion_row(
     let frame = if selected {
         frame
             .bg(style::pressed_overlay())
-            .border_color(rgba(0xffffff12))
+            .border_color(style::selected_border())
     } else {
         frame.hover(|s| s.bg(style::hover_overlay()))
     };
@@ -943,7 +939,7 @@ fn dimmed_truncated_text(text: String) -> Div {
     div()
         .min_w_0()
         .truncate()
-        .text_color(rgb(style::ADDRESS_DETAIL_FG))
+        .text_color(style::address_detail_fg())
         .child(text)
 }
 
@@ -964,7 +960,7 @@ impl Render for Toolbar {
             .h(scaled_px(style::TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .px(scaled_px(style::TOOLBAR_PADDING))
-            .bg(rgb(style::PAGE_TOOLBAR_BG))
+            .bg(style::page_toolbar_bg())
             .text_color(style::toolbar_fg())
             .text_size(scaled_px(14.))
             .children(self.render_navigation_buttons(cx))

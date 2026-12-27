@@ -618,7 +618,7 @@ impl Browser {
             }));
         let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id))
             || self.bookmarks.selection.contains(id);
-        let row = result_style(row, matched, selected, self.sidebar_appearance.accent());
+        let row = result_style(row, matched, selected, self.sidebar_appearance.dark);
         self.register_bookmark_row_actions(row, node, cx)
     }
 
@@ -679,7 +679,7 @@ impl Browser {
             .min_w_0()
             .gap_1()
             .when(flags.open, |row| {
-                row.text_color(self.sidebar_appearance.accent())
+                row.text_color(self.sidebar_appearance.accent_text())
             })
             .child(self.render_bookmark_twisty(node, matched))
             .child(self.render_bookmark_icon(node))

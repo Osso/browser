@@ -200,13 +200,13 @@ pub(super) fn result_style(
     row: Stateful<Div>,
     matched: bool,
     selected: bool,
-    accent: Rgba,
+    dark: bool,
 ) -> Stateful<Div> {
-    row.when(matched, |row| row.text_color(accent))
+    row.when(matched, |row| row.text_color(style::accent_text(dark)))
         .when(selected, |row| {
             row.bg(style::hover_overlay())
                 .border_1()
-                .border_color(accent)
+                .border_color(style::sidebar_accent(dark))
         })
 }
 

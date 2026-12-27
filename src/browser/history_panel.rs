@@ -24,8 +24,6 @@ mod visit_rows;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 const PAGE_SIZE: usize = 50;
-const CLEAR_CONFIRM_COLOR: u32 = 0xdf6464;
-const VISIT_TIME_COLOR: u32 = 0xa3a3a3;
 
 pub enum HistoryPanelEvent {
     Open { urls: Vec<String>, mode: OpenMode },
@@ -431,7 +429,7 @@ impl HistoryPanel {
                 let selected = self
                     .selected
                     .is_some_and(|chosen| self.visit_rows[chosen] == index);
-                result_style(row, self.filtering(), selected, style::accent())
+                result_style(row, self.filtering(), selected, style::is_dark())
             }
             HistoryRow::Repeat { id, count } => visit_rows::repeat_button(count, id, cx),
             HistoryRow::LoadMore => panel_row("history-more", "Load more")
@@ -501,7 +499,7 @@ impl HistoryPanel {
 
 fn clear_color(confirm: bool) -> Rgba {
     if confirm {
-        rgb(CLEAR_CONFIRM_COLOR)
+        style::clear_confirm_fg()
     } else {
         style::frame_fg()
     }
@@ -540,7 +538,7 @@ pub(super) fn render_time(timestamp: i64, prefs: &Prefs) -> Div {
     let time = format_time(timestamp, offset_seconds);
     div()
         .flex_none()
-        .text_color(rgb(VISIT_TIME_COLOR))
+        .text_color(style::address_detail_fg())
         .text_size(sidebar_text_size(prefs, 11.))
         .text_align(TextAlign::Right)
         .child(time)

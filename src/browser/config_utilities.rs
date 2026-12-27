@@ -123,12 +123,12 @@ impl ConfigPage {
         cx.notify();
     }
 
-    pub(super) fn render_utility(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_utility(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .gap_3()
             .child(match self.utilities.view {
                 Utility::Backup => self.render_backup(cx),
-                Utility::Styles => self.render_styles(window, cx),
+                Utility::Styles => self.render_styles(cx),
                 Utility::Storage => self.render_storage(cx),
                 Utility::Certificates => self.render_certificates(cx),
                 Utility::Preferences | Utility::Appearance | Utility::Shortcuts => {
@@ -257,14 +257,14 @@ impl ConfigPage {
         self.utility_report(result, cx);
     }
 
-    fn render_styles(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_styles(&self, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
             .child(self.render_style_targets(cx))
             .child(self.render_style_actions(cx))
             .child("Use a named color, hex, RGB, or HSL value. These variables style native controls; CSS selectors are not supported.")
             .child(div().font_family("monospace").text_color(style::dim_fg()).child(STYLE_EXAMPLE))
             .child(utility_editor(&self.utilities.text, "Color declarations", cx))
-            .child(self.render_style_preview(window, cx))
+            .child(self.render_style_preview(cx))
     }
 
     fn render_style_actions(&self, cx: &mut Context<Self>) -> Div {
@@ -290,14 +290,13 @@ impl ConfigPage {
             )
     }
 
-    fn render_style_preview(&self, window: &Window, cx: &App) -> Div {
+    fn render_style_preview(&self, cx: &App) -> Div {
         let draft = self.utilities.text.read(cx).value();
         let vars = match StyleVariables::parse(&draft) {
             Ok(vars) => vars,
             Err(error) => return div().text_color(style::frame_fg()).child(error),
         };
-        let appearance = SidebarAppearance::read(&self.prefs.borrow(), window.appearance())
-            .with_color_variables(vars);
+        let appearance = SidebarAppearance::read(&self.prefs.borrow()).with_color_variables(vars);
         v_flex()
             .w(scaled_px(220.))
             .p_2()

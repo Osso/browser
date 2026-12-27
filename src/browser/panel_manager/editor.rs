@@ -10,7 +10,7 @@ use super::{Browser, EditTarget, PanelPopup};
 use crate::browser::appearance::SidebarAppearance;
 use crate::browser::controls::{sidebar_palette, well};
 use crate::browser::sidebar::icon_svg;
-use crate::browser::style::{self, container_color, scaled_px};
+use crate::browser::style::{self, scaled_px};
 use crate::colors::ContainerColor;
 use crate::containers::Containers;
 use crate::panel_layout::{CustomPanelIcon, MoveRule, Panel, PanelIcon};
@@ -683,9 +683,7 @@ pub(super) fn field_label(label: &'static str) -> Div {
 }
 
 pub(super) fn error_text(error: &str) -> Div {
-    div()
-        .text_color(container_color(ContainerColor::Red))
-        .child(error.to_owned())
+    div().text_color(style::danger_fg()).child(error.to_owned())
 }
 
 #[cfg(test)]

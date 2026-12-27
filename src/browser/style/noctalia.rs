@@ -4,7 +4,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::{Colorize, Theme, ThemeColor};
-use gpui_kit::{App, Hsla, Rgba, rgb};
+use gpui_kit::{App, Hsla, Rgba, black, rgb, white};
+use gpui_widgets::contrast;
 use serde::Deserialize;
 
 use crate::prefs::Prefs;
@@ -87,7 +88,7 @@ fn read_accent(path: &Path) -> Palette {
         }
     };
     match serde_json::from_slice(&bytes) {
-        Ok(accent) => Palette::Valid(accent),
+        Ok(accent) => Palette::Valid(Accent::with_readable_foreground(accent)),
         Err(error) => {
             log::debug!("Invalid palette at {}: {error}", path.display());
             Palette::Invalid
@@ -108,6 +109,13 @@ pub(crate) fn apply_highlight(prefs: &Prefs, cx: &mut App) {
     if change != Change::None {
         Theme::update(cx, |theme| change.apply(&mut theme.colors));
     }
+}
+
+/// A new theme has replaced the colors, so the accent must go in once more.
+pub(super) fn install_again(prefs: &Prefs, cx: &mut App) {
+    ORIGINAL.set(None);
+    CURRENT.set(None);
+    apply_highlight(prefs, cx);
 }
 
 fn changed_accent(prefs: &Prefs) -> Change {
@@ -147,6 +155,25 @@ impl Accent {
         }
     }
 
+    /// Puts black or white in place of a foreground that is hard to read on its own primary
+    /// color, as Ayu Light's white on orange. The shared buttons do the same.
+    fn with_readable_foreground(self) -> Self {
+        const LARGE_TEXT: f32 = 3.;
+        let primary = Hsla::from(self.primary);
+        if contrast(self.foreground.into(), primary) >= LARGE_TEXT {
+            return self;
+        }
+        let foreground = if contrast(black(), primary) > contrast(white(), primary) {
+            black()
+        } else {
+            white()
+        };
+        Self {
+            foreground: foreground.into(),
+            ..self
+        }
+    }
+
     fn install(self, colors: &mut ThemeColor) {
         if CURRENT.get().is_none() {
             ORIGINAL.set(Some(*colors));
@@ -173,6 +200,7 @@ mod tests {
     use super::*;
     use crate::browser::style;
     use crate::prefs::PrefValue;
+    use gpui_kit::rgba;
 
     #[test]
     fn noctalia_reloads_complete_pairs_only() {
@@ -245,6 +273,24 @@ mod tests {
         poll().apply(&mut colors);
         assert_eq!(colors, original);
         assert_eq!(poll(), Change::None);
+    }
+
+    #[test]
+    fn accent_text_is_readable_in_the_light_scheme_of_ayu() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("colors.json");
+        std::fs::write(&path, r##"{"mPrimary":"#ff8f40","mOnPrimary":"#f8f9fa"}"##).unwrap();
+        record_palette(read_accent(&path));
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut colors = *ThemeColor::light();
+        changed_accent(&prefs).apply(&mut colors);
+
+        let accent = Hsla::from(style::accent());
+        assert_eq!(accent, rgb(0xff8f40).into());
+        assert_eq!(style::on_accent(), black().into());
+        let surface = Hsla::from(rgba(style::colors(false).frame_bg));
+        assert!(contrast(style::accent_text(false).into(), surface) >= 4.5);
+        assert_eq!(style::accent_text(true), style::accent());
     }
 
     #[test]

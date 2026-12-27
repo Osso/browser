@@ -34,7 +34,6 @@ use utilities::{ConfigUtilities, Utility};
 
 const LOGIN_LABEL: &str = "Open Browser at login";
 const CHECKBOX_BORDER: u32 = 0x777777;
-const DESCRIPTION_COLOR: u32 = 0xa3a3a3;
 const TRANSPARENT: u32 = 0x00000000;
 
 pub enum ConfigEvent {
@@ -521,7 +520,7 @@ impl ConfigPage {
             .child(self.render_table(cx))
     }
 
-    fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> SettingsPanel<Utility> {
+    fn render_panel(&self, cx: &mut Context<Self>) -> SettingsPanel<Utility> {
         let page = cx.entity();
         let pages = Utility::PAGES.map(|(view, label, icon)| SettingsPage::new(view, label, icon));
         let panel = SettingsPanel::new(
@@ -547,13 +546,13 @@ impl ConfigPage {
                         .map(|problem| error_text().child(problem)),
                 )
                 .child(self.shortcuts.clone()),
-            _ => panel.child(self.render_utility(window, cx)),
+            _ => panel.child(self.render_utility(cx)),
         }
     }
 }
 
 fn error_text() -> Div {
-    div().text_color(style::container_color(crate::colors::ContainerColor::Red))
+    div().text_color(style::danger_fg())
 }
 
 fn observe_editor_submit<T: EventEmitter<InputEvent>>(
@@ -636,7 +635,7 @@ fn render_name(row: &PrefRow) -> impl IntoElement {
             div()
                 .text_size(scaled_px(12.))
                 .line_height(scaled_px(17.))
-                .text_color(rgb(DESCRIPTION_COLOR))
+                .text_color(style::address_detail_fg())
                 .child(row.description),
         )
 }
@@ -671,7 +670,7 @@ fn render_header() -> impl IntoElement {
 }
 
 impl Render for ConfigPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("config-page")
             .size_full()
@@ -686,7 +685,7 @@ impl Render for ConfigPage {
                 if let Some(editor) = &self.menu_editor {
                     return page.p_4().child(editor.render(cx));
                 }
-                page.child(self.render_panel(window, cx))
+                page.child(self.render_panel(cx))
             })
     }
 }
