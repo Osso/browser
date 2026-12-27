@@ -90,8 +90,8 @@ def signed_in(value, **cookies):
 
 
 def terminate_browser(private):
-    (pid,) = [window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
-              if window["app_id"] == "browser"]
+    (pid,) = {window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
+              if window["app_id"] == "browser"}
     os.kill(pid, signal.SIGTERM)
     private.wait_for_app_exit()
 
