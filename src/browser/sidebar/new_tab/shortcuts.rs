@@ -277,7 +277,7 @@ impl Browser {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let accent = self.sidebar_appearance.accent();
+        let accent = self.sidebar_appearance.accent_mark();
         button
             .drag_over::<DraggedShortcut>(move |button, _, _, _| {
                 button.border_1().border_color(accent)

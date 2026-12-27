@@ -784,7 +784,7 @@ impl Toolbar {
     #[cfg(feature = "bookmarks")]
     fn render_bookmark_star(&self, cx: &mut Context<Self>) -> Button {
         let (color, label) = if self.bookmarked {
-            (style::accent_text(style::is_dark()), "Edit bookmark")
+            (style::accent_mark(style::is_dark()), "Edit bookmark")
         } else {
             (style::security_icon_fg(), "Bookmark this page")
         };

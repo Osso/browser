@@ -226,8 +226,9 @@ pub fn sidebar_accent(dark: bool) -> Rgba {
     noctalia::primary().unwrap_or_else(|| rgba(colors(dark).accent))
 }
 
-/// The accent as text or an icon. It is darker in the light scheme where it would be hard to read.
-pub fn accent_text(dark: bool) -> Rgba {
+/// The accent as text, an icon or a thin line. It is darker in the light scheme where it would
+/// be hard to see.
+pub fn accent_mark(dark: bool) -> Rgba {
     let accent = sidebar_accent(dark);
     if dark {
         return accent;

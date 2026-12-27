@@ -353,7 +353,7 @@ impl ConfigPage {
             .border_1()
             .border_color(rgba(TRANSPARENT))
             .rounded(scaled_px(4.))
-            .focus_visible(|checkbox| checkbox.border_color(style::accent()))
+            .focus_visible(|checkbox| checkbox.border_color(style::accent_mark(style::is_dark())))
             .child(checkbox_mark(checked))
             .child(label)
     }

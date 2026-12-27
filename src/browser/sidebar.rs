@@ -318,7 +318,7 @@ impl Browser {
                         .border_1()
                         .border_dashed()
                         .border_color(if marked {
-                            self.sidebar_appearance.accent()
+                            self.sidebar_appearance.accent_mark()
                         } else {
                             style::indent_line()
                         }),
@@ -352,7 +352,7 @@ impl Browser {
             .when(layout.list, |row| row.w_full())
             .flex_none()
             .when(self.mouse.preselected == Some(id), |this| {
-                this.border_1().border_color(appearance.accent())
+                this.border_1().border_color(appearance.accent_mark())
             })
             .child(pinned_favicon(appearance, tab, active))
             .when_some(tab.filter(|_| layout.list), |row, tab| {
@@ -376,14 +376,14 @@ impl Browser {
                 },
             )
             .when(self.selection.contains(id), |tile| {
-                tile.child(selection_outline(active, appearance.accent()))
+                tile.child(selection_outline(active, appearance.accent_mark()))
             })
             .children(self.render_tab_adornments(id, tab, true))
             .children(pin_slot_marker(
                 self.drop_marker,
                 id,
                 layout.vertical_slots(),
-                appearance.accent(),
+                appearance.accent_mark(),
             ))
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
@@ -552,15 +552,17 @@ impl Browser {
             })
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when(swept || self.mouse.preselected == Some(id), |this| {
-                this.border_1().border_color(appearance.accent())
+                this.border_1().border_color(appearance.accent_mark())
             })
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
                 Zone::Before => this.child(drop_line(
                     level,
                     scaled_px(-appearance.margin),
-                    appearance.accent(),
+                    appearance.accent_mark(),
                 )),
-                Zone::After => this.child(drop_line(level, px(0.), appearance.accent()).top_full()),
+                Zone::After => {
+                    this.child(drop_line(level, px(0.), appearance.accent_mark()).top_full())
+                }
                 Zone::Inside => this,
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
@@ -626,11 +628,14 @@ impl Browser {
             .w_full()
             .min_h(scaled_px(self.sidebar_appearance.first_line_height()))
             .when(self.selection.contains(id), |body| {
-                body.child(selection_outline(active, self.sidebar_appearance.accent()))
+                body.child(selection_outline(
+                    active,
+                    self.sidebar_appearance.accent_mark(),
+                ))
             })
             .when(drop_inside, |this| {
                 this.border_1()
-                    .border_color(self.sidebar_appearance.accent())
+                    .border_color(self.sidebar_appearance.accent_mark())
             })
             .child(self.render_tab_favicon(row, active, tab, cx))
             .when_some(tab.filter(|_| audible), |this, tab| {

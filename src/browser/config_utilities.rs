@@ -187,7 +187,9 @@ impl ConfigPage {
                         .p_1()
                         .border_1()
                         .border_color(rgba(TRANSPARENT))
-                        .focus_visible(|checkbox| checkbox.border_color(style::accent()))
+                        .focus_visible(|checkbox| {
+                            checkbox.border_color(style::accent_mark(style::is_dark()))
+                        })
                         .child(checkbox_mark(checked))
                         .child(label)
                         .on_change(move |state, _, window, cx| toggle(&state, window, cx))

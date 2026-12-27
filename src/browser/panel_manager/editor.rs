@@ -565,7 +565,7 @@ fn choice(
         .when(selected, |this| {
             this.bg(style::nav_active_bg())
                 .border_1()
-                .border_color(style::accent())
+                .border_color(style::accent_mark(style::is_dark()))
         })
         .hover(|this| this.bg(style::hover_overlay()))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
@@ -626,7 +626,7 @@ fn editor_footer(creating: bool, cx: &mut Context<Browser>) -> Div {
         .child(
             popup_button("save-panel", if creating { "Create" } else { "Save" })
                 .border_1()
-                .border_color(style::accent())
+                .border_color(style::accent_mark(style::is_dark()))
                 .on_click(cx.listener(|this, _, window, cx| this.save_panel_editor(window, cx))),
         )
 }

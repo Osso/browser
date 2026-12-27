@@ -191,9 +191,9 @@ impl SidebarAppearance {
         style::sidebar_accent(self.dark)
     }
 
-    /// Counts and marked titles (`--accent` as text).
-    pub fn accent_text(&self) -> Rgba {
-        style::accent_text(self.dark)
+    /// Counts, marked titles, outlines and drop lines (`--accent`).
+    pub fn accent_mark(&self) -> Rgba {
+        style::accent_mark(self.dark)
     }
 
     pub fn indent_line(&self) -> Rgba {

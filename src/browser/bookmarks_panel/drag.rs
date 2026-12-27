@@ -78,7 +78,7 @@ impl Browser {
             })
         })
         .map(|row| {
-            let accent = self.sidebar_appearance.accent();
+            let accent = self.sidebar_appearance.accent_mark();
             paint_drop_marker(row, id, self.bookmarks.marker, accent)
         })
         .on_drag_move(

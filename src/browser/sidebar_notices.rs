@@ -425,7 +425,7 @@ impl Browser {
                     .child(notice.detail.clone()),
             )
             .when(notice.action.in_progress(), |card| {
-                card.child(notice_progress_bar(appearance.accent()))
+                card.child(notice_progress_bar(appearance.accent_mark()))
             })
             .child(self.render_notice_actions(notice, cx))
     }

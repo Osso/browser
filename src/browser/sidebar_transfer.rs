@@ -45,7 +45,7 @@ impl Browser {
         panel: PanelId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let accent = self.sidebar_appearance.accent();
+        let accent = self.sidebar_appearance.accent_mark();
         button
             .drag_over::<SidebarTransfer>(move |style, _, _, _| {
                 style.border_1().border_color(accent)

@@ -191,7 +191,7 @@ impl Browser {
                     .child(
                         popup_button("save-site", "Save")
                             .border_1()
-                            .border_color(style::accent())
+                            .border_color(style::accent_mark(style::is_dark()))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.save_site_editor(window, cx)

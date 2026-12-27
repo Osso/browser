@@ -103,7 +103,7 @@ impl Browser {
             })
         });
         let target = token.clone();
-        let accent = self.sidebar_appearance.accent();
+        let accent = self.sidebar_appearance.accent_mark();
         button
             .drag_over::<DraggedNavItem>(move |button, dragged, _, _| {
                 if target == dragged.0 {

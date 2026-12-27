@@ -679,7 +679,7 @@ impl Browser {
             .min_w_0()
             .gap_1()
             .when(flags.open, |row| {
-                row.text_color(self.sidebar_appearance.accent_text())
+                row.text_color(self.sidebar_appearance.accent_mark())
             })
             .child(self.render_bookmark_twisty(node, matched))
             .child(self.render_bookmark_icon(node))

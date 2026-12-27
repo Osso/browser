@@ -201,7 +201,7 @@ impl Browser {
                 this.child(drop_line(
                     level,
                     scaled_px(-self.sidebar_appearance.margin),
-                    self.sidebar_appearance.accent(),
+                    self.sidebar_appearance.accent_mark(),
                 ))
             })
             .on_drag_move(

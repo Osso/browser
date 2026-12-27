@@ -260,7 +260,7 @@ impl Browser {
             .when(self.commands.selected_panel == Some(id), |button| {
                 button
                     .border_1()
-                    .border_color(self.sidebar_appearance.accent())
+                    .border_color(self.sidebar_appearance.accent_mark())
             })
             .when_some(count, |button, count| {
                 button.child(count_badge(
@@ -272,7 +272,7 @@ impl Browser {
             .when_some(updates, |button, updates| {
                 button.child(panel_update_badge(
                     updates,
-                    self.sidebar_appearance.accent_text(),
+                    self.sidebar_appearance.accent_mark(),
                 ))
             })
             .children(self.render_panel_audio(id, cx))
@@ -290,7 +290,7 @@ impl Browser {
         picker: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let accent = self.sidebar_appearance.accent();
+        let accent = self.sidebar_appearance.accent_mark();
         button
             .drag_over::<DraggedTab>(move |style, _, _, _| style.border_1().border_color(accent))
             .on_drag_move(cx.listener(
@@ -443,7 +443,7 @@ impl Browser {
             |button| {
                 button
                     .border_1()
-                    .border_color(self.sidebar_appearance.accent())
+                    .border_color(self.sidebar_appearance.accent_mark())
             },
         )
         .when(control == NavControl::AddPanel, |button| {
@@ -590,7 +590,7 @@ impl Browser {
             |button| {
                 button
                     .border_1()
-                    .border_color(self.sidebar_appearance.accent())
+                    .border_color(self.sidebar_appearance.accent_mark())
             },
         )
         .on_mouse_up(
