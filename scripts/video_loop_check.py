@@ -44,7 +44,7 @@ v.addEventListener("canplay", () => {
       v.style.top = "0";
       setTimeout(async () => {
         await report(v.currentTime > 0 ? "plays" : "stands");
-        location.replace(`/?attempt=${attempt + 1}`);
+        if (attempt + 1 < %d) location.replace(`/?attempt=${attempt + 1}`);
       }, 400);
     }, 150);
   }, 250);
@@ -110,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
 @contextmanager
 def video_site(clip, loop):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        server.clip, server.page, server.reports = clip, PAGE % ("loop" if loop else ""), Queue()
+        server.clip, server.page, server.reports = clip, PAGE % ("loop" if loop else "", ATTEMPTS), Queue()
         server.daemon_threads = True
         Thread(target=server.serve_forever, daemon=True).start()
         try:
