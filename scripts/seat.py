@@ -212,22 +212,26 @@ def read_image_text(image: Path, *options: str, crop: bytes | None = None) -> st
     return _ocr_command(image, "tesseract", source, "-", *options, data=crop).decode()
 
 
-def write_text_scale(config_home: Path):
-    subprocess.run(
-        [
-            "gsettings",
-            "set",
-            "org.gnome.desktop.interface",
-            "text-scaling-factor",
-            str(TEXT_SCALE),
-        ],
-        env={
-            **os.environ,
-            "XDG_CONFIG_HOME": str(config_home.resolve()),
-            "GSETTINGS_BACKEND": "keyfile",
-        },
-        check=True,
-    )
+def write_desktop_settings(config_home: Path):
+    """Sets the text scale, and the dark scheme where the profile has no scheme of its own:
+    the checks sample dark colors."""
+
+    def gsettings(action: str, *arguments: str) -> str:
+        return subprocess.run(
+            ["gsettings", action, "org.gnome.desktop.interface", *arguments],
+            env={
+                **os.environ,
+                "XDG_CONFIG_HOME": str(config_home.resolve()),
+                "GSETTINGS_BACKEND": "keyfile",
+            },
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
+
+    gsettings("set", "text-scaling-factor", str(TEXT_SCALE))
+    if gsettings("get", "color-scheme") == "'default'":
+        gsettings("set", "color-scheme", "prefer-dark")
 
 
 class Seat:
@@ -284,7 +288,7 @@ class Seat:
             if not path:
                 raise ValueError(f"private seat requires a nonempty {key}")
             base[key] = str(Path(path).absolute())
-        write_text_scale(Path(base["XDG_CONFIG_HOME"]))
+        write_desktop_settings(Path(base["XDG_CONFIG_HOME"]))
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
         # A bus with no service directories: nothing gets activated on it, so

@@ -25,15 +25,20 @@ class CompositorIsolationTest(unittest.TestCase):
         keyfile = self.out / "config/glib-2.0/settings/keyfile"
         keyfile.parent.mkdir(parents=True)
         keyfile.write_text(
-            "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\ntext-scaling-factor=1.0\n"
+            "[org/gnome/desktop/interface]\ncolor-scheme='prefer-light'\ntext-scaling-factor=1.0\n"
         )
         with (
             patch("seat.TEXT_SCALE", 1.5),
             Seat(["sleep", "30"], self.out, renderer="pixman") as seat,
         ):
             get = ("gsettings", "get", "org.gnome.desktop.interface")
-            self.assertEqual(seat.run(*get, "color-scheme").strip(), "'prefer-dark'")
+            self.assertEqual(seat.run(*get, "color-scheme").strip(), "'prefer-light'")
             self.assertEqual(float(seat.run(*get, "text-scaling-factor")), 1.5)
+
+    def test_a_profile_without_a_color_scheme_is_dark(self):
+        with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
+            scheme = seat.run("gsettings", "get", "org.gnome.desktop.interface", "color-scheme")
+            self.assertEqual(scheme.strip(), "'prefer-dark'")
 
     def test_text_scale_reaches_the_overridden_profile(self):
         run_dir = self.out / "run"
