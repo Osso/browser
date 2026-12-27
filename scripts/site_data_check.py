@@ -24,6 +24,7 @@ from sidebar_check import require
 ROOT = Path(__file__).resolve().parent.parent
 PREFS = "[sidebar]\nhide_empty_panels = false\n"
 YEAR = 365 * 24 * 60 * 60
+PRIVATE = "only-in-a-private-window"
 SIGN_IN = """<!DOCTYPE html><script>
     const value = new URLSearchParams(location.search).get("value");
     localStorage.setItem("basket", value);
@@ -145,12 +146,12 @@ class Restarts:
     def visit_privately(self, private, server):
         private.key("p", ("ctrl", "shift"))
         time.sleep(2)
-        self.visit(private, server, "/sign-in?value=secret", signed_in("secret", dropped="secret"))
+        self.visit(private, server, f"/sign-in?value={PRIVATE}", signed_in(PRIVATE, dropped=PRIVATE))
         time.sleep(1)
 
     def expect_no_private_data(self):
         files = (path for path in self.profile.rglob("*") if path.is_file())
-        found = [str(path) for path in files if b"secret" in path.read_bytes()]
+        found = [str(path) for path in files if PRIVATE.encode() in path.read_bytes()]
         require(not found, f"private data on disk: {found}")
         saved = list(self.profile.rglob("session-cookies.json"))
         modes = [oct(path.stat().st_mode & 0o777) for path in saved]
