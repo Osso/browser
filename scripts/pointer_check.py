@@ -153,6 +153,8 @@ def descriptors(runtime: Path):
     counts = {}
     for pid in seat_processes(runtime):
         name = Path(f"/proc/{pid}/comm").read_text().strip()
+        # The binary of a check can have a suffix, such as `browser-agent-test`.
+        name = "browser" if name.startswith("browser") else name
         if name in ("browser", "WPEWebProcess"):
             counts[name, pid] = len(list(Path(f"/proc/{pid}/fd").iterdir()))
     assert {name for name, _ in counts} == {"browser", "WPEWebProcess"}, counts

@@ -19,7 +19,9 @@ use super::panel_commands::{
 };
 #[cfg(feature = "history")]
 use super::site_icons::SiteIcons;
-use super::style::{self, SiteIcon, scaled_px, site_icon};
+use super::style::{self, scaled_px};
+#[cfg(feature = "history")]
+use super::style::{SiteIcon, site_icon};
 use crate::engine::{TabId, site_connection::SiteConnection};
 #[cfg(feature = "history")]
 use crate::history::History;
@@ -672,21 +674,23 @@ impl Toolbar {
     ) -> Stateful<Div> {
         let target = row.target.clone();
         let selected = index == self.selected;
-        suggestion_row(index, row, self.suggestion_icon(row, cx), selected).on_click(
+        #[cfg(feature = "history")]
+        let icon = self
+            .visited_icon(row, cx)
+            .unwrap_or_else(|| suggestion_icon(row));
+        #[cfg(not(feature = "history"))]
+        let icon = suggestion_icon(row);
+        suggestion_row(index, row, icon, selected).on_click(
             cx.listener(move |this, _, window, cx| this.submit_target(target.clone(), window, cx)),
         )
     }
 
-    fn suggestion_icon(&self, row: &Suggestion, cx: &App) -> AnyElement {
-        #[cfg(feature = "history")]
-        if let Some(image) = row.visited_url().and_then(|url| self.icons.get(url)) {
-            let icon = SiteIcon::Image(image.clone());
-            let background = Palette::of(cx).raised.into();
-            return site_icon(icon, scaled_px(style::SUGGESTION_ICON), background)
-                .into_any_element();
-        }
-        toolbar_icon(row.icon, style::SUGGESTION_ICON, style::address_detail_fg())
-            .into_any_element()
+    #[cfg(feature = "history")]
+    fn visited_icon(&self, row: &Suggestion, cx: &App) -> Option<AnyElement> {
+        let image = self.icons.get(row.visited_url()?)?;
+        let icon = SiteIcon::Image(image.clone());
+        let background = Palette::of(cx).raised.into();
+        Some(site_icon(icon, scaled_px(style::SUGGESTION_ICON), background).into_any_element())
     }
 
     fn render_suggestions(&self, cx: &mut Context<Self>) -> Deferred {
@@ -875,6 +879,10 @@ fn address_field_frame(focused: bool, cx: &App) -> Stateful<Div> {
         .px(scaled_px(style::ADDRESS_PADDING - 1.))
         .py(scaled_px(1.))
         .gap_2()
+}
+
+fn suggestion_icon(row: &Suggestion) -> AnyElement {
+    toolbar_icon(row.icon, style::SUGGESTION_ICON, style::address_detail_fg()).into_any_element()
 }
 
 fn suggestion_row(
