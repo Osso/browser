@@ -1,5 +1,6 @@
 """Check the pointer of `click` and `hover`: it moves like a hand and keeps its place in the
-tab, does not hold other tabs, and never presses after a dialog, a navigation or a closed tab.
+tab, does not hold other tabs, and never presses after a dialog, a navigation or a closed tab,
+or beside a target that moves away. Many clicks leave no file descriptors open.
 
 Build the browser, then run:
     python scripts/pointer_check.py OUT --browser browser|agent --binary PATH
@@ -16,7 +17,7 @@ from pathlib import Path
 from threading import Lock
 
 from background_tab_check import Signer, wait_for
-from seat import Seat, serve_fixtures
+from seat import Seat, seat_processes, serve_fixtures
 
 # Both documents have #go at the same place, so a press after a navigation would hit it.
 # It is small and far from the corner, so the movement to it takes hundreds of milliseconds.
@@ -32,6 +33,11 @@ const actions = {
   navigate: () => (location.href = "Next.html"),
   alert: () => setTimeout(() => alert("stop")),
 };
+const go = document.getElementById("go");
+// Each move on the target sends it to the other side.
+go.addEventListener("mousemove", () => {
+  if (shared.action === "flee") go.style.right = go.style.right === "40px" ? "600px" : "40px";
+});
 for (const type of ["mousemove", "mousedown", "mouseup", "click"])
   addEventListener(type, (event) => {
     const log = JSON.parse(shared.log);
@@ -130,6 +136,45 @@ def check_other_tab(cli: Cli, tab: int, other: int):
     print(f"PASS another tab answers {len(waits)} times in a click of {elapsed:.2f} s")
 
 
+def check_fleeing_target(cli: Cli, tab: int):
+    cli.eval(tab, "document.body.dataset.action = 'flee'")
+    for _ in range(10):
+        cli.take_log(tab)
+        reply = cli.reply("click", tab, "#go")
+        kinds = {row[0] for row in cli.take_log(tab)}
+        assert not reply["ok"] and "not stable" in reply["error"], reply
+        assert kinds == {"mousemove"}, kinds
+    cli.eval(tab, "document.body.dataset.action = ''")
+    print("PASS a target that always moves gets no press in 10 clicks")
+
+
+def descriptors(runtime: Path):
+    """The open file descriptors of the browser and of its page processes."""
+    counts = {}
+    for pid in seat_processes(runtime):
+        name = Path(f"/proc/{pid}/comm").read_text().strip()
+        if name in ("browser", "WPEWebProcess"):
+            counts[name, pid] = len(list(Path(f"/proc/{pid}/fd").iterdir()))
+    assert {name for name, _ in counts} == {"browser", "WPEWebProcess"}, counts
+    return counts
+
+
+def check_descriptors(cli: Cli, tab: int, runtime: Path, clicks: int):
+    def click(command, count):
+        for number in range(count):
+            cli.call(command, tab, ("#corner", "#go")[number % 2])
+
+    click("click", 4)
+    before = descriptors(runtime)
+    click("click", clicks)
+    click("click_direct", clicks)
+    after = descriptors(runtime)
+    # A frame that stays open costs a descriptor, and one click draws many frames.
+    grown = {key: after[key] - count for key, count in before.items()}
+    assert max(grown.values()) < 20, (before, after)
+    print(f"PASS {clicks} clicks of each kind keep the descriptors: {before} -> {after}")
+
+
 def check_interruptions(cli: Cli, origin: str):
     def interrupted(action):
         row = cli.open(f"{origin}/Page.html")
@@ -167,7 +212,7 @@ def check_interruptions(cli: Cli, origin: str):
     print(f"PASS a closed tab stops the click: {reply['error']}")
 
 
-def check(out: Path, app: str, binary: Path):
+def check(out: Path, app: str, binary: Path, clicks: int):
     web = out / "web"
     web.mkdir(parents=True)
     for name in ("Page", "Next"):
@@ -189,6 +234,8 @@ def check(out: Path, app: str, binary: Path):
         check_path(cli, tab)
         check_direct(cli, tab)
         check_other_tab(cli, tab, other)
+        check_fleeing_target(cli, tab)
+        check_descriptors(cli, tab, seat.runtime, clicks)
         check_interruptions(cli, origin)
 
 
@@ -197,5 +244,6 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--browser", choices=tuple(APP_IDS), required=True)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--clicks", type=int, default=30, help="for the descriptor count")
     args = parser.parse_args()
-    check(args.out.resolve(), APP_IDS[args.browser], args.binary.resolve())
+    check(args.out.resolve(), APP_IDS[args.browser], args.binary.resolve(), args.clicks)

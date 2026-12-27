@@ -102,6 +102,9 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 - [ ] `hover` moves the page pointer to the target without clicking.
 - [ ] `click` and `hover` move the pointer like a hand: many timed moves from the place where browser-cli left the pointer in this tab, to a point near the center of the target. The movement takes 1.0 to 1.5 seconds. Without such a place in the view, they start at a random point. `click` holds the button for 50 to 110 ms. The path comes from the `pointer-path` crate of browser-cli (`pointer_check.py`).
 - [ ] After the movement, check the target again at the pointer. If it moved or is covered there, make a short correction to its exact center, at most two times. Then fail with the reason of the target check, without a press (`check_hand` in the WPE fixture).
+- [x] The page handles the last move before that check, so a target that moves away at each move never gets a press (`pointer_check.py`: 10 clicks fail with `not stable`).
+- [x] Clicks leave no file descriptors open in the browser or in the page process, also when the compositor cannot show the frames of the page (`pointer_check.py`).
+- [x] A page command on an ended page process fails with `page crashed` (unit test).
 - [ ] If the tab closes, commits another document, shows a JavaScript dialog or loses its process during the movement, fail without a press. The movement does not hold other tabs (`pointer_check.py`).
 - [ ] `click_direct` and `hover_direct` send one move to the exact center, and `click_direct` has no pause. They have the permission and signing rules of `click` and `hover` (`pointer_check.py`).
 - [x] The daemon waits up to 10 seconds for these four commands. A command that waits does not hold the commands of other callers (`a_waiting_command_does_not_hold_the_next_caller`).

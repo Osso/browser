@@ -89,8 +89,13 @@ pub fn render(
     damage: &[wpe_platform::ffi::WPERectangle],
 ) -> Result<(), String> {
     let presenter = installed()?;
-    let notify = presenter.borrow_mut().render(view, buffer, damage)?;
-    for notify in notify {
+    let rendered = presenter.borrow_mut().render(view, buffer, damage);
+    if rendered.is_err() {
+        // WebKit ends the frame after an error, but keeps its buffer in use. Without this, each
+        // refused frame costs the page process a buffer, until it has no file descriptors left.
+        view.buffer_released(buffer);
+    }
+    for notify in rendered? {
         notify.send();
     }
     Ok(())

@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use base64::Engine as _;
 use url::Url;
 use wpe_platform::{Modifiers, ViewExt as _};
-use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
+use wpe_webkit::{JavascriptError, SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
@@ -203,6 +203,10 @@ async fn run_page_operation(
 /// Keep the operation in the message and retain the WebKit/glib cause so a
 /// page-script exception is not reduced to `script` or `invalid argument`.
 fn page_operation_error(operation: &str, error: &glib::Error) -> String {
+    // Each page script returns a value, so only an ended process gives no result.
+    if error.matches(JavascriptError::InvalidResult) {
+        return "page crashed".into();
+    }
     format!("shared page operation failed: {operation}: {error}")
 }
 
@@ -506,6 +510,11 @@ mod tests {
             page_operation_error("title", &cause),
             "shared page operation failed: title: Cannot destructure property 'resolve' of 'undefined'"
         );
+        let ended = glib::Error::new(
+            super::JavascriptError::InvalidResult,
+            "Unsupported result type",
+        );
+        assert_eq!(page_operation_error("count", &ended), "page crashed");
     }
 
     #[test]

@@ -7,7 +7,9 @@ use pointer_path::{Point, Rect, Step, correction, movement};
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{WebView, WebViewExt as _};
 
-use super::{TAB_CLOSED, find_target, move_pointer, while_page_stays};
+use super::{
+    ROUND_TRIP, TAB_CLOSED, find_target, move_pointer, wait_until_handled, while_page_stays,
+};
 use crate::{engine::script_dialog::Dialogs, shared_tab::PointerStyle};
 
 /// How often the pointer moves to a target that moves away or gets covered.
@@ -69,6 +71,7 @@ impl Hand<'_> {
         let mut point = self.walk(rect, movement).await?;
         let mut failure = String::new();
         for corrections_left in (0..MOVEMENTS).rev() {
+            self.settle().await?;
             match self.find(Some(fractions(point, rect))).await {
                 Ok(now) if is_same(now, rect) => return Ok(point),
                 Ok(now) => {
@@ -91,6 +94,14 @@ impl Hand<'_> {
             }
         }
         Err(failure)
+    }
+
+    /// The page can move the target when it handles the last move, so it must do that before the
+    /// check of the target.
+    async fn settle(&self) -> Result<(), String> {
+        let view = self.view.upgrade().ok_or(TAB_CLOSED)?;
+        wait_until_handled(&view, ROUND_TRIP, None).await;
+        Ok(())
     }
 
     async fn find(&self, place: Option<[f64; 2]>) -> Result<Rect, String> {
