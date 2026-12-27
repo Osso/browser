@@ -5,6 +5,9 @@ use image::RgbaImage;
 
 /// The contrast ratio from which a pixel is easy to see.
 const CLEAR_CONTRAST: f32 = 2.;
+/// The OKLab chroma from which a color is easy to see on gray, also without contrast. Yellow on
+/// white has 0.15, and navy on the dark tab bar has 0.08.
+const VIVID_CHROMA: f32 = 0.1;
 /// An icon with this part of its area easy to see stays as it is. A thin glyph on a black tile
 /// covers about 0.07, and an icon that needs help has 0.
 const CLEAR_SHARE: f32 = 0.04;
@@ -27,7 +30,7 @@ pub fn make_visible(pixels: &mut RgbaImage, background: Rgba) {
     let area: f32 = pixels.pixels().map(opacity).sum();
     let clear: f32 = pixels
         .pixels()
-        .filter(|pixel| contrast(luminance(linear(color_of(pixel))), ground) >= CLEAR_CONTRAST)
+        .filter(|pixel| is_clear(linear(color_of(pixel)), ground))
         .map(opacity)
         .sum();
     if area == 0. || clear / area >= CLEAR_SHARE {
@@ -43,6 +46,11 @@ pub fn make_visible(pixels: &mut RgbaImage, background: Rgba) {
         let [red, green, blue] = moved.to_bytes();
         pixel.0 = [blue, green, red, pixel.0[3]];
     }
+}
+
+fn is_clear(color: [f32; 3], ground: f32) -> bool {
+    let Lab { a, b, .. } = Lab::from_linear(color);
+    contrast(luminance(color), ground) >= CLEAR_CONTRAST || a.hypot(b) >= VIVID_CHROMA
 }
 
 /// Moves the mean of an icon to `goal`. The colors on the side of `end`, which is black or
@@ -243,7 +251,13 @@ mod tests {
         let black_tile_with_thin_glyph = icon(0x000000, 0xffffff, 5);
         let white_tile_with_letter = icon(0xffffff, 0x000000, 8);
         let colored = icon(0xe01e5a, 0x36c5f0, 10);
-        for icon in [black_tile_with_thin_glyph, white_tile_with_letter, colored] {
+        let yellow = icon(0xecb22e, 0xecb22e, 6);
+        for icon in [
+            black_tile_with_thin_glyph,
+            white_tile_with_letter,
+            colored,
+            yellow,
+        ] {
             for background in [BAR, LIGHT] {
                 assert_eq!(shown(icon.clone(), background), icon);
             }
