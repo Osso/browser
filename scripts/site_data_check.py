@@ -1,6 +1,7 @@
 """Verify that a site has the same data after a restart and after a crash, in a private seat.
 
-From scripts/: python site_data_check.py OUT [--binary BROWSER]
+From scripts/: python site_data_check.py OUT [--binary BROWSER] [--engine HALCYON]
+HALCYON is mounted over the installed engine for the browser under test only.
 """
 
 import argparse
@@ -17,6 +18,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 from containers_check import CONFIG
+from print_check import INSTALLED_ENGINE
 from seat import Seat
 from session_check import kill_browser, profile_env
 from sidebar_check import require
@@ -114,17 +116,22 @@ def terminate_browser(private):
 class Restarts:
     """Starts the same profile again and again, and reads what the shop receives."""
 
-    def __init__(self, binary, out, host):
-        self.binary, self.out, self.host = binary, out, host
+    def __init__(self, binary, engine, out, host):
+        self.command = ["bwrap", "--dev-bind", "/", "/", "--bind", str(engine.resolve()),
+                        str(INSTALLED_ENGINE), str(binary.resolve())]
+        self.out, self.host = out, host
         self.profile = out / "profile"
         config = self.profile / "config/browser"
         config.mkdir(parents=True)
         (config / "containers.toml").write_text(CONFIG)
         (config / "prefs.toml").write_text(PREFS)
 
+    def environment(self):
+        return {**profile_env(self.profile), "LD_LIBRARY_PATH": str(INSTALLED_ENGINE / "lib")}
+
     @contextmanager
     def browser(self, name):
-        with Seat([str(self.binary)], self.out / name, env=profile_env(self.profile), scale=1) as private:
+        with Seat(self.command, self.out / name, env=self.environment(), scale=1) as private:
             private.wait_for_window("browser")
             yield private
 
@@ -181,10 +188,11 @@ def main():
     parser.add_argument("out", type=Path)
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     parser.add_argument("--binary", type=Path, default=target / "debug/browser")
+    parser.add_argument("--engine", type=Path, default=INSTALLED_ENGINE)
     args = parser.parse_args()
     # The first host has no container; the second belongs to one.
     for name, host in (("no-container", "127.0.0.1"), ("container", "localhost")):
-        Restarts(args.binary, args.out.resolve() / name, host).run()
+        Restarts(args.binary, args.engine, args.out.resolve() / name, host).run()
 
 
 if __name__ == "__main__":

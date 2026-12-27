@@ -1209,6 +1209,7 @@ mod tests {
                     title: "Tab".into(),
                     favicon: None,
                     history: None,
+                    session_storage: None,
                     position: tree.closed_position(id, &plan.doomed.iter().copied().collect()),
                 }],
             });
