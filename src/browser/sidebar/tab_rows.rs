@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use super::{
     Browser, DraggedTab, DropMarker, PanelId, Row, TabId, WheelZone, drop_line, mouse, scaled_px,
+    style,
 };
 
 const TAB_LIST_END_HEIGHT: f32 = 64.;

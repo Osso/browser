@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarPlacement};
 use gpui_kit::{Div, InteractiveElement, Pixels, Rgba, SharedString, Stateful, Styled};
-use gpui_kit::{px, rgb, rgba};
+use gpui_kit::{px, rgba};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 #[path = "style_variables.rs"]
@@ -338,6 +338,8 @@ impl ScrollbarAppearance {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::rgb;
+
     use super::*;
 
     #[test]

@@ -10,6 +10,7 @@ use super::editor::{cancel_button, error_text, field_label, heading, popup_butto
 use super::site_editor::{input, next_color, next_item};
 use super::{Browser, PanelPopup};
 use crate::browser::controls::well;
+use crate::browser::style;
 use crate::browser_app;
 use crate::containers::{Container, ContainerId, Containers};
 use crate::engine::{Command, TabId};

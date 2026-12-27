@@ -1,4 +1,5 @@
 use super::{Action, Browser, Container, ContainerId, Entry, Item, Row, TabId};
+use crate::browser::style;
 use crate::panel_layout::PanelIcon;
 
 #[derive(PartialEq)]
