@@ -65,6 +65,7 @@ impl Browser {
                     container: state.container.clone(),
                     favicon: state.favicon.clone(),
                     history: state.session_history.clone(),
+                    session_storage: state.session_storage.clone(),
                 }
             })
             .collect();
@@ -261,6 +262,7 @@ impl Browser {
                 #[cfg(feature = "containers")]
                 container: tab.container.clone(),
                 history: tab.history.clone(),
+                session_storage: tab.session_storage.clone(),
             }),
         });
         self.tabs.insert(
@@ -271,6 +273,7 @@ impl Browser {
                 container: tab.container.clone(),
                 favicon: tab.favicon.clone(),
                 session_history: tab.history.clone(),
+                session_storage: tab.session_storage.clone(),
                 background_since: Some(std::time::Instant::now()),
                 ..TabState::default()
             },

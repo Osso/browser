@@ -20,12 +20,14 @@ pub struct RestoredView {
     #[cfg(feature = "containers")]
     pub container: Option<ContainerId>,
     pub history: Option<String>,
+    pub session_storage: Option<String>,
 }
 
 pub(super) struct UnloadedTab {
     pub(super) window: WindowId,
     pub(super) surface: WaylandObject,
     session: Option<WebViewSessionState>,
+    session_storage: Option<String>,
     #[cfg(feature = "containers")]
     container: Option<ContainerId>,
     url: Option<String>,
@@ -52,6 +54,7 @@ impl UnloadedTab {
         if self.container != container {
             self.container = container;
             self.session = None;
+            self.session_storage = None;
         }
     }
 }
@@ -131,6 +134,7 @@ impl EngineState {
                 window,
                 surface,
                 session: engine_tab.web_view.session_state(),
+                session_storage: engine_tab.session_storage.json(),
                 #[cfg(feature = "containers")]
                 container: engine_tab.container.clone(),
                 url: engine_tab.web_view.uri().map(String::from),
@@ -161,6 +165,7 @@ impl EngineState {
                 window: view.window,
                 surface: view.surface,
                 session: decode_history(tab, view.history),
+                session_storage: view.session_storage,
                 #[cfg(feature = "containers")]
                 container: view.container,
                 url: url.map(str::to_owned),
@@ -184,6 +189,9 @@ impl EngineState {
             return;
         };
         web_view.set_is_muted(muted);
+        if let Some((json, opened)) = saved.session_storage.zip(self.tabs.get(&tab)) {
+            opened.session_storage.restore(tab, &web_view, json);
+        }
         if let Some(url) = url {
             restore_document(&web_view, saved.session, url);
         }
@@ -252,11 +260,15 @@ sites = ["work.test"]
             window: WindowId::from(1),
             surface: WaylandObject(0),
             session: None,
+            session_storage: Some("[]".into()),
             container: Some("old".into()),
             url: Some(url.into()),
         };
         let mut free = unloaded("https://example.test/");
+        free.change_container(&containers, Some("old".into()));
+        assert!(free.session_storage.is_some());
         free.change_container(&containers, Some("other".into()));
+        assert!(free.session_storage.is_none());
         assert_eq!(
             free.site(),
             Some(("https://example.test/", Some(&"other".into())))

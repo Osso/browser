@@ -52,7 +52,8 @@ CREATE TABLE tabs (
 ";
 
 const TAB_COLUMNS: &str = "id, panel, parent, pinned, folded, keep_loaded, linked_pin, \
-    container, custom_title, color, url, title, favicon_key, history, cli_owner";
+    container, custom_title, color, url, title, favicon_key, history, cli_owner, \
+    session_storage";
 
 pub struct SessionDb {
     connection: Connection,
@@ -79,8 +80,8 @@ impl SessionDb {
             Err(error) => return Err(error),
         };
         // A failure here, such as a full disk, leaves the readable database in place.
-        add_cli_owner(&connection)
-            .with_context(|| format!("add tab owners to {}", path.display()))?;
+        add_later_columns(&connection)
+            .with_context(|| format!("add tab columns to {}", path.display()))?;
         let mut database = Self {
             saved: read_windows(&connection)?,
             connection,
@@ -152,15 +153,17 @@ fn migrate(connection: &Connection) -> Result<()> {
     }
 }
 
-/// Keeps the schema version: releases without this column can still use the database.
-fn add_cli_owner(connection: &Connection) -> Result<()> {
-    let present: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('tabs') WHERE name = 'cli_owner')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !present {
-        connection.execute_batch("ALTER TABLE tabs ADD COLUMN cli_owner TEXT")?;
+/// Keeps the schema version: releases without these columns can still use the database.
+fn add_later_columns(connection: &Connection) -> Result<()> {
+    for column in ["cli_owner", "session_storage"] {
+        let present: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('tabs') WHERE name = ?1)",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !present {
+            connection.execute_batch(&format!("ALTER TABLE tabs ADD COLUMN {column} TEXT"))?;
+        }
     }
     Ok(())
 }
@@ -247,6 +250,7 @@ fn tab_from_row(row: &Row) -> rusqlite::Result<TabSession> {
         favicon_key: row.get(12)?,
         history: row.get(13)?,
         cli_owner: row.get(14)?,
+        session_storage: row.get(15)?,
     })
 }
 
@@ -298,7 +302,7 @@ fn write_tabs(
         .collect();
     let mut replace = transaction.prepare(&format!(
         "INSERT OR REPLACE INTO tabs (window, position, {TAB_COLUMNS}) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
     ))?;
     for (position, tab) in tabs.iter().enumerate() {
         if stale.remove(&tab.id) == Some((position, tab)) {
@@ -322,6 +326,7 @@ fn write_tabs(
             tab.favicon_key,
             tab.history,
             tab.cli_owner,
+            tab.session_storage,
         ])?;
     }
     let mut delete = transaction.prepare("DELETE FROM tabs WHERE window = ?1 AND id = ?2")?;

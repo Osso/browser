@@ -4,6 +4,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Write};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -70,6 +71,9 @@ pub struct TabSession {
     /// The Pi session that opened the tab through browser-cli.
     #[serde(default)]
     pub cli_owner: Option<String>,
+    /// The `sessionStorage` of the tab as JSON from the engine.
+    #[serde(default)]
+    pub session_storage: Option<String>,
 }
 
 impl SessionFile {
@@ -93,6 +97,27 @@ pub fn default_path() -> Result<PathBuf> {
     )
     .context("HOME is not set")?;
     Ok(dir.join(crate::APP_ID).join("session.sqlite"))
+}
+
+/// Other users of the computer must not read cookies, history or cached pages. WebKit and SQLite
+/// create readable files, so the directories above them are closed.
+pub fn close_profile_to_other_users() -> Result<()> {
+    for (variable, home_relative) in [
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CACHE_HOME", ".cache"),
+    ] {
+        let directory = xdg_base(env::var_os(variable), env::var_os("HOME"), home_relative)
+            .context("HOME is not set")?
+            .join(crate::APP_ID);
+        close_to_other_users(&directory)
+            .with_context(|| format!("restrict access to {}", directory.display()))?;
+    }
+    Ok(())
+}
+
+fn close_to_other_users(directory: &Path) -> io::Result<()> {
+    fs::create_dir_all(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
 }
 
 /// An XDG base directory; like an unset variable, an empty one selects the default under HOME.

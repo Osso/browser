@@ -66,6 +66,7 @@ fn detailed_window() -> WindowSession {
                 favicon_key: Some("a".repeat(64)),
                 history: Some("AQID".into()),
                 cli_owner: Some("session-a".into()),
+                session_storage: Some("[]".into()),
             },
         ],
     }
@@ -89,16 +90,19 @@ fn windows_survive_reopening_with_every_tab_field() -> Result<()> {
 }
 
 #[test]
-fn a_database_without_tab_owners_keeps_its_tabs_and_version() -> Result<()> {
+fn a_database_without_later_columns_keeps_its_tabs_and_version() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.sqlite");
     let mut saved = window(vec![tab(1, "https://example.org/")]);
     SessionDb::open(&path)?.write(vec![saved.clone()])?;
-    Connection::open(&path)?.execute_batch("ALTER TABLE tabs DROP COLUMN cli_owner")?;
+    Connection::open(&path)?.execute_batch(
+        "ALTER TABLE tabs DROP COLUMN cli_owner; ALTER TABLE tabs DROP COLUMN session_storage",
+    )?;
 
     let mut database = SessionDb::open(&path)?;
     assert_eq!(database.windows(), [saved.clone()]);
     saved.tabs[0].cli_owner = Some("session-a".into());
+    saved.tabs[0].session_storage = Some("[]".into());
     database.write(vec![saved.clone()])?;
     drop(database);
 

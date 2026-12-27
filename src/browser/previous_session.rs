@@ -108,6 +108,7 @@ impl Browser {
                 tab.session_history.clone()
             },
             cli_owner: tab.cli_owner.clone(),
+            session_storage: tab.session_storage.clone(),
         }
     }
 
@@ -200,7 +201,11 @@ impl Browser {
             let panel = panels.tab_panel(&saved.panel);
             if Some(panel) == agent {
                 saved.history = None;
-                saved.container = self.panel_default_container(panel);
+                let container = self.panel_default_container(panel);
+                if saved.container != container {
+                    saved.container = container;
+                    saved.session_storage = None;
+                }
             }
             nodes.push(restored_node(&saved, ids, id, panel));
             if saved.url == GROUP_URL
@@ -257,6 +262,21 @@ impl Browser {
         }
     }
 
+    pub(super) fn update_session_storage(
+        &mut self,
+        id: TabId,
+        json: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        if tab.session_storage.as_ref() != Some(&json) {
+            tab.session_storage = Some(json);
+            self.session_changed(cx);
+        }
+    }
+
     #[cfg(feature = "containers")]
     pub(super) fn update_session_container(
         &mut self,
@@ -273,6 +293,7 @@ impl Browser {
         };
         tab.container = container;
         tab.session_history = None;
+        tab.session_storage = None;
         self.session_changed(cx);
     }
 
@@ -372,6 +393,7 @@ fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> T
         log::warn!("saved tab {}: container {id:?} no longer exists", saved.id);
         saved.container = None;
         saved.history = None;
+        saved.session_storage = None;
     }
     let cached_favicon = saved
         .favicon_key
@@ -387,6 +409,7 @@ fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> T
         cached_favicon,
         session_history: saved.history,
         cli_owner: saved.cli_owner,
+        session_storage: saved.session_storage,
         view: ViewLifecycle::Unloaded,
         ..TabState::default()
     }

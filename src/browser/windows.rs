@@ -235,6 +235,7 @@ impl Browser {
             | Event::MediaPlayback { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::SessionHistory { tab, .. }
+            | Event::SessionStorage { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }

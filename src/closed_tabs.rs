@@ -21,6 +21,7 @@ pub struct ClosedTab {
     pub container: Option<ContainerId>,
     pub favicon: Option<Arc<Image>>,
     pub history: Option<String>,
+    pub session_storage: Option<String>,
 }
 
 pub struct CloseEntry {
@@ -277,6 +278,7 @@ mod tests {
             container: Some(format!("session-{id}")),
             favicon: None,
             history: Some(format!("history-{id}")),
+            session_storage: None,
         }
     }
 

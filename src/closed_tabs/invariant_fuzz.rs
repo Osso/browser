@@ -300,6 +300,7 @@ fn snapshot(position: ClosedPosition) -> ClosedTab {
         container: None,
         favicon: None,
         history: None,
+        session_storage: None,
     }
 }
 

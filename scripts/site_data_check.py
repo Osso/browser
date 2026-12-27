@@ -24,6 +24,7 @@ from sidebar_check import require
 ROOT = Path(__file__).resolve().parent.parent
 PREFS = "[sidebar]\nhide_empty_panels = false\n"
 YEAR = 365 * 24 * 60 * 60
+SAVE_TIME = 2  # A stop or a crash loses only the last moment.
 PRIVATE = "only-in-a-private-window"
 SIGN_IN = """<!DOCTYPE html><script>
     const value = new URLSearchParams(location.search).get("value");
@@ -141,12 +142,13 @@ class Restarts:
             with self.browser("1-sign-in") as private:
                 self.visit(private, server, "/sign-in?value=one", signed_in("one", dropped="one"))
                 self.visit(private, server, "/sign-out", signed_in("one"))
+                time.sleep(SAVE_TIME)
                 terminate_browser(private)
             with self.browser("2-after-stop") as private:
                 self.expect(server, "after a stop", signed_in("one"))
                 self.visit(private, server, "/sign-in?value=two", signed_in("two", dropped="two"))
                 self.visit(private, server, "/sign-out", signed_in("two"))
-                time.sleep(2)  # A crash loses only the last moment.
+                time.sleep(SAVE_TIME)
                 kill_browser(private)
             with self.browser("3-after-crash") as private:
                 self.expect(server, "after a crash", signed_in("two"))
@@ -167,8 +169,11 @@ class Restarts:
         found = [str(path) for path in files if PRIVATE.encode() in path.read_bytes()]
         require(not found, f"private data on disk: {found}")
         saved = list(self.profile.rglob("session-cookies.json"))
-        modes = [oct(path.stat().st_mode & 0o777) for path in saved]
-        require(saved and set(modes) == {"0o600"}, f"session cookie files {saved} have modes {modes}")
+        require(saved, "no saved session cookies")
+        closed = [(path, 0o600) for path in saved] + [(self.profile / kind / "browser", 0o700)
+                                                      for kind in ("data", "cache")]
+        for path, mode in closed:
+            require(path.stat().st_mode & 0o777 == mode, f"other users can read {path}")
 
 
 def main():

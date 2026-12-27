@@ -112,6 +112,9 @@ struct Profile {
 }
 
 fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
+    if let Err(error) = session::close_profile_to_other_users() {
+        log::error!("{error:#}");
+    }
     let prefs_path = prefs::Prefs::default_path();
     #[cfg(feature = "containers")]
     let containers_path = prefs_path.with_file_name("containers.toml");

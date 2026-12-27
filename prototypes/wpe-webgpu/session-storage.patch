@@ -1,0 +1,323 @@
+--- a/Source/WebKit/UIProcess/API/APIUIClient.h
++++ b/Source/WebKit/UIProcess/API/APIUIClient.h
+@@ -165,6 +165,7 @@
+     virtual float footerHeight(WebKit::WebPageProxy&, WebKit::WebFrameProxy&) { return 0; }
+     virtual void drawHeader(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, WebCore::FloatRect&&) { }
+     virtual void drawFooter(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, WebCore::FloatRect&&) { }
++    virtual void sessionStorageDidChange() { }
+     virtual void printFrame(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, const WebCore::FloatSize& pdfFirstPageSize, CompletionHandler<void()>&& completionHandler) { completionHandler(); }
+ 
+     virtual bool canRunModal() const { return false; }
+--- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+@@ -340,6 +340,11 @@
+             webkitWebViewPrintRequested(m_webView);
+         completionHandler();
+     }
++
++    void sessionStorageDidChange() final
++    {
++        webkitWebViewSessionStorageChanged(m_webView);
++    }
+ #endif
+ 
+     bool canRunModal() const final { return true; }
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -80,6 +80,7 @@
+ #include <JavaScriptCore/APICast.h>
+ #include <JavaScriptCore/JSRetainPtr.h>
+ #include <WebCore/CertificateInfo.h>
++#include <WebCore/ClientOrigin.h>
+ #include <WebCore/FloatPoint.h>
+ #include <WebCore/FloatSize.h>
+ #include <WebCore/JSDOMExceptionHandling.h>
+@@ -89,6 +90,7 @@
+ #include <glib/gi18n-lib.h>
+ #include <jsc/JSCContextPrivate.h>
+ #include <libsoup/soup.h>
++#include <wtf/JSONValues.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -179,6 +181,7 @@
+ #endif
+ #if PLATFORM(WPE)
+     PRINT_REQUESTED,
++    SESSION_STORAGE_CHANGED,
+ #endif
+ 
+     RESOURCE_LOAD_STARTED,
+@@ -2340,6 +2343,20 @@
+         0, nullptr, nullptr,
+         g_cclosure_marshal_VOID__VOID,
+         G_TYPE_NONE, 0);
++
++    /**
++     * WebKitWebView::session-storage-changed:
++     * @web_view: the #WebKitWebView on which the signal is emitted
++     *
++     * Emitted when a script in any frame changes `sessionStorage`.
++     */
++    signals[SESSION_STORAGE_CHANGED] = g_signal_new(
++        "session-storage-changed",
++        G_TYPE_FROM_CLASS(webViewClass),
++        G_SIGNAL_RUN_LAST,
++        0, nullptr, nullptr,
++        g_cclosure_marshal_VOID__VOID,
++        G_TYPE_NONE, 0);
+ #endif
+ 
+     /**
+@@ -3147,6 +3164,125 @@
+ 
+     return static_cast<GBytes*>(g_task_propagate_pointer(G_TASK(result), error));
+ }
++
++void webkitWebViewSessionStorageChanged(WebKitWebView* webView)
++{
++    g_signal_emit(webView, signals[SESSION_STORAGE_CHANGED], 0);
++}
++
++using SessionStorage = HashMap<WebCore::ClientOrigin, HashMap<String, String>>;
++
++// JSON escapes unpaired surrogates, which UTF-8 cannot represent.
++static String serializeSessionStorage(const SessionStorage& storage)
++{
++    Ref areas = JSON::Array::create();
++    for (auto& [origin, items] : storage) {
++        if (origin.topOrigin.isOpaque() || origin.clientOrigin.isOpaque())
++            continue;
++        Ref values = JSON::Object::create();
++        for (auto& [key, value] : items)
++            values->setString(key, value);
++        Ref area = JSON::Object::create();
++        area->setString("topOrigin"_s, origin.topOrigin.toString());
++        area->setString("origin"_s, origin.clientOrigin.toString());
++        area->setObject("items"_s, WTF::move(values));
++        areas->pushObject(WTF::move(area));
++    }
++    return areas->toJSONString();
++}
++
++static std::optional<SessionStorage> parseSessionStorage(const String& json)
++{
++    RefPtr value = JSON::Value::parseJSON(json);
++    RefPtr areas = value ? value->asArray() : nullptr;
++    if (!areas)
++        return std::nullopt;
++
++    SessionStorage storage;
++    for (Ref entry : *areas) {
++        RefPtr area = entry->asObject();
++        RefPtr values = area ? area->getObject("items"_s) : nullptr;
++        if (!values)
++            return std::nullopt;
++        HashMap<String, String> items;
++        for (auto& [key, item] : *values)
++            items.set(key, item->asString());
++        WebCore::ClientOrigin origin {
++            WebCore::SecurityOriginData::fromURL(URL { area->getString("topOrigin"_s) }),
++            WebCore::SecurityOriginData::fromURL(URL { area->getString("origin"_s) })
++        };
++        storage.set(WTF::move(origin), WTF::move(items));
++    }
++    return storage;
++}
++
++/**
++ * webkit_web_view_get_session_storage:
++ * @web_view: a #WebKitWebView
++ * @cancellable: (allow-none): a #GCancellable or %NULL to ignore
++ * @callback: (scope async): a #GAsyncReadyCallback to call when the storage is ready
++ * @user_data: (closure): the data to pass to callback function
++ *
++ * Reads the `sessionStorage` of all origins in @web_view as JSON.
++ */
++void webkit_web_view_get_session_storage(WebKitWebView* webView, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    GRefPtr<GTask> task = adoptGRef(g_task_new(webView, cancellable, callback, userData));
++    auto& page = getPage(webView);
++    // Without its process, the storage is gone. An empty answer would look like a deletion.
++    if (!page.websiteDataStore().networkProcessIfExists()) {
++        g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_CLOSED, "The network process stopped");
++        return;
++    }
++    page.fetchSessionStorage([task = WTF::move(task)](std::optional<SessionStorage>&& storage) {
++        if (storage)
++            g_task_return_pointer(task.get(), g_strdup(serializeSessionStorage(*storage).utf8().data()), g_free);
++        else
++            g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_FAILED, "The network process did not return the session storage");
++    });
++}
++
++/**
++ * webkit_web_view_get_session_storage_finish:
++ * @web_view: a #WebKitWebView
++ * @result: a #GAsyncResult
++ * @error: return location for error or %NULL to ignore
++ *
++ * Returns: (transfer full): the storage as JSON, or %NULL in case of error.
++ */
++char* webkit_web_view_get_session_storage_finish(WebKitWebView* webView, GAsyncResult* result, GError** error)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), nullptr);
++    g_return_val_if_fail(g_task_is_valid(result, webView), nullptr);
++
++    return static_cast<char*>(g_task_propagate_pointer(G_TASK(result), error));
++}
++
++/**
++ * webkit_web_view_restore_session_storage:
++ * @web_view: a #WebKitWebView
++ * @storage: JSON from webkit_web_view_get_session_storage_finish()
++ *
++ * Call this before the first load: a document that is already open does not see the change.
++ *
++ * Returns: %FALSE if @storage is not valid.
++ */
++gboolean webkit_web_view_restore_session_storage(WebKitWebView* webView, const char* storage)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), FALSE);
++    g_return_val_if_fail(storage, FALSE);
++
++    auto parsed = parseSessionStorage(String::fromUTF8(storage));
++    if (!parsed)
++        return FALSE;
++    getPage(webView).restoreSessionStorage(WTF::move(*parsed), [](bool succeeded) {
++        if (!succeeded)
++            g_warning("The network process did not restore the session storage");
++    });
++    return TRUE;
++}
+ #endif
+ 
+ #if PLATFORM(GTK)
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+@@ -838,6 +838,20 @@
+ webkit_web_view_print_to_pdf_finish                  (WebKitWebView             *web_view,
+                                                       GAsyncResult              *result,
+                                                       GError                   **error);
++WEBKIT_API void
++webkit_web_view_get_session_storage                  (WebKitWebView             *web_view,
++                                                      GCancellable              *cancellable,
++                                                      GAsyncReadyCallback        callback,
++                                                      gpointer                   user_data);
++
++WEBKIT_API char *
++webkit_web_view_get_session_storage_finish           (WebKitWebView             *web_view,
++                                                      GAsyncResult              *result,
++                                                      GError                   **error);
++
++WEBKIT_API gboolean
++webkit_web_view_restore_session_storage              (WebKitWebView             *web_view,
++                                                      const char                *storage);
+ #endif
+ 
+ WEBKIT_API WebKitUserContentManager *
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
+@@ -80,6 +80,7 @@
+ void webkitWebViewPrintFrame(WebKitWebView*, WebKit::WebFrameProxy*);
+ #if PLATFORM(WPE)
+ void webkitWebViewPrintRequested(WebKitWebView*);
++void webkitWebViewSessionStorageChanged(WebKitWebView*);
+ #endif
+ WebKit::WebKitWebResourceLoadManager* webkitWebViewGetWebResourceLoadManager(WebKitWebView*);
+ void webkitWebViewResourceLoadStarted(WebKitWebView*, WebKitWebResource*, WebCore::ResourceRequest&&);
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -19725,6 +19725,11 @@
+         completionHandler(HashMap<WebCore::ClientOrigin, HashMap<String, String>> { });
+ }
+ 
++void WebPageProxy::sessionStorageDidChange()
++{
++    m_uiClient->sessionStorageDidChange();
++}
++
+ void WebPageProxy::restoreSessionStorage(HashMap<WebCore::ClientOrigin, HashMap<String, String>>&& sessionStorage, CompletionHandler<void(bool)>&& completionHandler)
+ {
+     protect(protect(websiteDataStore())->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::RestoreSessionStorage(sessionID(), identifier(), WTF::move(sessionStorage)), WTF::move(completionHandler));
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -2970,6 +2970,7 @@
+ #endif
+ 
+     void fetchSessionStorage(CompletionHandler<void(std::optional<HashMap<WebCore::ClientOrigin, HashMap<String, String>>>&&)>&&);
++    void sessionStorageDidChange();
+     void restoreSessionStorage(HashMap<WebCore::ClientOrigin, HashMap<String, String>>&&, CompletionHandler<void(bool)>&&);
+ 
+ #if HAVE(AUDIT_TOKEN)
+--- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
++++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
+@@ -30,6 +30,7 @@
+     # UI messages
+     CreateNewPage(struct WebCore::WindowFeatures windowFeatures, struct WebKit::NavigationActionData navigationActionData) -> (std::optional<WebCore::PageIdentifier> newPageID, std::optional<WebKit::WebPageCreationParameters> newPageParameters) Synchronous
+     ShowPage()
++    SessionStorageDidChange()
+     ClosePage()
+     RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
+     RunJavaScriptConfirm(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> (bool result) Synchronous
+--- a/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp
++++ b/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp
+@@ -33,6 +33,7 @@
+ #include "StorageAreaMapMessages.h"
+ #include "StorageNamespaceImpl.h"
+ #include "WebPage.h"
++#include "WebPageProxyMessages.h"
+ #include "WebProcess.h"
+ #include <WebCore/ClientOrigin.h>
+ #include <WebCore/DOMWindow.h>
+@@ -110,6 +111,7 @@
+     };
+     Ref connection = WebProcess::singleton().ensureNetworkProcessConnection().connection();
+     connection->sendWithAsyncReply(Messages::NetworkStorageManager::SetItem(*m_remoteAreaIdentifier, sourceArea->identifier(), key, value, protect(sourceFrame.document())->url().string()), WTF::move(callback));
++    reportSessionStorageChange();
+ }
+ 
+ void StorageAreaMap::removeItem(WebCore::LocalFrame& sourceFrame, StorageAreaImpl* sourceArea, const String& key)
+@@ -135,6 +137,7 @@
+             weakThis->didRemoveItem(seed, key, hasError, WTF::move(allItems));
+     };
+     WebProcess::singleton().ensureNetworkProcessConnection().connection().sendWithAsyncReply(Messages::NetworkStorageManager::RemoveItem(*m_remoteAreaIdentifier, sourceArea->identifier(), key, protect(sourceFrame.document())->url().string()), WTF::move(callback));
++    reportSessionStorageChange();
+ }
+ 
+ void StorageAreaMap::clear(WebCore::LocalFrame& sourceFrame, StorageAreaImpl* sourceArea)
+@@ -154,6 +157,7 @@
+             weakThis->didClear(seed);
+     };
+     WebProcess::singleton().ensureNetworkProcessConnection().connection().sendWithAsyncReply(Messages::NetworkStorageManager::Clear(*m_remoteAreaIdentifier, sourceArea->identifier(), protect(sourceFrame.document())->url().string()), WTF::move(callback));
++    reportSessionStorageChange();
+ }
+ 
+ bool StorageAreaMap::contains(const String& key)
+@@ -242,6 +246,14 @@
+     syncItems(HashMap<String, String> { });
+ }
+ 
++void StorageAreaMap::reportSessionStorageChange()
++{
++    if (type() != StorageType::Session)
++        return;
++    if (RefPtr webPage = WebProcess::singleton().webPage(m_namespace->sessionStoragePageID()))
++        webPage->send(Messages::WebPageProxy::SessionStorageDidChange());
++}
++
+ void StorageAreaMap::dispatchSessionStorageEvent(const std::optional<StorageAreaImplIdentifier>& storageAreaImplID, const String& key, const String& oldValue, const String& newValue, const String& urlString)
+ {
+     // Namespace IDs for session storage namespaces are equivalent to web page IDs
+--- a/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.h
++++ b/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.h
+@@ -101,6 +101,7 @@
+     WebCore::ClientOrigin clientOrigin() const;
+ 
+     void applyChange(const String& key, const String& newValue);
++    void reportSessionStorageChange();
+     void dispatchSessionStorageEvent(const std::optional<StorageAreaImplIdentifier>&, const String& key, const String& oldValue, const String& newValue, const String& urlString);
+     void dispatchLocalStorageEvent(const std::optional<StorageAreaImplIdentifier>&, const String& key, const String& oldValue, const String& newValue, const String& urlString);
+ 

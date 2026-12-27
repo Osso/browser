@@ -195,6 +195,7 @@ struct TabState {
     favicon: Option<Arc<Image>>,
     cached_favicon: Option<PathBuf>,
     session_history: Option<String>,
+    session_storage: Option<String>,
     retain_favicon_for: Option<String>,
     view: ViewLifecycle,
     can_back: bool,
@@ -566,6 +567,7 @@ impl Browser {
             Event::SessionHistory { tab, url, history } => {
                 self.update_session_history(tab, &url, history, cx);
             }
+            Event::SessionStorage { tab, json } => self.update_session_storage(tab, json, cx),
             #[cfg(any(feature = "bookmarks", feature = "history"))]
             Event::BookmarkIcon { url, png } => self.receive_cached_favicon(url, png, cx),
             Event::TabSnapshot {

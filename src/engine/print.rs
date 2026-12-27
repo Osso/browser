@@ -2,7 +2,7 @@
 //! and the portal sends the PDF to the printer.
 
 use std::{
-    ffi::{CStr, c_void},
+    ffi::c_void,
     io::{Seek as _, Write as _},
     ptr,
 };
@@ -15,6 +15,8 @@ use glib::translate::{FromGlibPtrFull as _, from_glib_full};
 use glib::variant::{Handle, ToVariant as _};
 use glib::{Variant, VariantDict, VariantTy};
 use wpe_webkit::{WebView, WebViewExt as _};
+
+use super::engine_function;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -203,25 +205,15 @@ type PrintToPdfFinish = unsafe extern "C" fn(
     *mut *mut glib::ffi::GError,
 ) -> *mut glib::ffi::GBytes;
 
-/// Browser links to the system's WPE WebKit, which cannot print. Its own copy can
-/// (`prototypes/wpe-webgpu/print.patch`).
-fn engine_function(name: &CStr) -> Result<*mut c_void, String> {
-    // SAFETY: `name` is a C string, and the lookup has no other requirements.
-    let function = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-    if function.is_null() {
-        return Err("this WebKit build cannot print".into());
-    }
-    Ok(function)
-}
-
 struct Drawing {
     finish: PrintToPdfFinish,
     done: oneshot::Sender<Result<glib::Bytes, glib::Error>>,
 }
 
 async fn draw_pdf(view: &WebView, paper: &Paper) -> Result<glib::Bytes, String> {
-    let start = engine_function(c"webkit_web_view_print_to_pdf")?;
-    let finish = engine_function(c"webkit_web_view_print_to_pdf_finish")?;
+    let missing = "this WebKit build cannot print";
+    let start = engine_function(c"webkit_web_view_print_to_pdf").ok_or(missing)?;
+    let finish = engine_function(c"webkit_web_view_print_to_pdf_finish").ok_or(missing)?;
     let (done, pdf) = oneshot::channel();
     let [top, right, bottom, left] = paper.margins;
     // SAFETY: both symbols come from `print.patch` with these signatures. `view` is alive, and

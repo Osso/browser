@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -46,6 +47,7 @@ pub(crate) mod script_dialog;
 #[cfg(feature = "containers")]
 mod session_cookies;
 mod session_history;
+mod session_storage;
 mod sessions;
 mod shared_view;
 pub mod site_connection;
@@ -333,6 +335,11 @@ pub enum Event {
         tab: TabId,
         url: String,
         history: String,
+    },
+    /// The `sessionStorage` of the tab as JSON from the engine.
+    SessionStorage {
+        tab: TabId,
+        json: String,
     },
     Navigation {
         tab: TabId,
@@ -1656,6 +1663,7 @@ struct EngineTab {
     route_after_attach: Option<SiteRoute>,
     zoom: view_zoom::ViewZoom,
     web_view: WebView,
+    session_storage: session_storage::SessionStorage,
     view: wpe_platform::View,
     surface: Option<WaylandObject>,
     close_handler: glib::SignalHandlerId,
@@ -2814,6 +2822,7 @@ impl OpenHooks {
             window: None,
             #[cfg(feature = "containers")]
             route_after_attach: None,
+            session_storage: session_storage::SessionStorage::follow(tab, &web_view, &self.events),
             web_view,
             view,
             surface: None,
@@ -2914,6 +2923,14 @@ fn connect_signals(
             send_event(&tx, Event::CloseRequested(tab));
         }
     })
+}
+
+/// Finds a function that only the patched engine has (`prototypes/wpe-webgpu`): Browser links to
+/// the system's WPE WebKit.
+fn engine_function(name: &CStr) -> Option<*mut c_void> {
+    // SAFETY: `name` is a C string, and the lookup has no other requirements.
+    let function = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    (!function.is_null()).then_some(function)
 }
 
 /// Only the patched engine has this signal (`prototypes/wpe-webgpu/print.patch`).
@@ -3204,6 +3221,9 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
         }
         Event::SessionHistory { tab, .. } => {
             log::debug!("webkit event: SessionHistory {{ tab: {tab} }}")
+        }
+        Event::SessionStorage { tab, .. } => {
+            log::debug!("webkit event: SessionStorage {{ tab: {tab} }}")
         }
         Event::Opened {
             tab,

@@ -266,6 +266,7 @@ impl Browser {
             #[cfg(feature = "containers")]
             container: tab.container.clone(),
             history: tab.session_history.clone(),
+            session_storage: tab.session_storage.clone(),
         }))
     }
 
@@ -287,6 +288,7 @@ impl Browser {
         if tab.container != container {
             tab.container = container;
             tab.session_history = None;
+            tab.session_storage = None;
         }
         true
     }
@@ -316,6 +318,7 @@ impl Browser {
             | Event::Favicon { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::SessionHistory { tab, .. }
+            | Event::SessionStorage { tab, .. }
             | Event::PageContextMenu { tab, .. }
             | Event::ScriptDialog { tab, .. }
             | Event::MediaPermission { tab, .. }
