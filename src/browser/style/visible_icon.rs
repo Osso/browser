@@ -56,13 +56,7 @@ struct LightnessChange {
 
 impl LightnessChange {
     fn for_icon(pixels: &RgbaImage, ground: f32, area: f32) -> Self {
-        let lighter = (ground + 0.05) * NEW_CONTRAST - 0.05;
-        let (goal, end) = if lighter <= 1. {
-            (lighter, 1.)
-        } else {
-            (((ground + 0.05) / NEW_CONTRAST - 0.05).max(0.), 0.)
-        };
-        let goal = goal.cbrt();
+        let (goal, end) = goal_and_end(ground);
         let lightness = |pixel| Lab::from_linear(linear(color_of(pixel))).lightness;
         let mean = pixels
             .pixels()
@@ -88,6 +82,17 @@ impl LightnessChange {
         let squeeze = if is_near_end { self.squeeze } else { 1. };
         (self.goal + distance * squeeze).clamp(0., 1.)
     }
+}
+
+/// The lightness that contrasts with the background, and the end of the scale beyond it. A
+/// background too light for a lighter icon gets a darker one.
+fn goal_and_end(ground: f32) -> (f32, f32) {
+    let lighter = (ground + 0.05) * NEW_CONTRAST - 0.05;
+    if lighter <= 1. {
+        return (lighter.cbrt(), 1.);
+    }
+    let darker = (ground + 0.05) / NEW_CONTRAST - 0.05;
+    (darker.max(0.).cbrt(), 0.)
 }
 
 impl Lab {
