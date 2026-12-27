@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures::channel::mpsc::UnboundedSender;
 use gio::prelude::ActionExt as _;
 use serde::{Deserialize, Serialize};
-use wpe_webkit::{ContextMenu, ContextMenuAction, ContextMenuItem, LoadEvent, WebView, WebViewExt};
+use wpe_webkit::{
+    ContextMenu, ContextMenuAction, ContextMenuItem, HitTestResult, LoadEvent, WebView, WebViewExt,
+};
 
 use super::{Event, TabId, emit_event};
 
@@ -30,6 +32,8 @@ pub enum PageContextMenuRow {
 struct MenuInvocation {
     id: u64,
     items: Vec<ContextMenuItem>,
+    /// The web address of the link below the pointer.
+    link: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -37,6 +41,8 @@ pub(super) struct PageContextMenu(Rc<RefCell<Option<MenuInvocation>>>);
 
 pub(super) enum Selection {
     Paste,
+    /// Open this address like a middle click on its link.
+    BackgroundLink(String),
     Native(ContextMenuItem),
 }
 
@@ -45,8 +51,8 @@ impl PageContextMenu {
         let state = Self::default();
         let menu_state = state.clone();
         let events = events.clone();
-        view.connect_context_menu(move |_, menu, _| {
-            menu_state.publish(tab, menu, &events);
+        view.connect_context_menu(move |_, menu, target| {
+            menu_state.publish(tab, menu, web_link(target), &events);
             true
         });
         let load_state = state.clone();
@@ -60,7 +66,13 @@ impl PageContextMenu {
         state
     }
 
-    fn publish(&self, tab: TabId, menu: &ContextMenu, events: &UnboundedSender<Event>) {
+    fn publish(
+        &self,
+        tab: TabId,
+        menu: &ContextMenu,
+        link: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
         let mut items = Vec::new();
         let rows = collect_rows(menu, &mut items);
         // WPE emits an empty context-menu signal when the DOM cancels the event.
@@ -72,6 +84,7 @@ impl PageContextMenu {
         *self.0.borrow_mut() = Some(MenuInvocation {
             id: invocation,
             items,
+            link,
         });
         emit_event(
             events,
@@ -103,10 +116,17 @@ impl PageContextMenu {
             return None;
         }
         let item = menu.items.get(item as usize)?.clone();
-        let selection = select_item(item)?;
+        let selection = select_item(item, menu.link.as_deref())?;
         active.take();
         Some(selection)
     }
+}
+
+/// Other schemes keep WebKit's own action, which opens a tab related to this page.
+fn web_link(target: &HitTestResult) -> Option<String> {
+    let link = target.link_uri()?;
+    let is_web = link.starts_with("http://") || link.starts_with("https://");
+    is_web.then(|| link.into())
 }
 
 fn collect_rows(menu: &ContextMenu, items: &mut Vec<ContextMenuItem>) -> Vec<PageContextMenuRow> {
@@ -138,12 +158,25 @@ fn collect_row(item: ContextMenuItem, items: &mut Vec<ContextMenuItem>) -> PageC
         .and_then(|state| state.get::<bool>());
     PageContextMenuRow::Item {
         id,
-        label: strip_mnemonics(&item.title().unwrap_or_default()),
+        label: row_label(&item),
         enabled,
         checked,
         is_paste,
         submenu,
     }
+}
+
+/// Browser opens a tab where WebKit asks for a new window.
+fn row_label(item: &ContextMenuItem) -> String {
+    let label = match item.stock_action() {
+        ContextMenuAction::OpenLinkInNewWindow => "Open Link in New Tab",
+        ContextMenuAction::OpenImageInNewWindow => "Open Image in New Tab",
+        ContextMenuAction::OpenFrameInNewWindow => "Open Frame in New Tab",
+        ContextMenuAction::OpenVideoInNewWindow => "Open Video in New Tab",
+        ContextMenuAction::OpenAudioInNewWindow => "Open Audio in New Tab",
+        _ => return strip_mnemonics(&item.title().unwrap_or_default()),
+    };
+    label.to_owned()
 }
 
 /// WebKit stock titles use underscores for keyboard mnemonics.
@@ -159,12 +192,16 @@ fn strip_mnemonics(title: &str) -> String {
     label
 }
 
-fn select_item(item: ContextMenuItem) -> Option<Selection> {
+fn select_item(item: ContextMenuItem, link: Option<&str>) -> Option<Selection> {
     if item.submenu().is_some() {
         return None;
     }
-    if item.stock_action() == ContextMenuAction::Paste {
-        return Some(Selection::Paste);
+    match (item.stock_action(), link) {
+        (ContextMenuAction::Paste, _) => return Some(Selection::Paste),
+        (ContextMenuAction::OpenLinkInNewWindow, Some(link)) => {
+            return Some(Selection::BackgroundLink(link.to_owned()));
+        }
+        _ => {}
     }
     let action = item.gaction()?;
     action.is_enabled().then_some(Selection::Native(item))
@@ -202,6 +239,7 @@ pub(super) mod tests {
             *menu.0.borrow_mut() = Some(MenuInvocation {
                 id,
                 items: vec![ContextMenuItem::from_stock_action(ContextMenuAction::Paste)],
+                link: None,
             });
         };
         install(5);
@@ -215,6 +253,24 @@ pub(super) mod tests {
         install(6);
         menu.dismiss(6);
         assert!(menu.take_selection(6, 0).is_none());
+    }
+
+    #[test]
+    fn a_new_window_row_says_new_tab_and_opens_a_web_link_in_the_background() {
+        let link_row =
+            || ContextMenuItem::from_stock_action(ContextMenuAction::OpenLinkInNewWindow);
+        assert_eq!(row_label(&link_row()), "Open Link in New Tab");
+        let image = ContextMenuItem::from_stock_action(ContextMenuAction::OpenImageInNewWindow);
+        assert_eq!(row_label(&image), "Open Image in New Tab");
+
+        let selected = select_item(link_row(), Some("https://example.test/a"));
+        assert!(
+            matches!(selected, Some(Selection::BackgroundLink(url)) if url == "https://example.test/a")
+        );
+        assert!(!matches!(
+            select_item(link_row(), None),
+            Some(Selection::BackgroundLink(_))
+        ));
     }
 
     #[test]

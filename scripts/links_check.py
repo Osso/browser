@@ -15,6 +15,7 @@ from PIL import Image, ImageOps
 
 from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y, page_crop
 from seat import Seat, read_image_text, serve_fixtures
+from sidebar_check import words
 
 LINK_X = PAGE_X + 40
 
@@ -108,6 +109,23 @@ def wait_for_opened_url(path: Path, count: int, background: bool, url: str) -> i
     )
 
 
+def click_menu_row(seat: Seat, x: int, y: int, name: str):
+    """Right-click at a point and click the menu row that ends with `name`."""
+    seat.click(x, y, button="right")
+    time.sleep(1)
+    image = seat.screenshot("link-menu")
+    region = (x, y, 300, 170)
+    rows = [
+        (left, top)
+        for label, left, top in words(image, region, factor=3, psm=6)
+        if label == name
+    ]
+    if len(rows) != 1:
+        raise AssertionError(f"expected one menu row with {name!r}: {rows}; {image}")
+    seat.click(*rows[0])
+    time.sleep(1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -153,17 +171,23 @@ def main():
             if uri_event(0, origin + "/control.html") in app_log(args.out):
                 raise AssertionError("Ctrl-click navigated the opener")
 
+            select_opener(seat, "menu")
+            click_menu_row(seat, LINK_X, PAGE_Y + 152, "Tab")
+            wait_for_opened_url(args.out, 4, True, origin + "/middle.html")
+            if uri_event(0, origin + "/middle.html") in app_log(args.out):
+                raise AssertionError("the menu navigated the opener")
+
             select_opener(seat, "window")
             click_open_link(seat, LINK_X, PAGE_Y + 100)
             window_tab = wait_for_opened_url(
-                args.out, 4, False, origin + "/window.html"
+                args.out, 5, False, origin + "/window.html"
             )
             wait_for(args.out, rf"CloseRequested\({window_tab}\)", timeout=15)
 
             select_opener(seat, "plain")
             click_open_link(seat, LINK_X, PAGE_Y + 272)
             text = wait_for(args.out, re.escape(uri_event(0, origin + "/plain.html")))
-            if len(opened_lines(text)) != 4:
+            if len(opened_lines(text)) != 5:
                 raise AssertionError(
                     f"unexpected tabs after plain click: {opened_lines(text)}"
                 )
@@ -185,6 +209,7 @@ def main():
             print(
                 "PASS middle-click and Ctrl-click use decide-policy LinkClicked: one background Opened event each; opener URL unchanged"
             )
+            print("PASS Open Link in New Tab: one background Opened event; opener URL unchanged")
             print("PASS WebKit favicon has the expected first premultiplied BGRA pixel")
             print("PASS window.open: one foreground Opened event")
             print("PASS window.close: one CloseRequested event")

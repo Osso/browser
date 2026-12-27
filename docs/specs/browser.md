@@ -616,6 +616,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ### Page-opened tabs and tab state
 
 - [x] `target=_blank` and `window.open()` emit one foreground open event each; middle-click and Ctrl-click on plain links emit one background open event each without navigating the opener (`links_check.py`)
+- [x] **Open Link in New Tab** in the page menu opens a background tab, like a middle-click, and leaves the opener unchanged (`links_check.py`). The menu names the same action for an image, frame, video or audio file **in New Tab** (`page_context_menu.rs`: `a_new_window_row_says_new_tab_and_opens_a_web_link_in_the_background`).
 - [x] Plain link clicks navigate the opener without opening a tab; `window.close()` emits a close request (`links_check.py`)
 - [ ] Page-opened tabs inherit the opener's session, get IDs from the same allocation sequence as UI-created tabs and display only after the UI attaches their surfaces
 - [ ] The UI activates foreground opens, leaves background opens inactive and handles page-requested closes

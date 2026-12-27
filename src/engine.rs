@@ -1657,6 +1657,7 @@ struct EngineTab {
     close_handler: glib::SignalHandlerId,
     connection_signals: site_connection::ConnectionSignals,
     page_context_menu: page_context_menu::PageContextMenu,
+    open_hooks: OpenHooks,
     dialogs: Option<Rc<script_dialog::Dialogs>>,
     failed_requests: failed_requests::FailedRequests,
     /// Only for a tab that browser-cli can drive.
@@ -2460,6 +2461,11 @@ impl EngineState {
                     self.cancel_copy_after_reply(tab);
                 }
             }
+            Some(page_context_menu::Selection::BackgroundLink(url)) => {
+                self.with_tab(tab, |t| {
+                    t.open_hooks.open_related(&t.web_view, tab, Some(url));
+                });
+            }
             Some(page_context_menu::Selection::Paste) => {
                 if let Some(text) = paste_text {
                     self.paste_tab(tab, text);
@@ -2810,6 +2816,7 @@ impl OpenHooks {
             close_handler,
             connection_signals,
             page_context_menu,
+            open_hooks: self.clone(),
             dialogs,
             failed_requests,
             downloads,
