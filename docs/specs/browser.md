@@ -481,7 +481,8 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 ### Containers
 
 - [x] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>` (`containers_check.py`)
-- [x] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart (`containers_check.py` verifies restart; smoke verifies sharing across panels)
+- [x] Tabs with no container share one persistent session across panels. Data goes to `$XDG_DATA_HOME/browser/no-container/data`; cache goes to `$XDG_CACHE_HOME/browser/no-container` (`containers_check.py` verifies restart; smoke verifies sharing across panels)
+- [x] After a stop and start, and after a crash, a site has the same cookies as before, also those without an end date. They are in `session-cookies.json` beside the cookie database, which only the user can read. A cookie that the site deleted does not come back. Private windows save nothing (`site_data_check.py`)
 - [x] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar` (`containers.rs` and `containers_check.py`)
 - [x] The Firefox importer skips identities with a missing or `false` `public` flag. An explicit non-boolean flag stops the import before it replaces the existing configuration. The importer also preserves the configuration if a public container has no usable name, an unsupported color, or a non-string icon. A missing `storage-local-data` assignment store stops the import without replacing the configuration; an empty store is valid. Firefox `gray` maps to `toolbar` (`test_import_firefox_containers.py`).
 - [x] The new-tab menu can create a named container and open the new tab in it without restarting. The first HTTP request uses the user-agent override (`containers_check.py`: `check_live_container_edit`).
@@ -917,6 +918,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `scripts/recent_check.py` — private seat; closed-tab and branch restores, history grouping, selection, filtering, pagination, drag and context actions
 - `scripts/sidebar_icon_type_check.py` — private seat; cached shortcut icon pixels, window isolation, unchanged container shortcuts, and Recently closed timestamp sizes.
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
+- `scripts/site_data_check.py` — private seat; site data after a stop, a crash and a private window, with and without a container
 - `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
 - `scripts/audio_check.py` — private seat; playback state, badge and mute/unmute

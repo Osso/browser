@@ -43,6 +43,8 @@ pub use find::{Find, MAX_COUNTED};
 pub use page_context_menu::PageContextMenuRow;
 mod print;
 pub(crate) mod script_dialog;
+#[cfg(feature = "containers")]
+mod session_cookies;
 mod session_history;
 mod sessions;
 mod shared_view;
@@ -611,6 +613,8 @@ async fn run_commands(
             }
         }
     }
+    #[cfg(feature = "containers")]
+    state.sessions.save_cookies().await;
     state.close_all();
     // WebKit queues page closes on its run loop. Let them run before thread
     // teardown destroys the callbacks under the same lock they can acquire.

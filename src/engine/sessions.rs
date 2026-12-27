@@ -22,6 +22,8 @@ use wpe_webkit::{
 };
 use wpe_webkit::{NetworkSession, UserContentFilter, UserContentManager};
 
+#[cfg(feature = "containers")]
+use super::session_cookies::SessionCookies;
 use super::site_zoom::SiteZoom;
 #[cfg(feature = "containers")]
 use crate::containers::{AGENT_CONTAINER, Container, ContainerId, Containers};
@@ -64,11 +66,21 @@ pub(super) struct Sessions {
     shared: Session,
     #[cfg(feature = "containers")]
     named: HashMap<ContainerId, Session>,
+    #[cfg(feature = "containers")]
+    session_cookies: Vec<Rc<SessionCookies>>,
     private: HashMap<WindowId, Session>,
 }
 
 impl Sessions {
     pub async fn open(containers: &Containers) -> Result<Self, String> {
+        #[cfg(feature = "containers")]
+        let mut session_cookies = Vec::new();
+        #[cfg(feature = "containers")]
+        let network = {
+            let directories = SessionDirectories::new("no-container".as_ref())?;
+            open_persistent_session(&directories, &mut session_cookies).await?
+        };
+        #[cfg(not(feature = "containers"))]
         let network = NetworkSession::new_ephemeral();
         super::certificate_exceptions::restore(&network).map_err(|e| format!("{e:#}"))?;
         let zoom = if crate::automation::Profile::is_enabled() {
@@ -83,6 +95,7 @@ impl Sessions {
                 cosmetic,
                 shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
                 named: HashMap::new(),
+                session_cookies,
                 private: HashMap::new(),
             };
             sessions.reconfigure(containers).await?;
@@ -143,13 +156,12 @@ impl Sessions {
     #[cfg(feature = "containers")]
     pub async fn reconfigure(&mut self, containers: &Containers) -> Result<(), String> {
         let cache = xdg_root("XDG_CACHE_HOME", ".cache")?;
-        let data = xdg_root("XDG_DATA_HOME", ".local/share")?;
         let filters = UserContentFilterStore::new(path_str(&cache.join("site-rules"))?);
         let shared = compile_filter(&filters, containers, None).await?;
         let mut named = HashMap::new();
         for entry in containers.entries() {
             let filter = compile_filter(&filters, containers, Some(&entry.id)).await?;
-            let network = self.network_for(&data, &cache, &entry.id)?;
+            let network = self.network_for(&entry.id).await?;
             named.insert(
                 entry.id.clone(),
                 Session::new(network, filter, self.shared.zoom.clone())?,
@@ -164,18 +176,22 @@ impl Sessions {
     }
 
     #[cfg(feature = "containers")]
-    fn network_for(
-        &self,
-        data: &Path,
-        cache: &Path,
-        id: &ContainerId,
-    ) -> Result<NetworkSession, String> {
+    async fn network_for(&mut self, id: &ContainerId) -> Result<NetworkSession, String> {
         if let Some(session) = self.named.get(id) {
             return Ok(session.network.clone());
         }
-        let network = open_persistent_session(data, cache, id)?;
+        let directories = SessionDirectories::new(&Path::new("containers").join(id))?;
+        let network = open_persistent_session(&directories, &mut self.session_cookies).await?;
         super::certificate_exceptions::restore(&network).map_err(|e| format!("{e:#}"))?;
         Ok(network)
+    }
+
+    /// Writes the last changes before the browser stops.
+    #[cfg(feature = "containers")]
+    pub async fn save_cookies(&self) {
+        for cookies in &self.session_cookies {
+            cookies.save().await;
+        }
     }
 
     pub fn find(&self, id: Option<&ContainerId>) -> Option<&Session> {
@@ -230,26 +246,48 @@ fn apply_proxy(session: &NetworkSession, entry: &Container) {
     session.set_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
 }
 
+/// Where a session keeps its cookies and site storage, and its cache.
 #[cfg(feature = "containers")]
-fn container_path(root: &Path, id: &str) -> PathBuf {
-    root.join("containers").join(id)
+struct SessionDirectories {
+    data: PathBuf,
+    cache: PathBuf,
 }
 
 #[cfg(feature = "containers")]
-fn open_persistent_session(data: &Path, cache: &Path, id: &str) -> Result<NetworkSession, String> {
-    let data = container_path(data, id).join("data");
-    let cache = container_path(cache, id);
-    for path in [&data, &cache] {
-        fs::create_dir_all(path).map_err(|error| format!("create {}: {error}", path.display()))?;
+impl SessionDirectories {
+    fn new(name: &Path) -> Result<Self, String> {
+        let directories = Self {
+            data: xdg_root("XDG_DATA_HOME", ".local/share")?
+                .join(name)
+                .join("data"),
+            cache: xdg_root("XDG_CACHE_HOME", ".cache")?.join(name),
+        };
+        for path in [&directories.data, &directories.cache] {
+            fs::create_dir_all(path)
+                .map_err(|error| format!("create {}: {error}", path.display()))?;
+        }
+        Ok(directories)
     }
-    let session = NetworkSession::new(Some(path_str(&data)?), Some(path_str(&cache)?));
-    let cookies = session
+}
+
+#[cfg(feature = "containers")]
+async fn open_persistent_session(
+    SessionDirectories { data, cache }: &SessionDirectories,
+    session_cookies: &mut Vec<Rc<SessionCookies>>,
+) -> Result<NetworkSession, String> {
+    let session = NetworkSession::new(Some(path_str(data)?), Some(path_str(cache)?));
+    let manager = session
         .cookie_manager()
-        .ok_or_else(|| format!("container {id}: no cookie manager"))?;
-    cookies.set_persistent_storage(
+        .ok_or_else(|| format!("no cookie manager for {}", data.display()))?;
+    manager.set_persistent_storage(
         path_str(&data.join("cookies.sqlite"))?,
         CookiePersistentStorage::Sqlite,
     );
+    // A file that cannot be read stays as it is, and the session works without it.
+    match SessionCookies::open(manager, data.join("session-cookies.json")).await {
+        Ok(cookies) => session_cookies.push(cookies),
+        Err(error) => log::error!("session cookies: {error:#}"),
+    }
     Ok(session)
 }
 

@@ -241,8 +241,8 @@ def check_symbol_subdomain_redirect(check):
 
 
 def restart_and_read(check):
-    check.go("Atlas", "EMPTY", tag="temporary-cleared")
-    check.requests.expect_one("temporary-cleared")
+    check.go("Atlas", "SHARED", tag="shared-restart")
+    check.requests.expect_one("shared-restart", cookie="identity=SHARED")
     check.go("Cedar", "ALPHA", assigned=True, tag="alpha-restart")
     check.requests.expect_one("alpha-restart", cookie="identity=ALPHA")
     check.go("Cedar", "ALPHA", tag="alpha-unassigned-restart")
