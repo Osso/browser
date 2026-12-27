@@ -13,6 +13,7 @@ import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 
 from background_tab_check import Signer, wait_for
 from seat import Seat, serve_fixtures
@@ -48,10 +49,13 @@ class Cli:
     def __init__(self, path: Path, signer: Signer):
         self.path = path
         self.signer = signer
+        # The signer uses one file for each message.
+        self.signing = Lock()
 
     def reply(self, command, tab, argument="", **extra):
         request = {"tab": tab, "command": command, "argument": argument, **extra}
-        request["capability"] = self.signer.token(request)
+        with self.signing:
+            request["capability"] = self.signer.token(request)
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(12)
             client.connect(str(self.path))

@@ -258,7 +258,7 @@ async fn check_clicks(view: &WebView, origin: &str) {
     );
 }
 
-/// The page logs the moves and presses of `#aim`, which moves or gets a cover on the first move.
+/// `#aim` moves away or gets a cover when the pointer starts to move.
 async fn check_hand(view: &WebView, origin: &str) {
     use SharedCommand::*;
     let setup = r#"
@@ -266,39 +266,55 @@ async fn check_hand(view: &WebView, origin: &str) {
             <button id=aim style="position:relative;width:120px;height:40px">Aim</button>
             <div id=cover hidden style="position:fixed;inset:0"></div>`;
         const aim = document.querySelector('#aim');
-        globalThis.hand = {moves: 0, clicks: [], first: null};
-        addEventListener('mousemove', () => { hand.moves++; hand.first?.(); hand.first = null; });
-        aim.addEventListener('mousedown', () => hand.down = performance.now());
-        aim.addEventListener('click', e => hand.clicks.push([e.offsetX, e.offsetY, performance.now() - hand.down]));
+        const seen = document.body.dataset;
+        const actions = {
+            shift: () => aim.style.left = '200px',
+            cover: () => document.querySelector('#cover').hidden = false,
+        };
+        let pressed = 0;
+        addEventListener('mousemove', () => {
+            seen.moves++;
+            actions[seen.action]?.();
+        });
+        aim.addEventListener('mousedown', () => pressed = performance.now());
+        aim.addEventListener('click', e => {
+            seen.click = JSON.stringify([e.offsetX, e.offsetY, performance.now() - pressed]);
+        });
         true
     "#;
     issue(view, origin, Eval(setup.into())).await.unwrap();
-    let click = || Click("#aim".into(), PointerStyle::Hand);
-    let start = |script: &str| {
-        Eval(format!(
-            "hand.moves = 0; hand.clicks = []; hand.first = () => {{ {script} }}; true"
-        ))
-    };
-    let read = || Eval("[hand.moves, hand.clicks]".into());
-    for script in ["", "aim.style.left = '200px'; aim.style.top = '60px'"] {
-        let script = script.replace("aim.", "document.querySelector('#aim').");
-        issue(view, origin, start(&script)).await.unwrap();
-        issue(view, origin, click()).await.unwrap();
-        let log = issue(view, origin, read()).await.unwrap();
-        let (moves, clicks): (usize, Vec<[f64; 3]>) = serde_json::from_str(&log).unwrap();
-        assert!(moves > 5, "{log}");
-        assert!(
-            matches!(clicks[..], [[x, y, held]] if (0.0..120.0).contains(&x)
-            && (0.0..40.0).contains(&y) && held > 40.0),
-            "{script}: {log}"
+    for action in ["none", "shift", "cover"] {
+        let start = format!(
+            "Object.assign(document.body.dataset, {{moves: 0, click: '[]', action: '{action}'}}); true"
         );
+        issue(view, origin, Eval(start)).await.unwrap();
+        let result = issue(view, origin, Click("#aim".into(), PointerStyle::Hand)).await;
+        let moves: usize = body_data(view, origin, "moves").await.parse().unwrap();
+        let click: Vec<f64> =
+            serde_json::from_str(&body_data(view, origin, "click").await).unwrap();
+        assert!(moves > 5, "{action}: {moves}");
+        if action == "cover" {
+            assert_eq!(result.unwrap_err(), "click timed out: obstructed");
+            assert!(click.is_empty(), "{click:?}");
+            continue;
+        }
+        result.unwrap();
+        let [x, y, held] = click[..] else {
+            panic!("{action}: {click:?}")
+        };
+        assert!(
+            (0.0..120.0).contains(&x) && (0.0..40.0).contains(&y),
+            "{click:?}"
+        );
+        assert!(held > 40.0, "{click:?}");
     }
-    let cover = "document.querySelector('#cover').hidden = false";
-    issue(view, origin, start(cover)).await.unwrap();
-    let error = issue(view, origin, click()).await.unwrap_err();
-    assert_eq!(error, "click timed out: obstructed");
-    let log = issue(view, origin, read()).await.unwrap();
-    assert!(log.ends_with(",[]]"), "{log}");
+}
+
+/// Reads one value that the page keeps in the `data-` attributes of its body.
+async fn body_data(view: &WebView, origin: &str, name: &str) -> String {
+    let script = format!("document.body.dataset.{name}");
+    let json = issue(view, origin, SharedCommand::Eval(script)).await;
+    serde_json::from_str(&json.unwrap()).unwrap()
 }
 
 async fn check_fields(view: &WebView, origin: &str) {
