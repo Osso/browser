@@ -38,7 +38,7 @@ fn log_sentry_session(tab: TabId, view: &WebView, resource: &WebResource) {
             return;
         };
         let host = url.split('/').nth(2).unwrap_or_default();
-        if host != "sentry.io" && host != "globalcomix.sentry.io" {
+        if host != "sentry.io" && !host.ends_with(".sentry.io") {
             return;
         }
         let session = view.upgrade().and_then(|view| view.network_session());
@@ -57,13 +57,16 @@ fn log_sentry_session(tab: TabId, view: &WebView, resource: &WebResource) {
             log::info!("tab {tab}: {time} {step} {url}: session {lengths:?}");
         });
     };
+    log_cookie("start", resource.uri());
     let log_finished = log_cookie.clone();
+    let log_failed = log_cookie.clone();
     resource.connect_local("sent-request", false, move |values| {
         let response = values[2].get::<Option<URIResponse>>().ok()?;
         log_cookie("sent", response.and_then(|response| response.uri()));
         None
     });
     resource.connect_finished(move |resource| log_finished("finished", resource.uri()));
+    resource.connect_failed(move |resource, _| log_failed("failed", resource.uri()));
 }
 
 fn unix_millis() -> u128 {
