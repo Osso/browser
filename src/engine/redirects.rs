@@ -22,7 +22,7 @@ fn log_redirects(tab: TabId, resource: &WebResource) {
         let from = response.uri().as_deref().and_then(public_url)?;
         let to = resource.uri().as_deref().and_then(public_url)?;
         let status = response.status_code();
-        log::debug!("tab {tab}: {status} from {from} to {to}");
+        log::info!("tab {tab}: {status} from {from} to {to}");
         None
     });
 }

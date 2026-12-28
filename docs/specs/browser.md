@@ -157,7 +157,7 @@ An `enpass_fill` request requires the current Browser `instance` in the signed o
 ### Shared-tab capabilities and request failures
 
 - [x] `capabilities` with `tab: 0` and an empty string `argument` returns a JSON array of command names encoded as text. Both builds list `attach`, `failed_requests`, `runtime_console`, `runtime_exceptions`, `select`, `check`, `uncheck`, `hover` and `scroll`. A listed command does not grant access to a tab, file or credential.
-- [ ] Log each redirect of the main document in an Agent tab at debug level: status, old and new address without query. A checked synthetic sign-in chain gave these lines; no automatic test reads them.
+- [ ] Log each redirect of the main document in an Agent tab: status, old and new address without query. A checked synthetic sign-in chain gave these lines; no automatic test reads them.
 - [ ] `failed_requests` with a tab ID and an empty string `argument` returns a JSON array encoded as text. For that tab's current navigation, keep up to 256 completed HTTP(S) resource failures: HTTP status 400 or higher, or a network or TLS failure. Cancellation alone is not a failure. Start an empty list on navigation and ignore late callbacks from earlier navigations. The error page of a failed load is not a new navigation, so the list keeps the failed page. This is not a persistent network log.
 - [x] While a tab shows the error page of a failed load, page commands other than a viewport screenshot return `page did not load: ` and the reason from WebKit (`fixture.rs`: `a_failed_load_reports_its_failure`). A load that the user stopped or that became a download keeps the old page and has no such error.
 - [ ] In an Agent tab, download a response that WebKit cannot display, also without an attachment header.
