@@ -41,6 +41,7 @@ pub(crate) mod osso;
 mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
+mod redirects;
 pub use find::{Find, MAX_COUNTED};
 pub use page_context_menu::PageContextMenuRow;
 mod print;
@@ -2818,6 +2819,7 @@ impl OpenHooks {
         let cli_driven = agent && !self.ephemeral();
         if cli_driven {
             shared_view::install_runtime(&web_view);
+            redirects::log(tab, &web_view);
         }
         let reports_downloads = !agent && !self.automation;
         let reporter = reports_downloads.then(|| downloads::Reporter {
