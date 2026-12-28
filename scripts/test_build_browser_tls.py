@@ -1,5 +1,10 @@
+import tarfile
 import unittest
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO, StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -63,3 +68,38 @@ class ArchiveRetryTest(unittest.TestCase):
         caught.exception.close()
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(requests, ["/archive"])
+
+
+class ReuseTest(unittest.TestCase):
+    def test_a_module_is_built_again_only_after_a_change_of_its_inputs(self):
+        target = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(redirect_stdout(StringIO()))
+        module = target / "browser-tls" / tls.MODULE.name
+        builds = []
+
+        def run(command, **_):
+            if command[0] == "ninja":
+                builds.append(command)
+                built = Path(command[2]) / tls.MODULE
+                built.parent.mkdir(parents=True)
+                built.write_bytes(b"module")
+
+        self.enterContext(patch.object(tls, "cached_archive", return_value=empty_archive()))
+        self.enterContext(patch.object(tls.subprocess, "run", side_effect=run))
+        with patch.object(tls, "build_inputs", return_value="first"):
+            tls.build(target)
+            tls.build(target)
+            self.assertEqual(len(builds), 1)
+            module.unlink()
+            tls.build(target)
+            self.assertEqual(len(builds), 2)
+        with patch.object(tls, "build_inputs", return_value="second"):
+            tls.build(target)
+        self.assertEqual(len(builds), 3)
+        self.assertEqual(module.read_bytes(), b"module")
+
+
+def empty_archive():
+    data = BytesIO()
+    tarfile.open(fileobj=data, mode="w:xz").close()
+    return data.getvalue()

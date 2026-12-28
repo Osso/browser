@@ -100,9 +100,26 @@ def cached_archive(cache):
     return data
 
 
+def build_inputs():
+    """All that decides what the module contains: source, patch, options, libraries and compiler."""
+    digest = hashlib.sha256()
+    for path in (Path(__file__).resolve(), PATCH):
+        digest.update(path.read_bytes())
+    for command in (['pkg-config', '--modversion', 'gnutls', 'gio-2.0'], ['cc', '--version']):
+        digest.update(subprocess.check_output(command))
+    return digest.hexdigest()
+
+
 def build(target):
     output = target.resolve() / 'browser-tls'
     output.mkdir(parents=True, exist_ok=True)
+    module = output / MODULE.name
+    record = output / 'inputs'
+    inputs = build_inputs()
+    if module.exists() and record.exists() and record.read_text() == inputs:
+        print(f'Unchanged {module}')
+        return
+    record.unlink(missing_ok=True)
     data = cached_archive(output / 'cache')
     with tempfile.TemporaryDirectory(prefix='.build-', dir=output) as temp:
         work = Path(temp)
@@ -119,8 +136,9 @@ def build(target):
             '-Dtests=false', '-Dinstalled_tests=false',
         ], check=True)
         subprocess.run(['ninja', '-C', str(build_dir), str(MODULE)], check=True)
-        os.replace(build_dir / MODULE, output / MODULE.name)
-    print(f'Published {output / MODULE.name}')
+        os.replace(build_dir / MODULE, module)
+    record.write_text(inputs)
+    print(f'Published {module}')
 
 
 def main():

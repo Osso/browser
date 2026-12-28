@@ -272,6 +272,31 @@ class DeployTest(unittest.TestCase):
                     job_line(reply),
                 )
 
+    def test_deploy_stages_activates_and_verifies_until_the_first_failure(self):
+        steps = [
+            job_call("agent", "stage", DIGEST),
+            job_call("agent", "activate", DIGEST),
+            job_call("agent", "status"),
+        ]
+        self.make_release("agent")
+        for failed in (None, 0, 1):
+            with self.subTest(failed=failed):
+                self.processes.reset_mock()
+                self.processes.output.side_effect = [MANIFEST, f"{DIGEST}\n".encode()]
+                self.processes.run.side_effect = [
+                    job_process(step, job_reply("job"), returncode=int(number == failed))
+                    for number, step in enumerate(steps)
+                ]
+                if failed is None:
+                    self.main(["deploy", "agent"])
+                else:
+                    with self.assertRaises(SystemExit):
+                        self.main(["deploy", "agent"])
+                expected = steps if failed is None else steps[: failed + 1]
+                self.assertEqual(self.processes.run.mock_calls, [
+                    call(*step.args, **step.kwargs) for step in expected
+                ])
+
     def test_stage_requires_a_release_for_current_head(self):
         self.make_release("agent", "cd" * 20)
         with self.assertRaises(SystemExit):

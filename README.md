@@ -10,6 +10,7 @@ Use [Release Manager](docs/specs/browser.md#rm-deployment) for both targets: `de
 | --- | --- |
 | `./deploy.sh build <variant>` | From a clean checkout, use locked dependencies and create a clean `target/rm/browser-<variant>-<full HEAD>` directory. |
 | `./deploy.sh stage <variant>` | Use the manifest from the `HEAD` tree. Publish the build and stage its digest in RM without activating it. |
+| `./deploy.sh deploy <variant>` | Stage the build, activate it and verify the result with RM status. Stop at the first failure. |
 | `./deploy.sh activate <variant> DIGEST` | Activate the staged digest and automatically verify the result with RM status. |
 | `./deploy.sh rollback <variant> DIGEST` | Roll back to the specified digest and automatically verify the result with RM status. |
 | `./deploy.sh status <variant>` | Show RM status without changing the release. |

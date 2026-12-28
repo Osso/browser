@@ -36,7 +36,7 @@ DESKTOP = {
 # The stripped program of osso-engine commit 6b4874e, built on its own server.
 OSSO_ENGINE = "target/osso-engine"
 OSSO_ENGINE_SHA256 = "523c82883f08ea3de5fae88e1a341ba435bd08c5b067ef41bacdd533890b85a8"
-USAGE = "Usage: deploy.sh build|stage|status desktop|agent OR deploy.sh activate|rollback desktop|agent sha256:DIGEST"
+USAGE = "Usage: deploy.sh build|stage|deploy|status desktop|agent OR deploy.sh activate|rollback desktop|agent sha256:DIGEST"
 
 
 def require(condition, message):
@@ -175,31 +175,40 @@ def stage(variant, tree, revision, files):
     require(published.decode().strip() == digest, "Published digest mismatch")
     print("published", digest, flush=True)
     job(variant, "stage", digest)
+    return digest
+
+
+def select(variant, action, digest):
+    job(variant, action, digest)
+    status = job(variant, "status")
+    require(
+        status["requested"] == status["installed"] == status["running"] == digest
+        and status["health"] == "healthy"
+        and status["diagnostic"] is None,
+        "Requested release is not installed, running and healthy",
+    )
 
 
 def main(args):
     require(len(args) >= 2 and args[1] in HOSTS, USAGE)
     action, variant, *rest = args
-    if action in ("build", "stage") and not rest:
+    if action in ("build", "stage", "deploy") and not rest:
         revision = clean_revision()
         print("revision", revision, flush=True)
         tree = ROOT / "target/rm" / f"browser-{variant}-{revision}"
         files = DESKTOP if variant == "desktop" else COMMON
-        operation = build if action == "build" else stage
-        operation(variant, tree, revision, files)
+        if action == "build":
+            build(variant, tree, revision, files)
+            return
+        digest = stage(variant, tree, revision, files)
+        if action == "deploy":
+            select(variant, "activate", digest)
     elif action == "status" and not rest:
         job(variant, action)
     elif action in ("activate", "rollback") and len(rest) == 1:
         digest = rest[0]
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), USAGE)
-        job(variant, action, digest)
-        status = job(variant, "status")
-        require(
-            status["requested"] == status["installed"] == status["running"] == digest
-            and status["health"] == "healthy"
-            and status["diagnostic"] is None,
-            "Requested release is not installed, running and healthy",
-        )
+        select(variant, action, digest)
     else:
         raise SystemExit(USAGE)
 
