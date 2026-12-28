@@ -29,6 +29,11 @@ impl Default for WindowLayout {
 }
 
 impl WindowLayout {
+    /// The width and height in logical pixels, and the scale.
+    pub(super) fn page_size(&self) -> (i32, i32, f64) {
+        (self.width, self.height, self.scale)
+    }
+
     pub(super) fn resize_view(&self, view: &wpe_platform::View) {
         if let Some(toplevel) = view.toplevel() {
             toplevel.scale_changed(self.scale);
@@ -127,14 +132,17 @@ impl EngineState {
         for tab in self.tabs.values().filter(|tab| tab.window == Some(window)) {
             layout.resize_view(&tab.view);
         }
+        self.resize_osso(window);
     }
 
     pub(super) fn activate(&mut self, window: WindowId, tab: TabId) {
-        if !self
-            .tabs
-            .get(&tab)
-            .is_some_and(|tab| tab.window == Some(window))
-        {
+        let is_osso = self.has_osso(tab);
+        let owner = if is_osso {
+            self.unloaded.get(&tab).map(|saved| saved.window)
+        } else {
+            self.tabs.get(&tab).and_then(|tab| tab.window)
+        };
+        if owner != Some(window) {
             return;
         }
         let layout = self.windows.entry(window).or_default();
@@ -142,7 +150,9 @@ impl EngineState {
         if let Some(previous) = previous.filter(|id| *id != tab) {
             self.unmap_tab(previous);
         }
-        self.with_tab(tab, |tab| tab.view.map());
+        if !is_osso {
+            self.with_tab(tab, |tab| tab.view.map());
+        }
     }
 
     pub(super) fn is_active_tab(&self, tab: TabId) -> bool {
@@ -226,8 +236,10 @@ impl EngineState {
             .unloaded
             .get_mut(&tab)
             .expect("move validated unloaded tab");
-        saved.window = window;
+        let source = std::mem::replace(&mut saved.window, window);
         saved.surface = surface;
+        self.clear_active_tab(Some(source), tab);
+        self.retarget_osso(tab, window, surface);
     }
 
     fn retarget_tab(

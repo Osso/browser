@@ -19,6 +19,8 @@ pub(super) enum ViewLifecycle {
     #[default]
     Live,
     Unloaded,
+    /// The experimental Osso engine shows the page.
+    Osso,
 }
 
 impl TabState {

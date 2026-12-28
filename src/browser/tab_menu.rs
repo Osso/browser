@@ -159,6 +159,9 @@ pub(super) enum Action {
     SortTree(SortKey, bool),
     Pin(bool),
     KeepLoaded(bool),
+    ReopenWithEngine {
+        osso: bool,
+    },
     Duplicate,
     Unload,
     #[cfg(feature = "panels")]
@@ -399,6 +402,9 @@ impl Browser {
             "keep_loaded",
             Row::action(label, Action::KeepLoaded(!all_kept)),
         ));
+        if let Some(osso) = self.offered_engine(ids) {
+            rows.push(("reopen_engine", reopen_engine_row(osso)));
+        }
         rows.extend(self.optional_tab_rows(ids, pinned));
         rows
     }
@@ -691,6 +697,14 @@ fn tab_tools(can_undo: bool, muted: bool) -> Vec<NamedTool> {
             },
         ),
     ]
+}
+
+fn reopen_engine_row(osso: bool) -> Row {
+    let engine = if osso { "Osso engine" } else { "WebKit" };
+    Row::action(
+        format!("Reopen with {engine}"),
+        Action::ReopenWithEngine { osso },
+    )
 }
 
 fn tab_operations(

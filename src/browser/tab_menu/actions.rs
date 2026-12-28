@@ -141,6 +141,7 @@ impl Browser {
                 self.refresh_idle_sleep_tabs(ids.iter().copied(), cx);
                 self.fill_empty_panels(window, cx);
             }
+            Action::ReopenWithEngine { osso } => self.reopen_with_engine(ids, osso, window, cx),
             Action::KeepLoaded(enabled) => self.set_keep_loaded(ids, enabled, window, cx),
             Action::Duplicate => self.duplicate_tabs(ids, window, cx),
             Action::Unload => self.unload_tabs(ids, window, cx),

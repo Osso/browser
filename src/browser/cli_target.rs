@@ -185,6 +185,9 @@ impl Browser {
             command if self.is_page_stopped(id) && reads_page(&command) => {
                 let _ = reply.send(Err("page crashed".into()));
             }
+            command if tab.is_osso() && reads_page(&command) => {
+                let _ = reply.send(Err("the tab uses the Osso engine".into()));
+            }
             command => {
                 match &command {
                     SharedCommand::Dialog(_) if tab.cli_owner.is_none() => {

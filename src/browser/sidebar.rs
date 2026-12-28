@@ -705,7 +705,9 @@ impl Browser {
         let badge = self.tab_badge(id).map(|badge| badge_mark(badge, pinned));
         let pending = tab.is_some_and(|tab| !tab.loading) && self.tab_reload.is_pending(id);
         let pending = pending.then(|| pending_mark(&self.sidebar_appearance, pinned));
-        unread.into_iter().chain(badge).chain(pending)
+        let osso = tab.is_some_and(TabState::is_osso);
+        let osso = osso.then(|| osso_mark(&self.sidebar_appearance, pinned));
+        unread.into_iter().chain(badge).chain(pending).chain(osso)
     }
 
     fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {
@@ -931,11 +933,27 @@ fn render_folded_count(branch_len: usize) -> Div {
 }
 
 fn pending_mark(appearance: &SidebarAppearance, pinned: bool) -> Div {
-    const SIZE: f32 = 6.;
+    favicon_corner_mark(6., appearance, pinned).bg(appearance.frame_fg())
+}
+
+/// Shows that the experimental Osso engine draws the page.
+fn osso_mark(appearance: &SidebarAppearance, pinned: bool) -> Div {
+    const SIZE: f32 = 10.;
+    favicon_corner_mark(SIZE, appearance, pinned)
+        .bg(gpui_kit::rgb(0xc2410c))
+        .text_color(gpui_kit::rgb(0xffffff))
+        .text_size(scaled_px(8.))
+        .line_height(scaled_px(SIZE))
+        .text_center()
+        .child("O")
+}
+
+/// A round mark on the lower right corner of the favicon.
+fn favicon_corner_mark(size: f32, appearance: &SidebarAppearance, pinned: bool) -> Div {
     let offset = if pinned {
-        (style::PINNED_SIZE + style::PINNED_FAVICON) / 2. - SIZE + 1.
+        (style::PINNED_SIZE + style::PINNED_FAVICON) / 2. - size + 1.
     } else {
-        style::TAB_PADDING + style::FAV_MARGIN + style::FAVICON - SIZE + 1.
+        style::TAB_PADDING + style::FAV_MARGIN + style::FAVICON - size + 1.
     };
     let top = offset
         + if pinned {
@@ -947,9 +965,8 @@ fn pending_mark(appearance: &SidebarAppearance, pinned: bool) -> Div {
         .absolute()
         .left(scaled_px(offset))
         .top(scaled_px(top))
-        .size(scaled_px(SIZE))
+        .size(scaled_px(size))
         .rounded_full()
-        .bg(appearance.frame_fg())
 }
 
 fn tab_audio_icon(tab: &TabState) -> &'static [u8] {

@@ -7,10 +7,10 @@ use gpui_kit::{
 };
 
 /// `WPEModifiers` bits.
-const MOD_CONTROL: u32 = 1;
-const MOD_SHIFT: u32 = 2;
-const MOD_ALT: u32 = 4;
-const MOD_META: u32 = 8;
+pub(crate) const MOD_CONTROL: u32 = 1;
+pub(crate) const MOD_SHIFT: u32 = 2;
+pub(crate) const MOD_ALT: u32 = 4;
+pub(crate) const MOD_META: u32 = 8;
 const MOD_BUTTON1: u32 = 1 << 8;
 const MOD_BUTTON2: u32 = 1 << 9;
 const MOD_BUTTON3: u32 = 1 << 10;

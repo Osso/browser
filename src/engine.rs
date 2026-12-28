@@ -37,6 +37,7 @@ mod find;
 mod host_root;
 mod inline_favicon;
 pub(crate) mod media_permission;
+pub(crate) mod osso;
 mod page_context_menu;
 #[cfg(test)]
 mod passkey_reply_fixture;
@@ -210,6 +211,11 @@ pub enum Command {
         reply: UnboundedSender<(TabId, Vec<u8>)>,
     },
     Load {
+        tab: TabId,
+        url: String,
+    },
+    /// Shows the address with the experimental Osso engine until `Wake`.
+    OpenOsso {
         tab: TabId,
         url: String,
     },
@@ -1832,6 +1838,7 @@ struct EngineState {
     view_inputs: UnboundedSender<EngineInput>,
     tabs: HashMap<TabId, EngineTab>,
     unloaded: HashMap<TabId, UnloadedTab>,
+    osso: osso::OssoTabs,
     windows: HashMap<WindowId, WindowLayout>,
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
@@ -2017,6 +2024,7 @@ impl EngineState {
             view_inputs,
             tabs: HashMap::new(),
             unloaded: HashMap::new(),
+            osso: osso::OssoTabs::default(),
             windows: HashMap::new(),
             events,
             tab_ids,
@@ -2039,6 +2047,7 @@ impl EngineState {
     }
 
     fn surface_shown(&self, surface: WaylandObject, visible: bool) {
+        self.show_osso_surface(surface, visible);
         let shown = self.presenter.borrow_mut().set_shown(surface, visible);
         match shown {
             Ok(Some(notify)) => notify.send(),
@@ -2077,7 +2086,11 @@ impl EngineState {
             self.paste_clipboard = None;
             self.copy_clipboard = None;
         }
+        let Some(command) = self.handle_osso(command) else {
+            return;
+        };
         match command {
+            Command::OpenOsso { tab, url } => self.open_osso(tab, &url),
             Command::Open {
                 window,
                 tab,
@@ -2261,6 +2274,7 @@ impl EngineState {
             | Command::Attach { .. }
             | Command::Close(_)
             | Command::Unload(_)
+            | Command::OpenOsso { .. }
             | Command::SleepIdleTabs { .. }
             | Command::Wake { .. }
             | Command::OpenPrivateWindow(_)
@@ -2619,6 +2633,7 @@ impl EngineState {
     }
 
     fn close(&mut self, tab: TabId) {
+        self.close_osso(tab);
         self.unloaded.remove(&tab);
         if let Some(engine_tab) = self.tabs.remove(&tab) {
             self.clear_active_tab(engine_tab.window, tab);
@@ -2633,6 +2648,7 @@ impl EngineState {
 
     /// Stops presenting every tab before the thread exits.
     fn close_all(&mut self) {
+        self.close_all_osso();
         let mut tabs: Vec<TabId> = self.tabs.keys().copied().collect();
         tabs.extend(self.pending.borrow().keys().copied());
         for tab in tabs {

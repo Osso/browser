@@ -244,6 +244,14 @@ impl Presenter {
         Ok(None)
     }
 
+    pub fn is_shown(&self, surface: WaylandObject) -> bool {
+        self.shown.contains(&surface.0)
+    }
+
+    pub fn connection(&self) -> Connection {
+        self.connection.clone()
+    }
+
     /// Registers a page-created view before the UI has made its surface.
     pub fn add_pending(&mut self, view: &wpe_platform::View) -> Result<(), String> {
         let key = view_key(view);

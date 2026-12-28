@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use super::{Action, Browser, Menu, Row, Target};
-use crate::engine::{Command, PageContextMenuRow, TabId};
+use super::{Action, Browser, Menu, Row, Target, reopen_engine_row};
+use crate::engine::{Command, PageContextMenuRow, TabId, osso};
 use gpui_kit::*;
 
 #[derive(Clone)]
@@ -15,9 +15,13 @@ pub(in crate::browser) struct PageTarget {
 
 impl PageTarget {
     pub(super) fn menu(&self) -> Menu {
+        let mut rows: Vec<_> = self.rows.iter().map(page_row).collect();
+        if osso::is_available() {
+            rows.extend([Row::Separator, reopen_engine_row(true)]);
+        }
         Menu {
             tools: vec![],
-            rows: self.rows.iter().map(page_row).collect(),
+            rows,
         }
     }
 }
@@ -90,6 +94,15 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Action::ReopenWithEngine { osso } = action {
+            let PageTarget {
+                tab, invocation, ..
+            } = target;
+            self.engine
+                .send(Command::DismissPageContextMenu { tab, invocation });
+            self.reopen_with_engine(&[tab], osso, window, cx);
+            return;
+        }
         let Action::PageItem { id, paste } = action else {
             return;
         };

@@ -112,7 +112,11 @@ impl EngineState {
             .tabs
             .get(&from)
             .and_then(|tab| tab.web_view.session_state())
-            .or_else(|| self.unloaded.get(&from)?.session.clone())
+            .or_else(|| {
+                let saved = self.unloaded.get(&from)?;
+                let has_moved = self.has_osso(from) && saved.url.as_deref() != Some(url);
+                saved.session.clone().filter(|_| !has_moved)
+            })
             .or_else(|| decode_history(from, saved_history));
         if let Some(target) = self.tabs.get(&to) {
             restore_document(&target.web_view, state, url);
@@ -124,6 +128,11 @@ impl EngineState {
             report_failure(&self.events, format!("cannot unload active tab {tab}"));
             return false;
         }
+        self.retire_view(tab)
+    }
+
+    /// Ends the WebKit view of a tab and keeps its session for `wake`.
+    pub(super) fn retire_view(&mut self, tab: TabId) -> bool {
         let Some(engine_tab) = self.tabs.remove(&tab) else {
             return false;
         };
@@ -160,6 +169,7 @@ impl EngineState {
         muted: bool,
         restored: Option<RestoredView>,
     ) {
+        let was_osso = self.close_osso(tab);
         let saved = match restored {
             Some(view) => UnloadedTab {
                 window: view.window,
@@ -193,7 +203,12 @@ impl EngineState {
             opened.session_storage.restore(tab, &web_view, json);
         }
         if let Some(url) = url {
+            // An Osso engine can have left the page that WebKit showed last.
+            let has_moved = was_osso && saved.url.as_deref() != Some(url);
             restore_document(&web_view, saved.session, url);
+            if has_moved {
+                web_view.load_uri(url);
+            }
         }
     }
 }

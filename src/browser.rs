@@ -66,6 +66,7 @@ pub(crate) mod style;
 mod tab_adornments;
 mod tab_close;
 mod tab_drag;
+mod tab_engine;
 mod tab_group;
 mod tab_idle_sleep;
 mod tab_lifecycle;
