@@ -629,7 +629,8 @@ not mark this request as same-site, so libsoup sent no cookies with it. A site t
 session in a cookie can answer with a new, empty session, which replaces the sign-in. Sentry did
 this, and each sign-in ended after about a second.
 [service-worker-update-cookies.patch](../../../prototypes/wpe-webgpu/service-worker-update-cookies.patch)
-marks the request. Remove it with an engine that does the same.
+marks the request. Remove it with an engine that does the same. The Agent package has no engine
+files and uses the one of the system, so it still has this fault.
 [The check](../../../scripts/service_worker_cookie_check.py) reads the cookies of each such request.
 
 ## Accessibility bridge and closed pages
