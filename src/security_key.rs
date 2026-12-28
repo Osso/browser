@@ -58,7 +58,7 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 pub struct Chooser {
     pub origin: String,
     pub create: bool,
-    /// The provider and the window the user chose it in, or no window if the user did not choose.
+    /// The provider and the window the user chose it in, or no window for an Agent tab.
     pub reply: oneshot::Sender<(Provider, Option<BrowserWindow>)>,
 }
 

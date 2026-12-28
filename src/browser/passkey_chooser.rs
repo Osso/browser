@@ -35,9 +35,8 @@ impl Browser {
             }
             return;
         };
-        // An agent works in a tab that the user does not see. Enpass asks the user itself then.
-        let is_seen = tab == self.active && window.is_window_active();
-        if self.is_agent_tab(tab) && !is_seen {
+        // An agent cannot answer the chooser, and the user does not have to.
+        if self.is_agent_tab(tab) {
             let _ = request.reply.send((Provider::Enpass, None));
             return;
         }

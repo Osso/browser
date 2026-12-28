@@ -754,33 +754,31 @@ enum EnpassPasskey<'a> {
         code: &'static str,
         request: PlacedRequest<'a>,
     },
-    /// Enpass asks the user before it signs or saves.
     #[serde(untagged)]
-    Unapproved(&'a Request),
+    Create(&'a Request),
 }
 
 #[derive(Serialize)]
 struct PlacedRequest<'a> {
     #[serde(flatten)]
     request: &'a Request,
-    browser_window: &'a BrowserWindow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_window: Option<&'a BrowserWindow>,
 }
 
-/// `chosen_in` is the window in which the user chose Enpass. This choice permits a paired Browser
-/// to sign in without another question.
 fn enpass_passkey<'a>(
     request: &'a Request,
-    chosen_in: Option<&'a BrowserWindow>,
+    browser_window: Option<&'a BrowserWindow>,
 ) -> EnpassPasskey<'a> {
-    match (&request.ceremony, chosen_in) {
-        (Ceremony::Get { .. }, Some(browser_window)) => EnpassPasskey::PickerGet {
+    match request.ceremony {
+        Ceremony::Get { .. } => EnpassPasskey::PickerGet {
             code: picker_code(),
             request: PlacedRequest {
                 request,
                 browser_window,
             },
         },
-        _ => EnpassPasskey::Unapproved(request),
+        Ceremony::Create(_) => EnpassPasskey::Create(request),
     }
 }
 
@@ -788,9 +786,9 @@ fn enpass_passkey<'a>(
 /// request (including an outstanding approval prompt).
 pub async fn request_passkey(
     passkey: &Request,
-    chosen_in: Option<&BrowserWindow>,
+    browser_window: Option<&BrowserWindow>,
 ) -> Result<Reply> {
-    request(&enpass_passkey(passkey, chosen_in))
+    request(&enpass_passkey(passkey, browser_window))
         .await?
         .context("Enpass is not running")
 }
@@ -1195,8 +1193,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(enpass_passkey(&request, None)).unwrap(),
-            expected,
-            "Enpass asks the user when no choice was made in Browser"
+            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":expected.clone()})
         );
         let window = BrowserWindow {
             title: "Atlas — Browser".into(),

@@ -18,7 +18,6 @@ from enpass_check import (
     focus,
     prepare_vault,
     relying_party,
-    require_verified,
     rp_ids,
     text_positions,
     wait_prompt,
@@ -167,23 +166,31 @@ def check_behind_notice(cli):
     print("PASS fields behind a cookie notice and below the window")
 
 
+def wait_verified(cli, log, count):
+    deadline = time.monotonic() + 10
+    while len(rp_ids(log, "VERIFIED")) < count:
+        assert time.monotonic() < deadline, f"not verified: {log.read_text()}"
+        time.sleep(0.1)
+    assert "VERIFIED" in cli.call("get", "text", "body")
+
+
 def check_passkey(seat, cli, url, log):
-    """The user works in another tab, and approves the sign-in of the agent only in Enpass."""
+    """The user works in another tab. Only the first request, which pairs, needs the user."""
     cli.call("open", url)
     cli.call("wait", "--ready", "#sign-in")
     cli.call("click", "#sign-in")
-    prompt = wait_prompt(seat, "agent-passkey", url, "PASSKEY SIGN-IN", app_id=PASSKEY_APP)
-    require_verified(log, [])
-    # OCR reads the black label of "Deny", not the white one of "Approve" above it.
+    prompt = wait_prompt(seat, "agent-pair", url, "PAIR BROWSER", app_id=PASSKEY_APP)
+    # OCR reads the black label of "Deny", not the white one of the button above it.
     ((x, y),) = text_positions(prompt, "Deny", PROMPT_REGION)
-    seat.click(x, y - 53)
-    deadline = time.monotonic() + 10
-    while "VERIFIED" not in (text := cli.call("get", "text", "body")):
-        assert time.monotonic() < deadline, f"passkey not verified: {text}"
-        time.sleep(0.2)
-    assert len(rp_ids(log, "VERIFIED")) == 1, log.read_text()
-    assert not windows_of(seat, PASSKEY_APP), "the dialog of Enpass stayed open"
-    print("PASS passkey in a background tab: approved in Enpass, then verified")
+    seat.click(x, y - 51)
+    wait_verified(cli, log, 1)
+
+    cli.call("open", url)
+    cli.call("wait", "--ready", "#sign-in")
+    cli.call("click", "#sign-in")
+    wait_verified(cli, log, 2)
+    assert not windows_of(seat, PASSKEY_APP), "Enpass asked again"
+    print("PASS passkey in a background tab: a paired Browser signs in without a dialog")
 
 
 def check_fills(seat, cli, enpass):
