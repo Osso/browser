@@ -1294,9 +1294,10 @@ fn passkey_subject(page: &enpass::PageRequest) -> String {
         "without"
     };
     format!(
-        "{:?} (RP ID {:?}, {app_id} AppID)",
+        "{:?} (RP ID {:?}, {app_id} AppID, user verification {:?})",
         page.document_origin,
-        page.rp_id.as_deref().unwrap_or_default()
+        page.rp_id.as_deref().unwrap_or_default(),
+        page.user_verification
     )
 }
 
