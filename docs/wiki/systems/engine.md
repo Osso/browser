@@ -162,6 +162,24 @@ as `window.close()`, which would request closure of the replacement tab with
 the same ID. The same retirement path serves explicit closes and failed
 pending-view attachment.
 
+## Osso engine tabs
+
+`Command::OpenOsso` retires the WebKit view like an unload and starts one
+`osso-engine embed` process for the tab. The program is beside the Browser
+binary; without it the menus do not offer the action. `deploy.sh` ships one
+recorded build, checked by SHA-256.
+
+The two sides exchange JSON lines and file descriptors over a socket. The
+engine paints on the processor into shared memory, and `osso/screen.rs`
+attaches those pictures to the tab's `wl_surface`. Sizes are checked first,
+because a wrong one is a protocol error that ends the connection of all
+windows. The engine confines its own page and network processes and keeps the
+storage in memory. The protocol is in `docs/specs/embedded.md` of osso-engine.
+
+The tab also stays in the list of unloaded tabs, so waking it returns to
+WebKit with its old history. If the Osso engine went to another address, WebKit
+loads that address after it restores the history.
+
 ## Shared browser
 
 An ordinary launch listens on `$XDG_RUNTIME_DIR/browser/shared-tab.sock`. `src/browser_app/cli_targets.rs` enumerates tabs in the window model rather than enumerating only loaded WebViews. A page command resolves its target ID in that model. `src/browser/cli_target.rs` can wake an unloaded tab without activating it. The engine sends the operation to that tab’s WebView; it does not send input to the system compositor. See the [browser spec](../../specs/browser.md#shared-browser) for CLI selection and verification.

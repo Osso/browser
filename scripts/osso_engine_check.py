@@ -17,9 +17,9 @@ from tab_menu_check import DocumentServer
 ROOT = Path(__file__).resolve().parent.parent
 OSSO = "Reopen with Osso engine"
 WEBKIT = "Reopen with WebKit"
-# OCR reads the text of the button only without its border.
+# OCR reads the text of the button only in a row of its own.
 POKE_BUTTON = (340, 255)
-POKE_TEXT = (249, 240, 200, 30)
+POKE_TEXT = (206, 225, 600, 60)
 
 
 class PatientProbe(SessionProbe):

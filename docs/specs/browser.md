@@ -593,6 +593,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with bare, HTML, and Markdown links, including non-HTTP schemes. Omit empty headings and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
 - [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
+- [x] **Reopen with Osso engine**, in the tab menu and the page menu of an HTTP(S) tab, loads the address in the experimental [Osso engine](../wiki/systems/engine.md#osso-engine-tabs). The tab gets an orange **O**, and empty storage that is separate from WebKit and ends with the tab. Address, title, back and forward work. **Reopen with WebKit** returns the tab to its WebKit storage and history. WebKit stays the default (`osso_engine_check.py`).
+- [x] When the Osso engine stops, only its tab stops. Reload starts it again (`osso_engine_check.py`: `survive_a_crash`).
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
 - [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
 - [ ] Duplicate retains the copied branch's folded state.
@@ -826,6 +828,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/engine/windows.rs` — window-scoped views, viewport sizing and previews
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
 - `src/session.rs`, `src/session/database.rs`, `src/browser_app/session_store.rs`, `src/browser/previous_session.rs` — SQLite session database, legacy JSON import, favicon cache, debounced saves, and startup restoration
+- `src/engine/osso.rs`, `src/engine/osso/`, `src/browser/tab_engine.rs` — tabs of the experimental Osso engine: process, input, pictures, and the menu action
 - `src/engine/session_history.rs` — WebKit back/forward state capture and decoding
 - `src/tabs/session_nodes.rs` — ordered tree restoration
 - `src/browser/sidebar/tab_rows.rs` — virtual tab rows, including tab search results
@@ -939,6 +942,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
 - `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.
+- `scripts/osso_engine_check.py` — a tab in the Osso engine: menus, separate storage, click, history, tab switch, return to WebKit and a crash. `osso-engine` must be beside the Browser binary
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
 - `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 
@@ -961,6 +965,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] A rejected-certificate HTTPS load sometimes ends as WebKit's "Operation was cancelled" page instead of the browser TLS error page. Site information then shows "Connection information is unavailable" and no trust action; reloading shows the TLS error page. Observed in 1 of 6 `site_connection_check.py --trust-rotation-only` runs on 2026-12-08; WebKit did not emit `load-failed-with-tls-errors` for that load. Cause unconfirmed (suspected race with WebKit's navigation preconnect, which the GLib API cannot disable). The browser does not retry; the check fails when it occurs.
+- [ ] An Osso engine tab has no page menu, hand cursor, text selection, clipboard, new windows, own favicon, stop, ad blocking, saved logins or Enpass. Page commands of `browser-cli` refuse it. Its hidden pages keep running. After a restart of Browser the tab opens in WebKit.
 
 ## Out of scope
 

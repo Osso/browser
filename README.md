@@ -14,4 +14,4 @@ Use [Release Manager](docs/specs/browser.md#rm-deployment) for both targets: `de
 | `./deploy.sh rollback <variant> DIGEST` | Roll back to the specified digest and automatically verify the result with RM status. |
 | `./deploy.sh status <variant>` | Show RM status without changing the release. |
 
-Use `desktop` for the ten-file bundle, which includes the [Halcyon image files](prototypes/wpe-webgpu/README.md#build-the-halcyon-image-for-rm), or `agent` for the three-file bundle. Use the published digest, not the commit ID, as `DIGEST`.
+Before a build, put the osso-engine program that `deploy.sh` records at `target/osso-engine`. Use `desktop` for the thirteen-file bundle, which includes the [Halcyon image files](prototypes/wpe-webgpu/README.md#build-the-halcyon-image-for-rm), or `agent` for the four-file bundle. Use the published digest, not the commit ID, as `DIGEST`.
