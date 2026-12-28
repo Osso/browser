@@ -33,25 +33,19 @@ class Input {
     multiple = false,
     disabled = false,
     form = null,
-    display,
-    visibility,
-    opacity,
-    rect,
+    rect = { width: 10, height: 10 },
   } = {}) {
     Object.assign(this, {
       type,
       multiple,
       disabled,
       form,
-      display,
-      visibility,
-      opacity,
+      rect,
     });
     this.isConnected = true;
     this.files = null;
     this.events = [];
     this.ownerDocument = null;
-    this.rect = rect ?? { width: 10, height: 10 };
   }
   matches(selector) {
     return selector === ":disabled" && this.disabled;
@@ -98,10 +92,10 @@ function page({
     URL,
     File: FileMock,
     DataTransfer: DataTransferMock,
-    getComputedStyle: (element) => ({
-      display: element.display ?? "block",
-      visibility: element.visibility ?? "visible",
-      opacity: element.opacity ?? "1",
+    getComputedStyle: ({ rect }) => ({
+      display: rect.width ? "block" : "none",
+      visibility: "visible",
+      opacity: "1",
     }),
   });
   const run = (args) =>
@@ -173,15 +167,19 @@ test("attach attaches every file, including arbitrary bytes, to a multiple input
   assert.deepEqual([...input.files[1].bytes()], [0, 255, 10]);
 });
 
-test("attach rejects missing, hidden, disabled, disconnected and non-file targets", () => {
+test("attach accepts a hidden input", () => {
+  const { input, fixture } = single({
+    rect: { width: 0, height: 0 },
+  });
+  assert.equal(fixture.attach(), "ok");
+  assert.equal(input.files[0].name, "hello.txt");
+});
+
+test("attach rejects missing, disabled, disconnected and non-file targets", () => {
   const disconnected = new Input();
   disconnected.isConnected = false;
   const cases = [
     [],
-    [new Input({ display: "none" })],
-    [new Input({ visibility: "hidden" })],
-    [new Input({ opacity: "0" })],
-    [new Input({ rect: { width: 0, height: 10 } })],
     [new Input({ disabled: true })],
     [new Input({ type: "text" })],
     [disconnected],
@@ -201,14 +199,14 @@ test("attach rejects two eligible matches but uses the only eligible one", () =>
   });
   assert.equal(failure(both.attach()), "file input target is not unique");
   assertUntouched(first);
-  const hidden = new Input({ display: "none" });
-  const visible = new Input();
+  const disabled = new Input({ disabled: true });
+  const enabled = new Input();
   const one = page({
-    inputs: [hidden, visible],
-    bySelector: { "#upload": [hidden, visible] },
+    inputs: [disabled, enabled],
+    bySelector: { "#upload": [disabled, enabled] },
   });
   assert.equal(one.attach(), "ok");
-  assertUntouched(hidden);
+  assertUntouched(disabled);
 });
 
 test("attach rejects an invalid selector, another origin and a subframe", () => {

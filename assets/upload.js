@@ -7,24 +7,15 @@
     throw new UploadFailure(message);
   };
 
-  function isVisibleFileInput(element) {
-    if (!(element instanceof HTMLInputElement) || element.type !== "file")
-      return false;
-    if (!element.isConnected || element.getRootNode() !== document)
-      return false;
-    const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
-    return (
-      style.display !== "none" &&
-      style.visibility !== "hidden" &&
-      Number(style.opacity) !== 0 &&
-      rect.width > 0 &&
-      rect.height > 0
-    );
-  }
-
+  // The input can be hidden: many sites show their own button in its place.
   function isEligible(element) {
-    return isVisibleFileInput(element) && !element.matches(":disabled");
+    return (
+      element instanceof HTMLInputElement &&
+      element.type === "file" &&
+      element.isConnected &&
+      element.getRootNode() === document &&
+      !element.matches(":disabled")
+    );
   }
 
   function findInput() {
