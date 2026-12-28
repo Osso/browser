@@ -595,6 +595,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
 - [x] **Reopen with Osso engine**, in the tab menu and the page menu of an HTTP(S) tab, loads the address in the experimental [Osso engine](../wiki/systems/engine.md#osso-engine-tabs). The tab gets an orange **O**, and empty storage that is separate from WebKit and ends with the tab. Address, title, back and forward work. **Reopen with WebKit** returns the tab to its WebKit storage and history. WebKit stays the default (`osso_engine_check.py`).
 - [x] When the Osso engine stops, only its tab stops. Reload starts it again (`osso_engine_check.py`: `survive_a_crash`).
+- [x] A tab of the Osso engine keeps its page when it moves to another window. Closing the tab or its window ends the engine process (`osso_engine_check.py`: `move_to_a_new_window`).
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
 - [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
 - [ ] Duplicate retains the copied branch's folded state.

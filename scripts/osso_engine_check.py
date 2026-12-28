@@ -131,8 +131,10 @@ def move_to_a_new_window(probe):
     poke(probe)
     require(probe.server.count("Atlas") == before, "the move loaded the page again")
     expect_engines(probe, 1)
-    probe.seat.key("w", ("ctrl",))
+    # Closing the window ends the engine of its tab.
+    probe.seat.run("niri", "msg", "action", "close-window")
     expect_engines(probe, 0)
+    probe.page("Cedar document")
 
 
 def main():
