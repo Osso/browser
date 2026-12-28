@@ -121,6 +121,20 @@ def survive_a_crash(probe):
     expect_engines(probe, 1)
 
 
+def move_to_a_new_window(probe):
+    before = probe.server.count("Atlas")
+    probe.seat.drag(probe.row("Atlas"), PAGE_MIDDLE, steps=40)
+    wait_until(lambda: len(probe.seat.window_ids("browser")) == 2, "no second window", timeout=45)
+    probe.rows("Atlas")
+    probe.page("Atlas document")
+    probe.seat.run("niri", "msg", "action", "set-column-width", "70%")
+    poke(probe)
+    require(probe.server.count("Atlas") == before, "the move loaded the page again")
+    expect_engines(probe, 1)
+    probe.seat.key("w", ("ctrl",))
+    expect_engines(probe, 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -133,7 +147,8 @@ def main():
     with seat.Seat([str(args.binary)], args.out, scale=1, env=env, renderer=args.renderer) as private:
         private.wait_for_window("browser", timeout=45)
         probe = PatientProbe(private, server)
-        for step in (use_osso, switch_tabs, return_to_webkit, use_page_menu, survive_a_crash):
+        for step in (use_osso, switch_tabs, return_to_webkit, use_page_menu, survive_a_crash,
+                     move_to_a_new_window):
             step(probe)
             print("ok", step.__name__, flush=True)
         close_window(private)
