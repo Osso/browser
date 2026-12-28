@@ -457,6 +457,15 @@ fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: 
     }
 }
 
+const KEY_CONTEXT: &str = "Page";
+
+/// The window root binds Tab to its own controls. While the page has the focus, Tab belongs to it.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(
+        ["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction {}, Some(KEY_CONTEXT))),
+    );
+}
+
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.entity();
@@ -464,6 +473,7 @@ impl Render for Page {
             .id("page")
             .size_full()
             .bg(gpui_kit::white())
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
                 page.forward_key(&event.keystroke, true, cx);

@@ -151,6 +151,7 @@ actions!(
 
 pub fn bind_keys(prefs: Rc<RefCell<Prefs>>, cx: &mut App) {
     gpui_widgets::input::bind_keys(cx);
+    crate::page::bind_keys(cx);
     cx.bind_keys([KeyBinding::new("escape", HideOverlays, None)]);
     shortcut_table::install(prefs, cx);
 }

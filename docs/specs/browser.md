@@ -299,6 +299,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 - [x] Keys reach the page as XKB keysyms with the hardware keycode, so DOM `key` and `code` are set (smoke: "keydown reports the key", "keydown reports the physical code"; `input.rs` tests)
 - [x] Control, Shift, Alt and Super map to WPE modifier bits; a held button adds its button bit to moves (`input.rs` tests; smoke: Ctrl+A)
 - [x] The page has keyboard focus after loading a URL (smoke: "page has focus after loading")
+- [x] While the page has the keyboard focus, Tab and Shift+Tab move through the elements of the page, not through the browser controls (`page_tab_check.py`).
 - [x] When the address field has keyboard focus, clicking a page text field sends subsequent typing to that field (`smoke.py`: `check_page_click_focus`).
 - [x] The release browser shows a pointing hand over the fixture link, an I-beam over its text input, and an arrow over the empty sidebar. Verified by visual inspection of the three `scripts/cursor_check.py` hover screenshots at output scale 1.
 - [x] The webpage cursor follows WebKit's named cursor request for CSS default, pointer, text and crosshair on non-link elements (`scripts/cursor_css_check.py`: distinct cursor captures, stock and private Halcyon engines; shapes inspected). The pointer returns to the original arrow after leaving the crosshair region and restores the active tab's cursor when switching tabs with the pointer stationary on the page. Named styles not available through the window toolkit and custom cursor images are not covered.
