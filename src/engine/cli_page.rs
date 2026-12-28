@@ -3,6 +3,7 @@ use super::{
     ENPASS_WORLD, EngineState, EngineTab, Event, LoginBinding, TabId, ViewPasskeyState,
     ViewPasskeys,
     downloads::Downloads,
+    failed_requests::FailedRequests,
     send_event,
     shared_view::{self, page_input},
 };
@@ -120,7 +121,10 @@ impl EngineState {
             command,
             SharedCommand::Count(_) | SharedCommand::WaitState(..)
         ) {
-            return shared_view::poll_document(entry, command, reply);
+            return match entry.failed_requests.page_error() {
+                Some(error) => drop(reply.send(Err(error))),
+                None => shared_view::poll_document(entry, command, reply),
+            };
         }
         if let SharedCommand::FailedRequests = command {
             let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
@@ -162,7 +166,7 @@ impl EngineState {
             }
             SharedCommand::Hover(target, style) => hover_when_ready(entry, target, style, reply),
             SharedCommand::Press(key) => press_when_ready(entry, key, reply),
-            command => dispatch_when_ready(&entry.web_view, &entry.passkeys, command, reply),
+            command => dispatch_when_ready(entry.document(), command, reply),
         }
     }
 
@@ -174,7 +178,7 @@ impl EngineState {
         (target, style): (String, PointerStyle),
         reply: CliReply,
     ) {
-        let ready = ready_document(&entry.web_view, &entry.passkeys, RETRIED_LOAD_WAIT);
+        let ready = ready_document(entry.document(), RETRIED_LOAD_WAIT);
         let dialogs = entry.dialogs.clone();
         let place = entry.cli_pointer.clone();
         let events = self.events.clone();
@@ -206,7 +210,7 @@ impl EngineState {
 }
 
 fn hover_when_ready(entry: &EngineTab, target: String, style: PointerStyle, reply: CliReply) {
-    let ready = ready_document(&entry.web_view, &entry.passkeys, RETRIED_LOAD_WAIT);
+    let ready = ready_document(entry.document(), RETRIED_LOAD_WAIT);
     let dialogs = entry.dialogs.clone();
     let place = entry.cli_pointer.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -220,7 +224,7 @@ fn hover_when_ready(entry: &EngineTab, target: String, style: PointerStyle, repl
 }
 
 fn press_when_ready(entry: &EngineTab, key: String, reply: CliReply) {
-    let ready = ready_document(&entry.web_view, &entry.passkeys, DOCUMENT_WAIT);
+    let ready = ready_document(entry.document(), DOCUMENT_WAIT);
     let dialogs = entry.dialogs.clone();
     glib::MainContext::default().spawn_local(async move {
         let pressed = async {
@@ -231,15 +235,34 @@ fn press_when_ready(entry: &EngineTab, key: String, reply: CliReply) {
     });
 }
 
-pub(super) fn dispatch_when_ready(
-    view: &WebView,
-    state: &super::ViewPasskeyState,
-    command: SharedCommand,
-    reply: CliReply,
-) {
-    let ready = ready_document(view, state, load_wait(&command));
+/// Where the page commands of a tab find its document.
+#[derive(Clone, Copy)]
+pub(super) struct TabDocument<'a> {
+    pub(super) view: &'a WebView,
+    pub(super) state: &'a super::ViewPasskeyState,
+    pub(super) failures: &'a FailedRequests,
+}
+
+impl super::EngineTab {
+    fn document(&self) -> TabDocument<'_> {
+        TabDocument {
+            view: &self.web_view,
+            state: &self.passkeys,
+            failures: &self.failed_requests,
+        }
+    }
+}
+
+pub(super) fn dispatch_when_ready(document: TabDocument, command: SharedCommand, reply: CliReply) {
+    let ready = displayed_document(document, load_wait(&command));
+    let failures = document.failures.clone();
     glib::MainContext::default().spawn_local(async move {
-        match ready.await {
+        let mut ready = ready.await;
+        // A picture of an error page is still useful.
+        if !matches!(command, SharedCommand::Screenshot) {
+            ready = without_page_error(ready, &failures);
+        }
+        match ready {
             Ok((view, origin)) => shared_view::execute(&view, &origin, command, reply),
             Err(error) => drop(reply.send(Err(error))),
         }
@@ -253,15 +276,30 @@ fn load_wait(command: &SharedCommand) -> Duration {
     }
 }
 
+type ReadyDocument = Result<(WebView, String), String>;
+
+/// Like `displayed_document`, but fails with the reason if the tab shows an error page.
+fn ready_document(
+    document: TabDocument,
+    load_wait: Duration,
+) -> impl Future<Output = ReadyDocument> + 'static {
+    let ready = displayed_document(document, load_wait);
+    let failures = document.failures.clone();
+    async move { without_page_error(ready.await, &failures) }
+}
+
+fn without_page_error(ready: ReadyDocument, failures: &FailedRequests) -> ReadyDocument {
+    failures.page_error().map_or(ready, Err)
+}
+
 /// Waits for a loaded web document, and returns its view and origin. After `load_wait`, a
 /// displayed document is enough: one stalled resource can keep a page loading.
-fn ready_document(
-    view: &WebView,
-    state: &super::ViewPasskeyState,
+fn displayed_document(
+    document: TabDocument,
     load_wait: Duration,
-) -> impl Future<Output = Result<(WebView, String), String>> + 'static {
-    let web_view = view.downgrade();
-    let document = Rc::downgrade(state);
+) -> impl Future<Output = ReadyDocument> + 'static {
+    let web_view = document.view.downgrade();
+    let document = Rc::downgrade(document.state);
     async move {
         let start = Instant::now();
         while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {

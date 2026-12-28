@@ -553,7 +553,13 @@ async fn attach_during_same_url_reload() {
     view.load_uri(&url);
     assert!(view.is_loading());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    cli_page::dispatch_when_ready(&view, &state, dummy_upload("#doc"), tx);
+    let failures = FailedRequests::default();
+    let document = cli_page::TabDocument {
+        view: &view,
+        state: &state,
+        failures: &failures,
+    };
+    cli_page::dispatch_when_ready(document, dummy_upload("#doc"), tx);
     for _ in 0..120 {
         if let Ok(result) = rx.try_recv() {
             assert_eq!(result.unwrap(), "ok");
@@ -580,6 +586,7 @@ async fn keep_document_after_uncommitted_load() {
     let router = crate::engine::PasskeyRouter::default();
     let state = connect_enpass(1, &view, &router, &events, false);
     let dialogs = Dialogs::connect(1, &view, &events, true, false).unwrap();
+    let failures = FailedRequests::connect(&view);
     // Without a displayed document there is nothing to bind.
     wait_for_load(&view, || view.load_uri(&format!("{plain}/no-content"))).await;
     assert!(state.borrow().document_id.is_none());
@@ -610,7 +617,12 @@ async fn keep_document_after_uncommitted_load() {
         }
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let read = SharedCommand::Eval("document.body.innerText".into());
-        cli_page::dispatch_when_ready(&view, &state, read, tx);
+        let document = cli_page::TabDocument {
+            view: &view,
+            state: &state,
+            failures: &failures,
+        };
+        cli_page::dispatch_when_ready(document, read, tx);
         glib::timeout_future(Duration::from_millis(300)).await;
         assert_eq!(rx.try_recv().unwrap().unwrap(), r#""data""#, "{target}");
         view.evaluate_javascript_future("setTimeout(() => alert('kept')); 0", None, None)
@@ -691,5 +703,52 @@ fn shared_document_fixture() {
         assert_eq!(failed.snapshot_json(), "[]");
         attach_during_same_url_reload().await;
         keep_document_after_uncommitted_load().await;
+    });
+}
+
+#[test]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics and local networking"]
+fn a_failed_load_reports_its_failure() {
+    use crate::engine::{cli_page, connect_enpass, unbounded};
+    glib::MainContext::default().block_on(async {
+        let site = serve();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = format!("http://{}/", port.local_addr().unwrap());
+        drop(port);
+        let view = fixture_view();
+        let (events, _rx) = unbounded();
+        let state = connect_enpass(1, &view, &Default::default(), &events, false);
+        let failures = FailedRequests::connect(&view);
+        let ask = async |command| {
+            let document = cli_page::TabDocument {
+                view: &view,
+                state: &state,
+                failures: &failures,
+            };
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            cli_page::dispatch_when_ready(document, command, tx);
+            for _ in 0..100 {
+                if let Ok(answer) = rx.try_recv() {
+                    return answer;
+                }
+                glib::timeout_future(Duration::from_millis(40)).await;
+            }
+            panic!("no answer")
+        };
+        for _ in 0..2 {
+            view.load_uri(&closed);
+            let error = ask(SharedCommand::Title).await.unwrap_err();
+            assert!(error.starts_with("page did not load: "), "{error}");
+            let rows: Value = serde_json::from_str(&failures.snapshot_json()).unwrap();
+            assert_eq!(
+                rows,
+                json!([{"url":closed,"status":null,"method":"GET","error":"network"}])
+            );
+            assert!(ask(SharedCommand::Screenshot).await.is_ok());
+        }
+        wait_for_load(&view, || view.load_uri(&site)).await;
+        assert_eq!(failures.page_error(), None);
+        assert!(!failures.snapshot_json().contains(&closed));
+        assert!(ask(SharedCommand::Title).await.is_ok());
     });
 }

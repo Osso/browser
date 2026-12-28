@@ -1,12 +1,13 @@
 //! Each navigation owns its own failure list. Resources retain only a weak
 //! reference, so late callbacks cannot add entries to a newer document.
+//! The error page of a failed load belongs to the navigation that failed.
 use serde::Serialize;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use url::Url;
-use wpe_webkit::{LoadEvent, NetworkError, WebResource, WebView, WebViewExt as _};
+use wpe_webkit::{LoadEvent, NetworkError, PolicyError, WebResource, WebView, WebViewExt as _};
 
 const MAX_FAILURES: usize = 256;
 
@@ -32,17 +33,55 @@ pub(super) fn public_url(raw: &str) -> Option<String> {
 
 type Document = Rc<RefCell<Vec<Failure>>>;
 
+/// A page load that failed, and for which an error page is shown.
+struct FailedPage {
+    url: String,
+    message: String,
+    has_error_page: bool,
+}
+
+impl FailedPage {
+    fn new(url: &str, message: &str) -> Self {
+        FailedPage {
+            url: url.into(),
+            message: message.into(),
+            has_error_page: false,
+        }
+    }
+
+    /// WebKit loads the error page at the address that failed.
+    fn starts_error_page(&mut self, view: &WebView) -> bool {
+        let is_first = !std::mem::replace(&mut self.has_error_page, true);
+        is_first && view.uri().as_deref() == Some(&self.url)
+    }
+}
+
 #[derive(Default, Clone)]
-pub(super) struct FailedRequests(Rc<RefCell<Document>>);
+pub(super) struct FailedRequests {
+    document: Rc<RefCell<Document>>,
+    page: Rc<RefCell<Option<FailedPage>>>,
+}
 
 impl FailedRequests {
     pub(super) fn connect(view: &WebView) -> Self {
         let current = Self::default();
         let navigation = current.clone();
-        view.connect_load_changed(move |_, event| {
+        view.connect_load_changed(move |view, event| {
             if event == LoadEvent::Started {
-                navigation.0.replace(Default::default());
+                navigation.start(view);
             }
+        });
+        let page = current.page.clone();
+        view.connect_load_failed(move |_, _, url, error| {
+            if shows_error_page(error) {
+                page.replace(Some(FailedPage::new(url, error.message())));
+            }
+            false
+        });
+        let page = current.page.clone();
+        view.connect_load_failed_with_tls_errors(move |_, url, _, _| {
+            page.replace(Some(FailedPage::new(url, "the certificate is not valid")));
+            false
         });
         let requests = current.clone();
         view.connect_resource_load_started(move |_, resource, request| {
@@ -55,8 +94,26 @@ impl FailedRequests {
         current
     }
 
+    fn start(&self, view: &WebView) {
+        let mut page = self.page.borrow_mut();
+        let is_error_page = page
+            .as_mut()
+            .is_some_and(|failed| failed.starts_error_page(view));
+        if !is_error_page {
+            *page = None;
+            self.document.replace(Default::default());
+        }
+    }
+
+    /// Why the page did not load, while the tab shows an error page instead.
+    pub(super) fn page_error(&self) -> Option<String> {
+        let page = self.page.borrow();
+        let failed = page.as_ref().filter(|failed| failed.has_error_page)?;
+        Some(format!("page did not load: {}", failed.message))
+    }
+
     fn track(&self, resource: &WebResource, method: String) {
-        let document = Rc::downgrade(&self.0.borrow());
+        let document = Rc::downgrade(&self.document.borrow());
         let error = Rc::new(Cell::new(None));
         let network = error.clone();
         resource.connect_failed(move |_, reason| {
@@ -93,9 +150,15 @@ impl FailedRequests {
     }
 
     pub(super) fn snapshot_json(&self) -> String {
-        serde_json::to_string(&*self.0.borrow().borrow())
+        serde_json::to_string(&*self.document.borrow().borrow())
             .expect("failure records contain only strings and numbers")
     }
+}
+
+/// A stopped load and a load that became a download keep the old page.
+fn shows_error_page(error: &glib::Error) -> bool {
+    !error.matches(NetworkError::Cancelled)
+        && !error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
 }
 
 #[test]
