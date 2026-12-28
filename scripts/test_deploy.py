@@ -21,6 +21,7 @@ HOSTS = {"desktop": "aso", "agent": "agent-server"}
 COMMON = {
     "bin/browser": 0o755,
     "bin/browser-security-key": 0o755,
+    "bin/osso-engine": 0o755,
     "browser-tls/libgiognutls.so": 0o644,
 }
 HALCYON = {
@@ -111,7 +112,13 @@ class DeployTest(unittest.TestCase):
         )
         script = Path(__file__).resolve().parents[1] / "deploy.sh"
         self.main = runpy.run_path(str(script))["main"]
-        self.enterContext(patch.dict(self.main.__globals__, ROOT=self.root, git=git))
+        self.enterContext(patch.dict(
+                self.main.__globals__,
+                ROOT=self.root,
+                git=git,
+                OSSO_ENGINE_SHA256=hashlib.sha256(b"bin/osso-engine").hexdigest(),
+            )
+        )
 
     def tree(self, variant, revision=REVISION):
         return self.root / "target/rm" / f"browser-{variant}-{revision}"
@@ -134,6 +141,7 @@ class DeployTest(unittest.TestCase):
         target = self.target(variant)
         for name in ("browser", "browser-security-key"):
             write_fixture(target / "release" / name, f"bin/{name}".encode())
+        write_fixture(self.root / "target/osso-engine", b"bin/osso-engine")
         tls = "browser-tls/libgiognutls.so"
         write_fixture(target / tls, tls.encode())
         if variant == "desktop":
@@ -170,6 +178,13 @@ class DeployTest(unittest.TestCase):
         )
         for name in FILES[variant]:
             self.assertEqual((tree / name).read_bytes(), name.encode(), name)
+
+    def test_build_refuses_another_osso_engine(self):
+        self.populate_build_outputs("agent")
+        write_fixture(self.root / "target/osso-engine", b"another program")
+        with self.assertRaisesRegex(SystemExit, "Not the recorded osso-engine"):
+            self.main(["build", "agent"])
+        self.assertFalse(self.tree("agent").exists())
 
     def test_build_creates_exact_release_trees(self):
         for variant in HOSTS:

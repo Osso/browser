@@ -18,6 +18,7 @@ HOSTS = {"desktop": "aso", "agent": "agent-server"}
 COMMON = {
     "bin/browser": 0o755,
     "bin/browser-security-key": 0o755,
+    "bin/osso-engine": 0o755,
     "browser-tls/libgiognutls.so": 0o644,
 }
 DESKTOP = {
@@ -32,6 +33,9 @@ DESKTOP = {
     "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess": 0o755,
     "halcyon/share/wpe-webkit-2.0/inspector.gresource": 0o644,
 }
+# The stripped program of osso-engine commit 6b4874e, built on its own server.
+OSSO_ENGINE = "target/osso-engine"
+OSSO_ENGINE_SHA256 = "523c82883f08ea3de5fae88e1a341ba435bd08c5b067ef41bacdd533890b85a8"
 USAGE = "Usage: deploy.sh build|stage|status desktop|agent OR deploy.sh activate|rollback desktop|agent sha256:DIGEST"
 
 
@@ -72,6 +76,11 @@ def build(variant, tree, revision, files):
         not tree.exists() and not tree.is_symlink(), f"Release already exists: {tree}"
     )
     target = ROOT / "target"
+    engine = ROOT / OSSO_ENGINE
+    require(
+        hashlib.sha256(engine.read_bytes()).hexdigest() == OSSO_ENGINE_SHA256,
+        f"Not the recorded osso-engine: {engine}",
+    )
     image = target / "halcyon-engine/image/home/osso/.local/libexec/browser"
     cargo = ["cargo", "build", "--release", "--locked", "--bins"]
     if variant == "agent":
@@ -87,7 +96,9 @@ def build(variant, tree, revision, files):
     with tempfile.TemporaryDirectory(dir=tree.parent) as directory:
         output = Path(directory)
         for name, mode in files.items():
-            if name.startswith("bin/"):
+            if name == "bin/osso-engine":
+                source = engine
+            elif name.startswith("bin/"):
                 source = target / "release" / Path(name).name
             elif name.startswith("halcyon/"):
                 source = image / name
