@@ -12,13 +12,15 @@ import seat
 from layout import PAGE_MIDDLE
 from osso_engine_check import OSSO, ROOT, PatientProbe, expect_engines
 from session_check import close_window, profile_env
+from sidebar_check import words
 from tab_menu_check import DocumentServer
 
 # In fixtures/osso-window.html.
-LINK = (340, 170)
-ASK = (340, 234)
-FIELD = (340, 298)
-CLOSE = (340, 362)
+LINK = (340, 190)
+ASK = (388, 260)
+FIELD = (388, 324)
+CLOSE = (388, 387)
+DIALOG = (430, 280, 420, 75)
 
 
 def open_window(probe):
@@ -31,7 +33,7 @@ def open_window(probe):
 
 def give_each_window_a_tab(probe):
     probe.navigate_url(f"http://127.0.0.1:{probe.server.server_port}/osso-window.html?Delta")
-    probe.page("Delta document")
+    probe.rows("Delta")
     probe.context(probe.row("Delta"), first=OSSO)
     probe.choose(OSSO)
     expect_engines(probe, 1)
@@ -43,7 +45,12 @@ def give_each_window_a_tab(probe):
 
 def answer_a_dialog(probe):
     probe.seat.click(*ASK)
-    probe.wait("dialog", lambda _: True)
+
+    def question(image):
+        text = " ".join(word for word, _, _ in words(image, DIALOG, factor=3, psm=6))
+        return text if "document" in text else None
+
+    probe.wait("dialog", question)
     probe.seat.type("Cedar")
     probe.seat.key("Return")
     probe.page("Cedar document")

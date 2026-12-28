@@ -601,6 +601,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] **Reopen with Osso engine**, in the tab menu and the page menu of an HTTP(S) tab, loads the address in the experimental [Osso engine](../wiki/systems/engine.md#osso-engine-tabs). The tab gets an orange **O**, and empty storage that is separate from WebKit and ends with the tab. Address, title, back and forward work. **Reopen with WebKit** returns the tab to its WebKit storage and history. WebKit stays the default (`osso_engine_check.py`).
 - [x] When the Osso engine stops, only its tab stops. Reload starts it again (`osso_engine_check.py`: `survive_a_crash`).
 - [x] A tab of the Osso engine keeps its page when it moves to another window. Closing its window ends the engine process (`osso_engine_check.py`: `move_to_a_new_window`).
+- [x] A window that an Osso page opens after a click is a new tab beside its opener, in the same engine. The page or the user can close it. It stays when the user closes the first tab (`osso_windows_check.py`).
+- [x] `alert`, `confirm` and `prompt` of an Osso page show the dialog of Browser. Copy and paste with the keys work between Osso pages and other programs (`osso_windows_check.py`: `answer_a_dialog`, `use_the_clipboard`).
+- [ ] Two windows of one Osso engine that are in two Browser windows show pictures at the same time. Now only the one that became visible last changes.
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
 - [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
 - [ ] Duplicate retains the copied branch's folded state.
@@ -949,6 +952,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
 - `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.
 - `scripts/osso_engine_check.py` — a tab in the Osso engine: menus, separate storage, click, history, tab switch, return to WebKit and a crash. `osso-engine` must be beside the Browser binary
+- `scripts/osso_windows_check.py` — windows, dialogs, clipboard and closing of pages in the Osso engine
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
 - `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 

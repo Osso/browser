@@ -176,6 +176,13 @@ because a wrong one is a protocol error that ends the connection of all
 windows. The engine confines its own page and network processes and keeps the
 storage in memory. The protocol is in `docs/specs/embedded.md` of osso-engine.
 
+A page can open windows. `osso/process.rs` finds a new number in the state
+report of the engine and sends `Event::Opened`, as for a WebKit pop-up; the
+answer `Command::Attach` gives the window its surface. The tabs share one
+process, which ends with the last of them. The engine paints one window at a
+time, so `Output` keeps the number of the window that its surface belongs to,
+and drops pictures of another one.
+
 The tab also stays in the list of unloaded tabs, so waking it returns to
 WebKit with its old history. If the Osso engine went to another address, WebKit
 loads that address after it restores the history.
