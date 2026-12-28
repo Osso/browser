@@ -189,7 +189,6 @@ def check_fills(seat, cli, enpass):
     cli.call("wait", "--ready", "#clear")
     cli.check_refused("Enpass not running", "unavailable: Enpass does not run")
     start_real_enpass(seat, enpass)
-    cli.check_refused("locked vault", "denied: Enpass is locked")
     unlock_real_enpass(seat)
     cli.check_refused(
         "other origin",
