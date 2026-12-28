@@ -113,30 +113,54 @@ impl Drop for Memory {
     }
 }
 
-/// Where a tab shows its pictures.
+/// Where the tabs of one engine show its pictures. Only one tab at a time has them.
 pub(super) struct Output {
     screen: Screen,
     socket: Arc<Socket>,
-    surface: WlSurface,
+    /// `None` after the tab with the pictures has closed.
+    surface: Option<WlSurface>,
     is_visible: bool,
+    /// The window of the engine that belongs to the surface.
+    window: u32,
+    /// The window of the engine that the next pictures show.
+    painted: u32,
     /// The memory of the last picture, and a newer one that has no picture yet.
     memories: Vec<Memory>,
     /// The last picture, when the surface does not have it yet.
-    held: Option<WlBuffer>,
-    last: Option<WlBuffer>,
+    held: Option<Picture>,
+    last: Option<Picture>,
+}
+
+#[derive(Clone)]
+struct Picture {
+    buffer: WlBuffer,
+    memory: u32,
+    number: usize,
 }
 
 impl Output {
-    pub fn new(screen: Screen, socket: Arc<Socket>, surface: WlSurface, is_visible: bool) -> Self {
+    pub fn new(
+        screen: Screen,
+        socket: Arc<Socket>,
+        surface: WlSurface,
+        window: u32,
+        is_visible: bool,
+    ) -> Self {
         Self {
             screen,
             socket,
-            surface,
+            surface: Some(surface),
             is_visible,
+            window,
+            painted: window,
             memories: Vec::new(),
             held: None,
             last: None,
         }
+    }
+
+    pub fn window(&self) -> u32 {
+        self.window
     }
 
     pub fn add_memory(&mut self, size: MemorySize, file: &File) -> Result<(), String> {
@@ -146,17 +170,36 @@ impl Output {
     }
 
     /// The engine waits with the next picture until this one is on the screen.
-    pub fn show(&mut self, memory: u32, picture: usize) -> Result<(), String> {
+    pub fn show(&mut self, memory: u32, number: usize) -> Result<(), String> {
         let place = self.memories.iter().position(|one| one.number == memory);
         let place = place.ok_or("a picture in an unknown memory")?;
-        let buffer = self.memories[place].buffers.get(picture);
+        let buffer = self.memories[place].buffers.get(number);
         let buffer = buffer.ok_or("an unknown picture")?.clone();
-        self.last = Some(buffer.clone());
-        self.held = Some(buffer);
+        let picture = Picture {
+            buffer,
+            memory,
+            number,
+        };
+        self.last = Some(picture.clone());
+        self.held = Some(picture);
         self.present();
         // The surface has a picture of this memory now, or none is visible.
         self.memories.drain(..place);
         Ok(())
+    }
+
+    /// The next pictures show this window. The engine need not wait for one of another window.
+    pub fn set_painted(&mut self, window: u32) {
+        if self.painted == window {
+            return;
+        }
+        self.painted = window;
+        self.last = None;
+        if let Some(picture) = self.held.take() {
+            let place = [picture.memory as usize, picture.number];
+            self.socket.send(&json!({ "released": place }));
+            self.socket.send(&json!("shown"));
+        }
     }
 
     pub fn set_visible(&mut self, is_visible: bool) {
@@ -164,31 +207,48 @@ impl Output {
         if !is_visible {
             return;
         }
+        if (self.held.is_none() || self.window != self.painted)
+            && let Some(surface) = &self.surface
+        {
+            // The new subsurface takes its place only with a commit, see `Page::show`.
+            surface.commit();
+        }
         if self.held.is_none() {
-            // The new subsurface takes its place only with a commit, see `Page::show`. The last
-            // frame event can be lost while the surface was hidden.
-            self.surface.commit();
+            // The last frame event can be lost while the surface was hidden.
             self.socket.send(&json!("shown"));
         }
         self.present();
         self.flush();
     }
 
-    pub fn retarget(&mut self, surface: WlSurface) {
-        self.surface = surface;
+    /// The pictures go to another surface, which belongs to this window of the engine.
+    pub fn retarget(&mut self, surface: WlSurface, window: u32) {
+        self.surface = Some(surface);
+        self.window = window;
         self.is_visible = false;
-        self.held = self.last.clone();
+        if self.held.is_none() {
+            self.held = self.last.clone();
+        }
+    }
+
+    /// The surface ends. Another tab can give a new one.
+    pub fn detach(&mut self) {
+        self.surface = None;
+        self.is_visible = false;
     }
 
     fn present(&mut self) {
-        if !self.is_visible {
+        if !self.is_visible || self.window != self.painted {
             return;
         }
-        if let Some(buffer) = self.held.take() {
-            self.surface.attach(Some(&buffer), 0, 0);
-            self.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
-            self.surface.frame(&self.screen.queue, self.socket.clone());
-            self.surface.commit();
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        if let Some(picture) = self.held.take() {
+            surface.attach(Some(&picture.buffer), 0, 0);
+            surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+            surface.frame(&self.screen.queue, self.socket.clone());
+            surface.commit();
             self.flush();
         }
     }

@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 24px; font: 24px sans-serif; background: white; color: black }
+  a, button, input { box-sizing: border-box; display: block; width: 320px; height: 48px; margin: 16px 0; font: inherit }
+</style>
+<h1></h1>
+<a href="?Amber" target="_blank">Open a window</a>
+<button id="ask">Ask</button>
+<input id="field">
+<button id="end">Close</button>
+<script>
+  const name = location.search.slice(1)
+  document.title = name
+  const show = (text) => document.querySelector("h1").textContent = `${text || "Empty"} document`
+  show(name)
+  ask.onclick = () => show(prompt("Which document?", "Atlas"))
+  field.oninput = () => show(field.value)
+  end.onclick = () => close()
+</script>

@@ -2046,7 +2046,7 @@ impl EngineState {
         Ok(state)
     }
 
-    fn surface_shown(&self, surface: WaylandObject, visible: bool) {
+    fn surface_shown(&mut self, surface: WaylandObject, visible: bool) {
         self.show_osso_surface(surface, visible);
         let shown = self.presenter.borrow_mut().set_shown(surface, visible);
         match shown {
@@ -2658,7 +2658,9 @@ impl EngineState {
 
     fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
         let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) else {
-            log::warn!("webkit engine: no pending tab {tab} to attach");
+            if !self.attach_osso(window, tab, surface) {
+                log::warn!("no pending tab {tab} to attach");
+            }
             return;
         };
         self.presenter.borrow_mut().remove_pending(&engine_tab.view);

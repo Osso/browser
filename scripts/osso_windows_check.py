@@ -1,0 +1,108 @@
+"""Open windows from a page in the Osso engine, use their dialogs and the clipboard, in a private seat.
+
+Run from scripts/: python osso_windows_check.py OUT [--binary BROWSER]
+`osso-engine` must be beside the Browser binary.
+"""
+
+import argparse
+from pathlib import Path
+from threading import Thread
+
+import seat
+from layout import PAGE_MIDDLE
+from osso_engine_check import OSSO, ROOT, PatientProbe, expect_engines
+from session_check import close_window, profile_env
+from tab_menu_check import DocumentServer
+
+# In fixtures/osso-window.html.
+LINK = (340, 170)
+ASK = (340, 234)
+FIELD = (340, 298)
+CLOSE = (340, 362)
+
+
+def open_window(probe):
+    probe.seat.click(*LINK)
+    probe.rows("Delta", "Amber")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Amber document")
+    expect_engines(probe, 1)
+
+
+def give_each_window_a_tab(probe):
+    probe.navigate_url(f"http://127.0.0.1:{probe.server.server_port}/osso-window.html?Delta")
+    probe.page("Delta document")
+    probe.context(probe.row("Delta"), first=OSSO)
+    probe.choose(OSSO)
+    expect_engines(probe, 1)
+    probe.page("Delta document")
+    open_window(probe)
+    probe.activate("Delta")
+    probe.activate("Amber")
+
+
+def answer_a_dialog(probe):
+    probe.seat.click(*ASK)
+    probe.wait("dialog", lambda _: True)
+    probe.seat.type("Cedar")
+    probe.seat.key("Return")
+    probe.page("Cedar document")
+
+
+def use_the_clipboard(probe):
+    probe.seat.click(*FIELD)
+    probe.seat.type("Birch")
+    probe.page("Birch document")
+    probe.seat.key("a", ("ctrl",))
+    probe.seat.key("c", ("ctrl",))
+    probe.seat.key("Delete")
+    probe.page("Empty document")
+    probe.seat.key("v", ("ctrl",))
+    probe.page("Birch document")
+
+
+def close_windows(probe):
+    # The page closes its window.
+    probe.seat.click(*CLOSE)
+    probe.rows("Delta")
+    probe.page("Delta document")
+    # The user closes it.
+    open_window(probe)
+    probe.seat.key("w", ("ctrl",))
+    probe.rows("Delta")
+    probe.page("Delta document")
+
+
+def outlive_the_first_window(probe):
+    open_window(probe)
+    probe.activate("Delta")
+    probe.seat.key("w", ("ctrl",))
+    probe.rows("Amber")
+    probe.page("Amber document")
+    probe.seat.key("r", ("ctrl",))
+    probe.page("Amber document")
+    probe.seat.key("t", ("ctrl",))
+    probe.seat.click(*probe.row("Amber"), button="middle")
+    expect_engines(probe, 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=seat.executable_path, default=ROOT / "target/debug/browser")
+    args = parser.parse_args()
+    server = DocumentServer()
+    Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(profile_env(args.out / "profile"), RUST_LOG="browser=debug,warn")
+    with seat.Seat([str(args.binary)], args.out, scale=1, env=env) as private:
+        private.wait_for_window("browser", timeout=45)
+        probe = PatientProbe(private, server)
+        for step in (give_each_window_a_tab, answer_a_dialog, use_the_clipboard, close_windows,
+                     outlive_the_first_window):
+            step(probe)
+            print("ok", step.__name__, flush=True)
+        close_window(private)
+
+
+if __name__ == "__main__":
+    main()

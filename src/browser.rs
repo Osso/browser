@@ -1145,9 +1145,13 @@ impl Browser {
             .filter(|_| self.is_agent_tab(id))
             .and_then(|tab| tab.cli_owner.clone());
         let owned = cli_owner.is_some();
+        let is_osso = self.tabs.get(&opener).is_some_and(TabState::is_osso);
         self.update_tab(id, |tab| {
             tab.opener = Some(opener);
             tab.cli_owner = cli_owner;
+            if is_osso {
+                tab.view = ViewLifecycle::Osso;
+            }
         });
         self.engine.send(Command::Attach {
             window: self.window_controls.id,

@@ -20,6 +20,10 @@ pub(super) enum Report {
     /// The numbers of the memory and of the picture in it.
     Picture(u32, usize),
     State(State),
+    /// A part of a text for the clipboard, and if more parts come.
+    Copy(String, bool),
+    /// The user wants to paste into the page.
+    AskPaste,
     Failed(String),
 }
 
@@ -31,8 +35,21 @@ pub(super) struct MemorySize {
     pub count: i32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// What the engine tells after each change.
+#[derive(Debug, Deserialize)]
 pub(super) struct State {
+    /// The page in the window that the engine shows.
+    #[serde(flatten)]
+    pub page: PageState,
+    pub window: u32,
+    /// The numbers and the beginnings of the titles of all open windows.
+    pub windows: Vec<(u32, String)>,
+    /// The page waits for its answer.
+    pub dialog: Option<Dialog>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub(super) struct PageState {
     pub address: String,
     pub title: String,
     pub is_loading: bool,
@@ -40,7 +57,23 @@ pub(super) struct State {
     pub can_go_forward: bool,
 }
 
-impl State {
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(super) struct Dialog {
+    pub kind: DialogKind,
+    pub message: String,
+    /// The text that is in the field of a prompt at first.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DialogKind {
+    Alert,
+    Confirm,
+    Prompt,
+}
+
+impl PageState {
     /// A page without a title shows its address, but only after it had the time to set one.
     pub fn shown_title(&self) -> Option<&str> {
         match (self.title.as_str(), self.is_loading) {

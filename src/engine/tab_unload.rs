@@ -29,11 +29,26 @@ pub(super) struct UnloadedTab {
     session: Option<WebViewSessionState>,
     session_storage: Option<String>,
     #[cfg(feature = "containers")]
-    container: Option<ContainerId>,
+    pub(super) container: Option<ContainerId>,
     url: Option<String>,
 }
 
 impl UnloadedTab {
+    /// A tab that an Osso page has opened. WebKit never showed it.
+    pub(super) fn opened(window: WindowId, surface: WaylandObject, opener: Option<&Self>) -> Self {
+        #[cfg(not(feature = "containers"))]
+        let _ = opener;
+        Self {
+            window,
+            surface,
+            session: None,
+            session_storage: None,
+            #[cfg(feature = "containers")]
+            container: opener.and_then(|opener| opener.container.clone()),
+            url: None,
+        }
+    }
+
     #[cfg(feature = "containers")]
     pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
         Some((self.url.as_deref()?, self.container.as_ref()))
@@ -204,7 +219,8 @@ impl EngineState {
         }
         if let Some(url) = url {
             // An Osso engine can have left the page that WebKit showed last.
-            let has_moved = was_osso && saved.url.as_deref() != Some(url);
+            let has_moved =
+                was_osso && saved.session.is_some() && saved.url.as_deref() != Some(url);
             restore_document(&web_view, saved.session, url);
             if has_moved {
                 web_view.load_uri(url);
