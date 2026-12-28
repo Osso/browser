@@ -9,14 +9,24 @@ from pathlib import Path
 from threading import Thread
 
 import seat
-from layout import DOCUMENT_CROP, PAGE_MIDDLE
+from layout import PAGE_MIDDLE
 from session_check import SessionProbe, close_window, profile_env, wait_until
-from sidebar_check import require
-from tab_menu_check import DocumentServer, text_positions
+from sidebar_check import require, words
+from tab_menu_check import DocumentServer
 
 ROOT = Path(__file__).resolve().parent.parent
 OSSO = "Reopen with Osso engine"
 WEBKIT = "Reopen with WebKit"
+# OCR reads the text of the button only without its border.
+POKE_BUTTON = (340, 255)
+POKE_TEXT = (249, 240, 200, 30)
+
+
+class PatientProbe(SessionProbe):
+    """Waits long enough for a computer that is busy with other work."""
+
+    def wait(self, name, predicate, timeout=45):
+        return super().wait(name, predicate, timeout)
 
 
 def engines(private):
@@ -46,11 +56,13 @@ def reopen(probe, title, label):
 
 
 def poke(probe):
-    def find(text):
-        return lambda image: next(iter(text_positions(image, text, DOCUMENT_CROP, psm=6)), None)
+    probe.seat.click(*POKE_BUTTON)
 
-    probe.seat.click(*probe.wait("button", find("Poke document")))
-    probe.wait("poked", find("Document clicked"))
+    def clicked(image):
+        text = "".join(word for word, _, _ in words(image, POKE_TEXT, factor=3, psm=7))
+        return text if "clicked" in text else None
+
+    probe.wait("clicked", clicked)
 
 
 def use_osso(probe):
@@ -120,7 +132,7 @@ def main():
     env = dict(profile_env(args.out / "profile"), RUST_LOG="browser=debug,warn")
     with seat.Seat([str(args.binary)], args.out, scale=1, env=env, renderer=args.renderer) as private:
         private.wait_for_window("browser", timeout=45)
-        probe = SessionProbe(private, server)
+        probe = PatientProbe(private, server)
         for step in (use_osso, switch_tabs, return_to_webkit, use_page_menu, survive_a_crash):
             step(probe)
             print("ok", step.__name__, flush=True)

@@ -127,19 +127,8 @@ impl OssoTab {
                 modifiers,
                 ..
             } => {
-                // The number of `MouseEvent.button` and the bit of `MouseEvent.buttons`.
-                let (number, bit) = match button {
-                    1 => (0, 1),
-                    2 => (1, 4),
-                    3 => (2, 2),
-                    _ => return,
-                };
-                let action = if pressed {
-                    self.held_buttons |= bit;
-                    json!({ "Press": number })
-                } else {
-                    self.held_buttons &= !bit;
-                    json!({ "Release": number })
+                let Some(action) = self.button_action(button, pressed) else {
+                    return;
                 };
                 self.pointer_order(&action, (x, y), modifiers)
             }
@@ -163,20 +152,39 @@ impl OssoTab {
                 keyval,
                 modifiers,
                 ..
-            } => {
-                let is_repeat = if pressed {
-                    !self.held_keys.insert(keyval)
-                } else {
-                    self.held_keys.remove(&keyval);
-                    false
-                };
-                json!({ "key": {
-                    "is_down": pressed, "is_repeat": is_repeat, "symbol": keyval,
-                    "modifiers": modifier_names(modifiers),
-                } })
-            }
+            } => self.key_order(keyval, pressed, modifiers),
         };
         self.socket.send(&order);
+    }
+
+    fn button_action(&mut self, button: u32, pressed: bool) -> Option<Value> {
+        // The number of `MouseEvent.button` and the bit of `MouseEvent.buttons`.
+        let (number, bit) = match button {
+            1 => (0, 1),
+            2 => (1, 4),
+            3 => (2, 2),
+            _ => return None,
+        };
+        if pressed {
+            self.held_buttons |= bit;
+            Some(json!({ "Press": number }))
+        } else {
+            self.held_buttons &= !bit;
+            Some(json!({ "Release": number }))
+        }
+    }
+
+    fn key_order(&mut self, keyval: u32, pressed: bool, modifiers: u32) -> Value {
+        let was_held = if pressed {
+            !self.held_keys.insert(keyval)
+        } else {
+            self.held_keys.remove(&keyval);
+            false
+        };
+        json!({ "key": {
+            "is_down": pressed, "is_repeat": was_held, "symbol": keyval,
+            "modifiers": modifier_names(modifiers),
+        } })
     }
 
     fn pointer_order(&self, action: &Value, (x, y): (f64, f64), modifiers: u32) -> Value {
