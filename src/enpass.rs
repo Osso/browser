@@ -754,31 +754,33 @@ enum EnpassPasskey<'a> {
         code: &'static str,
         request: PlacedRequest<'a>,
     },
+    /// Enpass asks the user before it signs or saves.
     #[serde(untagged)]
-    Create(&'a Request),
+    Unapproved(&'a Request),
 }
 
 #[derive(Serialize)]
 struct PlacedRequest<'a> {
     #[serde(flatten)]
     request: &'a Request,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    browser_window: Option<&'a BrowserWindow>,
+    browser_window: &'a BrowserWindow,
 }
 
+/// `chosen_in` is the window in which the user chose Enpass. This choice permits a paired Browser
+/// to sign in without another question.
 fn enpass_passkey<'a>(
     request: &'a Request,
-    browser_window: Option<&'a BrowserWindow>,
+    chosen_in: Option<&'a BrowserWindow>,
 ) -> EnpassPasskey<'a> {
-    match request.ceremony {
-        Ceremony::Get { .. } => EnpassPasskey::PickerGet {
+    match (&request.ceremony, chosen_in) {
+        (Ceremony::Get { .. }, Some(browser_window)) => EnpassPasskey::PickerGet {
             code: picker_code(),
             request: PlacedRequest {
                 request,
                 browser_window,
             },
         },
-        Ceremony::Create(_) => EnpassPasskey::Create(request),
+        _ => EnpassPasskey::Unapproved(request),
     }
 }
 
@@ -786,9 +788,9 @@ fn enpass_passkey<'a>(
 /// request (including an outstanding approval prompt).
 pub async fn request_passkey(
     passkey: &Request,
-    browser_window: Option<&BrowserWindow>,
+    chosen_in: Option<&BrowserWindow>,
 ) -> Result<Reply> {
-    request(&enpass_passkey(passkey, browser_window))
+    request(&enpass_passkey(passkey, chosen_in))
         .await?
         .context("Enpass is not running")
 }
@@ -1191,10 +1193,10 @@ mod tests {
             serde_json::from_slice::<Request>(&frame[4..]).unwrap(),
             request
         );
-        let enpass = encode_frame(&enpass_passkey(&request, None)).unwrap();
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&enpass[4..]).unwrap(),
-            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":expected.clone()})
+            serde_json::to_value(enpass_passkey(&request, None)).unwrap(),
+            expected,
+            "Enpass asks the user when no choice was made in Browser"
         );
         let window = BrowserWindow {
             title: "Atlas — Browser".into(),
@@ -1204,8 +1206,8 @@ mod tests {
         placed["browser_window"] =
             serde_json::json!({"title": "Atlas — Browser", "last_used": true});
         assert_eq!(
-            serde_json::to_value(enpass_passkey(&request, Some(&window))).unwrap()["request"],
-            placed
+            serde_json::to_value(enpass_passkey(&request, Some(&window))).unwrap(),
+            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":placed})
         );
         assert_eq!(
             serde_json::from_str::<Reply>(r#"{"type":"denied"}"#).unwrap(),

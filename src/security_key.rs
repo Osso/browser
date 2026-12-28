@@ -58,8 +58,8 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 pub struct Chooser {
     pub origin: String,
     pub create: bool,
-    /// The provider and the window the user chose it in.
-    pub reply: oneshot::Sender<(Provider, BrowserWindow)>,
+    /// The provider and the window the user chose it in, or no window if the user did not choose.
+    pub reply: oneshot::Sender<(Provider, Option<BrowserWindow>)>,
 }
 
 struct OpenChooser<'a> {
@@ -104,10 +104,7 @@ async fn choose_provider(
             request: Some(chooser),
         },
     );
-    match choice.await {
-        Ok((provider, window)) => (provider, Some(window)),
-        Err(_) => (Provider::Denied, None),
-    }
+    choice.await.unwrap_or((Provider::Denied, None))
 }
 
 pub async fn request_passkey(

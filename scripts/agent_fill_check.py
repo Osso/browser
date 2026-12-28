@@ -9,9 +9,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from enpass_check import focus, prepare_vault
+from enpass_check import (
+    PASSKEY_APP,
+    click_dialog_label,
+    focus,
+    prepare_vault,
+    relying_party,
+    require_verified,
+    rp_ids,
+    wait_prompt,
+    windows_of,
+)
 from links_check import navigate
 from logins_check import picker_command, start_real_enpass, unlock_real_enpass
 from seat import Seat, serve_fixtures
@@ -155,6 +166,23 @@ def check_behind_notice(cli):
     print("PASS fields behind a cookie notice and below the window")
 
 
+def check_passkey(seat, cli, url, log):
+    """The user works in another tab, and approves the sign-in of the agent only in Enpass."""
+    cli.call("open", url)
+    cli.call("wait", "--ready", "#sign-in")
+    cli.call("click", "#sign-in")
+    prompt = wait_prompt(seat, "agent-passkey", url, "PASSKEY SIGN-IN", app_id=PASSKEY_APP)
+    require_verified(log, [])
+    click_dialog_label(seat, prompt, "Approve")
+    deadline = time.monotonic() + 10
+    while "VERIFIED" not in (text := cli.call("get", "text", "body")):
+        assert time.monotonic() < deadline, f"passkey not verified: {text}"
+        time.sleep(0.2)
+    assert len(rp_ids(log, "VERIFIED")) == 1, log.read_text()
+    assert not windows_of(seat, PASSKEY_APP), "the dialog of Enpass stayed open"
+    print("PASS passkey in a background tab: approved in Enpass, then verified")
+
+
 def check_fills(seat, cli, enpass):
     no_match = "denied: Enpass did not find exactly one login"
     cli.call("open", cli.origin + "/index.html")
@@ -195,6 +223,7 @@ def check(out, binary, enpass):
     with (
         serve_fixtures(web) as server,
         tempfile.TemporaryDirectory(prefix="browser-agent-fill-") as directory,
+        relying_party(out / "passkey-rp.log") as (passkey_url, passkey_log),
     ):
         origin = f"http://localhost:{server.server_port}"
         # Enpass accepts only the browser-cli installed in its own home directory.
@@ -211,7 +240,9 @@ def check(out, binary, enpass):
         with Seat(app, out, scale=1, env=env) as seat:
             focus(seat, "browser")
             navigate(seat, origin + "/index.html")
-            check_fills(seat, Cli(program, cli_env(seat, signer), origin), enpass)
+            cli = Cli(program, cli_env(seat, signer), origin)
+            check_fills(seat, cli, enpass)
+            check_passkey(seat, cli, passkey_url, passkey_log)
 
 
 if __name__ == "__main__":

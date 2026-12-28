@@ -35,6 +35,12 @@ impl Browser {
             }
             return;
         };
+        // An agent works in a tab that the user does not see. Enpass asks the user itself then.
+        let is_seen = tab == self.active && window.is_window_active();
+        if self.is_agent_tab(tab) && !is_seen {
+            let _ = request.reply.send((Provider::Enpass, None));
+            return;
+        }
         if request.reply.is_canceled()
             || tab != self.active
             || self.active_web_tab() != Some(tab)
@@ -109,7 +115,7 @@ impl Browser {
             // The user has just answered the chooser in this window.
             last_used: true,
         };
-        let _ = dialog.request.reply.send((provider, browser_window));
+        let _ = dialog.request.reply.send((provider, Some(browser_window)));
         self.focus_content(window, cx);
         cx.notify();
     }
