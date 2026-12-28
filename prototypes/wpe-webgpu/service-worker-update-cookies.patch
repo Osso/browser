@@ -1,0 +1,11 @@
+--- a/Source/WebCore/workers/service/server/SWServer.cpp
++++ b/Source/WebCore/workers/service/server/SWServer.cpp
+@@ -726,6 +726,8 @@
+     request.setShouldBlockThirdPartyStorage(jobData.shouldBlockThirdPartyStorage);
+     request.setAllowCookies(true);
+     request.setFirstPartyForCookies(topOrigin->toURL());
++    // libsoup sends no cookies with a request that is not marked as same-site.
++    request.setIsSameSite(topOrigin->isSameSiteAs(origin));
+ 
+     request.setHTTPHeaderField(HTTPHeaderName::Origin, origin->toString());
+     request.setHTTPReferrer(SecurityPolicy::referrerToOriginString(jobData.scriptURL));

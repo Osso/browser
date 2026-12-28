@@ -28,6 +28,7 @@ patch -d "$S" -p1 < "$P/call-addresses.patch"
 patch -d "$S" -p1 < "$P/session-storage.patch"
 patch -d "$S" -p1 < "$P/looping-video.patch"
 patch -d "$S" -p1 < "$P/closed-toplevel-accessible.patch"
+patch -d "$S" -p1 < "$P/service-worker-update-cookies.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \

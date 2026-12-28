@@ -622,6 +622,16 @@ pages in that process stopped. Amazon product pages did this.
 330010@main and 330151@main, which send the seek from the main thread. Remove it with an engine
 that contains both. [The check](../../../scripts/video_loop_check.py) starts 40 such videos.
 
+## Service worker updates and cookies
+
+One second after a navigation, WebKit asks the site for a new version of its service worker. It did
+not mark this request as same-site, so libsoup sent no cookies with it. A site that keeps the
+session in a cookie can answer with a new, empty session, which replaces the sign-in. Sentry did
+this, and each sign-in ended after about a second.
+[service-worker-update-cookies.patch](../../../prototypes/wpe-webgpu/service-worker-update-cookies.patch)
+marks the request. Remove it with an engine that does the same.
+[The check](../../../scripts/service_worker_cookie_check.py) reads the cookies of each such request.
+
 ## Accessibility bridge and closed pages
 
 The first page (a WPE toplevel) is older than the ATK bridge, which starts with it. It gets its
