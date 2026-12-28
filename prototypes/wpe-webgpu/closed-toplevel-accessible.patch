@@ -1,0 +1,45 @@
+diff -ru a/Source/WebKit/WPEPlatform/wpe/WPEToplevel.cpp b/Source/WebKit/WPEPlatform/wpe/WPEToplevel.cpp
+--- a/Source/WebKit/WPEPlatform/wpe/WPEToplevel.cpp	2026-12-28 00:52:05.135132988 -0600
++++ b/Source/WebKit/WPEPlatform/wpe/WPEToplevel.cpp	2026-12-28 00:52:05.136045089 -0600
+@@ -118,12 +118,10 @@
+ 
+ #if USE(ATK)
+     auto* toplevel = WPE_TOPLEVEL(object);
+-    if (toplevel->priv->accessible) {
+-        auto* atkRoot = atk_get_root();
+-        if (WPE_IS_APPLICATION_ACCESSIBLE_ATK(atkRoot))
+-            wpeApplicationAccessibleAtkToplevelDestroyed(WPE_APPLICATION_ACCESSIBLE_ATK(atkRoot), toplevel);
+-        toplevel->priv->accessible = nullptr;
+-    }
++    auto* atkRoot = atk_get_root();
++    if (WPE_IS_APPLICATION_ACCESSIBLE_ATK(atkRoot))
++        wpeApplicationAccessibleAtkToplevelDestroyed(WPE_APPLICATION_ACCESSIBLE_ATK(atkRoot), toplevel);
++    toplevel->priv->accessible = nullptr;
+ #endif
+ 
+     G_OBJECT_CLASS(wpe_toplevel_parent_class)->dispose(object);
+diff -ru a/Source/WebKit/WPEPlatform/wpe/atk/WPEApplicationAccessibleAtk.cpp b/Source/WebKit/WPEPlatform/wpe/atk/WPEApplicationAccessibleAtk.cpp
+--- a/Source/WebKit/WPEPlatform/wpe/atk/WPEApplicationAccessibleAtk.cpp	2026-12-28 00:52:05.134970129 -0600
++++ b/Source/WebKit/WPEPlatform/wpe/atk/WPEApplicationAccessibleAtk.cpp	2026-12-28 00:52:05.135813219 -0600
+@@ -107,15 +107,17 @@
+ 
+ void wpeApplicationAccessibleAtkToplevelDestroyed(WPEApplicationAccessibleAtk* accessible, WPEToplevel* toplevel)
+ {
+-    auto* toplevelAccessible = wpeToplevelGetAccessibleAtk(toplevel);
+-    if (!toplevelAccessible)
+-        return;
+-
+     auto index = accessible->priv->toplevels.find(toplevel);
+     if (index == notFound)
+         return;
+ 
+     accessible->priv->toplevels.removeAt(index);
++
++    // A toplevel from before the start of the bridge has none until a client asks for it.
++    auto* toplevelAccessible = wpeToplevelGetAccessibleAtk(toplevel);
++    if (!toplevelAccessible)
++        return;
++
+     g_signal_emit_by_name(accessible, "children-changed::remove", index, toplevelAccessible, nullptr);
+     atk_object_set_parent(toplevelAccessible, nullptr);
+ }

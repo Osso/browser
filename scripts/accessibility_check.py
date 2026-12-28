@@ -45,6 +45,10 @@ def client(arguments: list[str]) -> None:
     Atspi.init()
     desktop = Atspi.get_desktop(0)
     apps = [desktop.get_child_at_index(index) for index in range(desktop.get_child_count())]
+    if arguments == ["pages"]:
+        pages = [app for app in apps if app and app.get_toolkit_name() == "WPEPlatform"]
+        print(json.dumps([app.get_child_count() for app in pages]))
+        return
     # WPE puts web pages on the bus as applications of their own.
     own = [app for app in apps if app and "AccessKit" in app.get_toolkit_name()]
     if not own:
@@ -120,6 +124,10 @@ class Check:
     def elements(self) -> list[dict]:
         return json.loads(self.seat.run(sys.executable, "-B", __file__, "client", "list"))
 
+    def pages(self) -> list[int]:
+        """How many pages each WPE application on the bus has."""
+        return json.loads(self.seat.run(sys.executable, "-B", __file__, "client", "pages"))
+
     def find(self, role: str, name: str) -> dict | None:
         return next((e for e in self.elements() if (e["role"], e["name"]) == (role, name)), None)
 
@@ -174,6 +182,23 @@ def named_controls(check: Check, view: str) -> list[dict]:
         raise AssertionError(f"{view}: controls without a name: {nameless}")
     print(f"ok: {view}: {len(controls)} controls, each with a name")
     return controls
+
+
+def check_first_page_closed(check: Check) -> None:
+    """The first page is older than the accessibility bridge of WPE. It closes before any
+    client connects, so only this order shows if WPE still offers it to the first client."""
+    check.seat.navigate(f"{check.origin}/First")
+    time.sleep(1)
+    check.seat.key("t", ("ctrl",))
+    time.sleep(1)
+    check.seat.navigate(f"{check.origin}/Second")
+    time.sleep(1)
+    check.seat.key("Prior", ("ctrl",))
+    time.sleep(0.5)
+    check.seat.key("w", ("ctrl",))
+    time.sleep(1)
+    check.wait("the first client finds only the open page", lambda: check.pages() == [1])
+    check.wait_selected("the browser still runs", "Second")
 
 
 def check_main_view(check: Check) -> None:
@@ -369,6 +394,7 @@ def main() -> None:
             with Seat(["sh", "-ec", START, str(options.binary)], options.out, scale=1) as seat:
                 seat.wait_for_window("browser-agent" if options.flat else "browser")
                 check = Check(seat, f"http://127.0.0.1:{server.server_port}")
+                check_first_page_closed(check)
                 check.wait("the window is on the accessibility bus", lambda: check.selected_tab())
                 check.open_page("Alpha", new_tab=False)
                 check.open_page("Bravo", new_tab=True)

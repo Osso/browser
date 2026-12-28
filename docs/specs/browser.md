@@ -385,6 +385,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] A mouse click where Close is not shown, and no other button of the tab is, selects the tab (`accessibility_check.py`: "where Close is hidden").
 - [x] A press on a control that a menu or a page dialog covers has no effect (`accessibility_check.py`: "behind the menu", "behind the dialog").
 - Web pages are on the accessibility bus as applications of their own, from WPE. Browser does not change them.
+- [x] An accessibility client can connect after the first page closed: WPE offers only the open pages and the browser continues (`accessibility_check.py`: "the first client finds only the open page").
 
 ### Sidebar and panels
 

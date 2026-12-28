@@ -615,6 +615,16 @@ pages in that process stopped. Amazon product pages did this.
 330010@main and 330151@main, which send the seek from the main thread. Remove it with an engine
 that contains both. [The check](../../../scripts/video_loop_check.py) starts 40 such videos.
 
+## Accessibility bridge and closed pages
+
+The first page (a WPE toplevel) is older than the ATK bridge, which starts with it. It gets its
+accessible object only when a client asks. WPE removed a closed toplevel from its list only when
+that object existed, so the first client after the first page closed got a freed pointer and
+Browser crashed.
+[closed-toplevel-accessible.patch](../../../prototypes/wpe-webgpu/closed-toplevel-accessible.patch)
+always removes it. Remove the patch with an engine that does the same.
+[The check](../../../scripts/accessibility_check.py) closes the first page before it connects.
+
 ## Microphone and camera
 
 WebKit sends `permission-request` when a page calls `getUserMedia()`, one
