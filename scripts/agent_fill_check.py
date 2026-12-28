@@ -250,4 +250,4 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True, help="Browser to test")
     parser.add_argument("--enpass", type=Path, default=LIVE_ENPASS)
     args = parser.parse_args()
-    check(args.out.resolve(), args.binary, args.enpass.resolve())
+    check(args.out.resolve(), args.binary.resolve(), args.enpass.resolve())
