@@ -14,12 +14,13 @@ from pathlib import Path
 
 from enpass_check import (
     PASSKEY_APP,
-    click_dialog_label,
+    PROMPT_REGION,
     focus,
     prepare_vault,
     relying_party,
     require_verified,
     rp_ids,
+    text_positions,
     wait_prompt,
     windows_of,
 )
@@ -173,7 +174,9 @@ def check_passkey(seat, cli, url, log):
     cli.call("click", "#sign-in")
     prompt = wait_prompt(seat, "agent-passkey", url, "PASSKEY SIGN-IN", app_id=PASSKEY_APP)
     require_verified(log, [])
-    click_dialog_label(seat, prompt, "Approve")
+    # OCR reads the black label of "Deny", not the white one of "Approve" above it.
+    ((x, y),) = text_positions(prompt, "Deny", PROMPT_REGION)
+    seat.click(x, y - 53)
     deadline = time.monotonic() + 10
     while "VERIFIED" not in (text := cli.call("get", "text", "body")):
         assert time.monotonic() < deadline, f"passkey not verified: {text}"
