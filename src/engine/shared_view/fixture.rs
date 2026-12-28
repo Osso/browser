@@ -28,7 +28,7 @@ fn serve() -> String {
             } else {
                 (
                     "200 OK",
-                    r#"<title>Loaded</title><input id=locked readonly><button disabled>Stop</button><input class=dup><input class=dup><script>console.error('early'); throw new Error('initial exception')</script><form><input type=file id=doc onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
+                    r#"<title>Loaded</title><input id=locked readonly><button disabled>Stop</button><input class=dup><input class=dup><script>console.error('early'); throw new Error('initial exception')</script><form><input type=file id=doc style=display:none onchange="document.title=this.files[0].name+':'+this.files[0].size"></form><img src='/missing?private=1'>"#,
                 )
             };
             write!(socket,"HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
