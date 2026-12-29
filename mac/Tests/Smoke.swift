@@ -28,10 +28,16 @@ struct Smoke {
         }
         browser.onLoad = { page in
             guard page === browser.current else { return }
+            page.evaluateJavaScript("document.title") { title, error in
+                precondition(error == nil, "cannot read page title: \(String(describing: error))")
+                loaded(page, title as? String)
+            }
+        }
+        func loaded(_ page: WKWebView, _ title: String?) {
             let isFirst = [0, 2, 4, 7].contains(step)
             precondition(page.url == (isFirst ? first : second), "wrong URL at step \(step)")
-            precondition(page.title == (isFirst ? "First" : "Second"), "wrong title at step \(step)")
-            print("step \(step): \(page.title!)")
+            precondition(title == (isFirst ? "First" : "Second"), "step \(step): \(String(describing: title))")
+            print("step \(step): \(title!)")
             step += 1
             switch step {
             case 1: enter(second)

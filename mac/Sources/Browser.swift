@@ -17,6 +17,8 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private struct Tab {
         let page: WKWebView
         var address: URL
+        let titleObserver: NSKeyValueObservation
+        let urlObserver: NSKeyValueObservation
     }
 
     init(sessionFile: URL) {
@@ -70,7 +72,14 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let page = WKWebView(frame: chrome.content.bounds, configuration: config)
         page.autoresizingMask = [.width, .height]
         page.navigationDelegate = self
-        tabs.append(Tab(page: page, address: url))
+        // WebKit can publish the title after didFinish, or change the URL without a new load.
+        let titleObserver = page.observe(\.title) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updateControls() }
+        }
+        let urlObserver = page.observe(\.url) { [weak self] page, _ in
+            DispatchQueue.main.async { self?.updateAddress(page) }
+        }
+        tabs.append(Tab(page: page, address: url, titleObserver: titleObserver, urlObserver: urlObserver))
     }
 
     @objc func newTab() {
@@ -153,7 +162,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    private func updateAddress(_ webView: WKWebView) {
         guard let index = tabs.firstIndex(where: { $0.page === webView }), let url = webView.url else { return }
         tabs[index].address = url
         updateControls()
