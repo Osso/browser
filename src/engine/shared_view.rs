@@ -186,7 +186,7 @@ fn execute_script(
 }
 
 /// A dialog that the operation opens holds its script until somebody answers the dialog.
-async fn unless_dialog<T>(
+pub(super) async fn unless_dialog<T>(
     dialogs: Option<&Dialogs>,
     work: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {

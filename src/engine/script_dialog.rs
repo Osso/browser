@@ -58,6 +58,13 @@ impl Dialogs {
         next
     }
 
+    fn announce(&self) {
+        for shown in self.waiting.take() {
+            // The command can have ended.
+            let _ = shown.send(());
+        }
+    }
+
     pub(super) fn connect(
         tab: TabId,
         web: &WebView,
@@ -116,7 +123,7 @@ impl Dialogs {
     }
 
     fn show(self: &Rc<Self>, dialog: &ScriptDialog) {
-        self.waiting.take();
+        self.announce();
         let Some(origin) = self.origin.borrow().clone() else {
             return;
         };

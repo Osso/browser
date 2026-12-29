@@ -217,3 +217,26 @@ fn script_dialogs_require_explicit_replies_on_visible_user_tabs() {
         );
     });
 }
+
+#[test]
+fn a_dialog_ends_the_command_that_its_page_holds() {
+    let (events, _received) = unbounded();
+    let dialogs = Dialogs {
+        tab: TAB,
+        agent: true,
+        events,
+        origin: RefCell::default(),
+        pending: RefCell::default(),
+        waiting: RefCell::default(),
+    };
+    let held = std::future::pending::<Result<(), String>>();
+    let command = shared_view::unless_dialog(Some(&dialogs), held);
+    let mut command = std::pin::pin!(command);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(command.as_mut().poll(&mut context).is_pending());
+    dialogs.announce();
+    let std::task::Poll::Ready(result) = command.poll(&mut context) else {
+        panic!("the command still waits behind the dialog");
+    };
+    assert!(result.unwrap_err().contains("opened a JavaScript dialog"));
+}
