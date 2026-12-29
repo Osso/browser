@@ -60,8 +60,7 @@ struct Smoke {
                 browser.newTab()
                 browser.closeTab()
                 precondition(browser.session == expected)
-                capture(browser.chrome)
-                app.terminate(nil)
+                capture(browser, second)
             default: fatalError("unexpected navigation")
             }
         }
@@ -69,13 +68,43 @@ struct Smoke {
         withExtendedLifetime(browser) { app.run() }
     }
 
-    static func capture(_ chrome: Chrome) {
-        let root = chrome.content.window!.contentView!
+    static func capture(_ browser: Browser, _ second: URL) {
+        let chrome = browser.chrome
+        let root = browser.window.contentView!
         root.layoutSubtreeIfNeeded()
-        precondition(chrome.content.bounds.width > 500 && chrome.content.bounds.height > 300)
-        let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
-        root.cacheDisplay(in: root.bounds, to: bitmap)
-        let png = bitmap.representation(using: .png, properties: [:])!
-        try! png.write(to: URL(fileURLWithPath: "target/mac/smoke.png"))
+        let page = browser.current
+        let frame = page.convert(page.bounds, to: root)
+        precondition(frame.width > 500 && frame.height > 300)
+        precondition(chrome.address.stringValue == second.absoluteString, "stale address")
+        let rows = chrome.list.arrangedSubviews
+        precondition(rows.count == 3, "expected two tabs and add button")
+        for (i, row) in rows.enumerated() {
+            let rect = row.convert(row.bounds, to: root)
+            let top = root.bounds.maxY - rect.maxY
+            precondition(abs(top - CGFloat(i * 32)) < 3, "row \(i) starts at \(top)")
+        }
+        for button in [chrome.back, chrome.forward, chrome.address] as [NSView] {
+            let rect = button.convert(button.bounds, to: root)
+            precondition(root.bounds.contains(rect) && rect.minY >= frame.maxY, "clipped control \(rect)")
+        }
+        // AppKit's view cache does not contain the remote WebKit compositor surface.
+        page.takeSnapshot(with: nil) { image, error in
+            guard let image, let data = image.tiffRepresentation,
+                  let pixels = NSBitmapImageRep(data: data) else {
+                fatalError("WebKit capture: \(String(describing: error))")
+            }
+            let center = pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
+            precondition(abs(center.redComponent - 0.502) < 0.04 && abs(center.greenComponent - 0.816) < 0.04
+                && abs(center.blueComponent - 0.627) < 0.04, "wrong page color: \(center)")
+            let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            image.draw(in: frame)
+            NSGraphicsContext.restoreGraphicsState()
+            let png = bitmap.representation(using: .png, properties: [:])!
+            try! png.write(to: URL(fileURLWithPath: "target/mac/smoke.png"))
+            NSApp.terminate(nil)
+        }
     }
 }

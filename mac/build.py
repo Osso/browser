@@ -23,7 +23,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if title is None:
             self.send_error(404)
             return
-        body = f"<!doctype html><title>{title}</title><p>{title}</p>".encode("utf-8")
+        body = (
+            f"<!doctype html><title>{title}</title>"
+            f"<body style='background:#80d0a0'><h1>{title}</h1>"
+        ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

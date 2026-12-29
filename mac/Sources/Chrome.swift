@@ -7,7 +7,11 @@ final class Chrome: NSObject {
     let back = NSButton()
     let forward = NSButton()
     private let error = NSTextField(wrappingLabelWithString: "")
-    private let list = NSStackView()
+    private final class TopAlignedClip: NSClipView {
+        override var isFlipped: Bool { true }
+    }
+
+    let list = NSStackView()
     private let scroll = NSScrollView()
     private weak var browser: Browser?
 
@@ -21,7 +25,9 @@ final class Chrome: NSObject {
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 2
+        scroll.contentView = TopAlignedClip()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.documentView = list
         list.translatesAutoresizingMaskIntoConstraints = false
@@ -116,6 +122,11 @@ final class Chrome: NSObject {
         row.distribution = .gravityAreas
         row.setViews([add], in: .center)
         addRow(row)
+        list.layoutSubtreeIfNeeded()
+        if list.arrangedSubviews.indices.contains(selected) {
+            let active = list.arrangedSubviews[selected]
+            active.scrollToVisible(active.bounds)
+        }
     }
 
     private func addRow(_ row: NSStackView) {

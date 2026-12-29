@@ -101,12 +101,14 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
 
     func select(_ index: Int) {
+        window.endEditing(for: chrome.address)
         selected = index
         let page = current
         chrome.content.subviews.forEach { $0.removeFromSuperview() }
         page.frame = chrome.content.bounds
         chrome.content.addSubview(page)
         window.makeFirstResponder(page)
+        chrome.address.stringValue = tabs[index].address == Self.blank ? "" : tabs[index].address.absoluteString
         if page.url == nil && !page.isLoading && tabs[index].address != Self.blank {
             page.load(URLRequest(url: tabs[index].address))
         }
