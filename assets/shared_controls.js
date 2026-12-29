@@ -243,7 +243,7 @@
       el.localName === "input" &&
       (el.type === "checkbox" || el.type === "radio")
     )
-      row.checked = Boolean(el.checked);
+      row.checked = el.indeterminate ? "mixed" : Boolean(el.checked);
     if (el.localName === "select") {
       const captions = Array.from(el.selectedOptions ?? [])
         .map((o) => clean(textOf(o)))
@@ -311,7 +311,8 @@
     }
   };
   const baselines = new WeakMap();
-  const snapshot = (scope, diff) => {
+  // A search passes `keep` false, so that the next diff still starts at the user's snapshot.
+  const snapshot = (scope, diff, keep = true) => {
     if (diff !== undefined && typeof diff !== "boolean")
       return err("invalid argument");
     let scopeEl = null;
@@ -333,7 +334,7 @@
     const previous = diff ? baselines.get(key) : undefined;
     if (diff && !previous) return err("invalid argument");
     const rows = collect(scopeEl);
-    baselines.set(key, rows);
+    if (keep) baselines.set(key, rows);
     if (previous === undefined) return JSON.stringify(rows);
     const beforeByRef = new Map(previous.map((row) => [row.ref, row])),
       currentRefs = new Set(rows.map((row) => row.ref)),

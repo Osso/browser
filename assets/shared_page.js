@@ -358,7 +358,8 @@ switch (operation) {
   case "snapshot": {
     const controls = globalThis.__browserControls;
     if (!controls?.snapshot) return fail("controls unavailable");
-    return controls.snapshot(target || null, value === "true");
+    const { diff, baseline } = JSON.parse(value);
+    return controls.snapshot(target || null, diff, baseline);
   }
   case "fill":
   case "type": {
@@ -372,13 +373,14 @@ switch (operation) {
     if (resolved.error) return resolved;
     const element = resolved.element;
     element.focus();
-    if (element.isContentEditable === true) {
-      element.textContent =
-        operation === "type" ? element.textContent + value : value;
-    } else {
-      element.value = operation === "type" ? element.value + value : value;
-    }
+    const property =
+      element.isContentEditable === true ? "textContent" : "value";
+    const old = element[property];
+    const wanted = operation === "type" ? old + value : value;
+    element[property] = wanted;
     element.dispatchEvent(new Event("input", { bubbles: true }));
+    if (wanted !== old && element[property] === old)
+      return fail("the page restored the old value");
     return true;
   }
   default:

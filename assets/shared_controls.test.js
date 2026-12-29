@@ -30,6 +30,7 @@ class FakeEl {
     this.disabled = opts.disabled ?? false;
     this.readOnly = opts.readOnly ?? false;
     this.checked = opts.checked ?? false;
+    this.indeterminate = opts.indeterminate ?? false;
     this.multiple = opts.multiple ?? false;
     this.size = opts.size ?? 1;
     this.shadowRoot = opts.shadowRoot ?? null;
@@ -360,4 +361,15 @@ test("invalid arguments and selectors use the documented error strings", () => {
   assert.deepEqual(plain(controls.snapshot("#missing", false)), {
     error: "target not found",
   });
+});
+
+test("a search keeps the start of the next diff, and a mixed checkbox shows it", () => {
+  const { doc, controls } = makeWorld();
+  const box = el(doc, "input", { type: "checkbox", indeterminate: true });
+  doc.childrenArr = [box];
+  assert.equal(snap(controls)[0].checked, "mixed");
+  box.indeterminate = false;
+  assert.equal(JSON.parse(controls.snapshot(null, false, false))[0].checked, false);
+  const changes = snap(controls, null, true);
+  assert.deepEqual([changes.length, changes[0]?.change], [1, "~"]);
 });

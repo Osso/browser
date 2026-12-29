@@ -880,6 +880,26 @@ test("fill replaces and type appends, dispatching one bubbling input event", asy
   assert.equal(input.focusCalls, 2);
 });
 
+test("fill reports a page that puts the old value back, and accepts one that formats it", async () => {
+  const input = new FakeElement({ localName: "input", type: "text", value: "old" });
+  const page = makePage({ bySelector: { "#name": [input] } });
+  const dispatch = input.dispatchEvent.bind(input);
+  const listen = (change) => {
+    input.dispatchEvent = (event) => {
+      dispatch(event);
+      input.value = change(input.value);
+    };
+  };
+  listen(() => "old");
+  assert.deepEqual(await page.run("fill", "#name", "new"), {
+    error: "the page restored the old value",
+  });
+  assert.equal(await page.run("fill", "#name", "old"), true);
+  listen((value) => value.toUpperCase());
+  assert.equal(await page.run("fill", "#name", "new"), true);
+  assert.equal(input.value, "NEW");
+});
+
 test("fill and type edit contentEditable elements through textContent", async () => {
   const editor = new FakeElement({
     localName: "div",

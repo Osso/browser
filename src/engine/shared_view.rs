@@ -151,7 +151,14 @@ fn execute_script(
         SharedCommand::Title => ("title", String::new(), String::new()),
         SharedCommand::Text(selector) => ("text", selector, String::new()),
         SharedCommand::Eval(script) => ("eval", script, String::new()),
-        SharedCommand::Snapshot(scope, diff) => ("snapshot", scope, diff.to_string()),
+        SharedCommand::Snapshot {
+            scope,
+            diff,
+            baseline,
+        } => {
+            let options = serde_json::json!({"diff": diff, "baseline": baseline});
+            ("snapshot", scope, options.to_string())
+        }
         SharedCommand::Count(selector) => ("count", selector, String::new()),
         SharedCommand::FieldValue(selector) => ("value", selector, String::new()),
         SharedCommand::Attr(selector, name) => ("attr", selector, name),

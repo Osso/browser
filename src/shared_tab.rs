@@ -78,7 +78,12 @@ pub enum SharedCommand {
     Title,
     Text(String),
     Eval(String),
-    Snapshot(String, bool),
+    Snapshot {
+        scope: String,
+        diff: bool,
+        /// The next diff starts here.
+        baseline: bool,
+    },
     /// Base64 PNG of the tab's visible viewport.
     Screenshot,
     ScreenshotElement(String),
@@ -138,7 +143,7 @@ impl fmt::Debug for SharedCommand {
             Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
-            Self::Snapshot(..) => formatter.write_str("Snapshot"),
+            Self::Snapshot { .. } => formatter.write_str("Snapshot"),
             Self::Eval(_) => formatter.debug_tuple("Eval").field(&"<redacted>").finish(),
             Self::Screenshot => formatter.write_str("Screenshot"),
             Self::ScreenshotElement(_) => formatter.write_str("ScreenshotElement(<redacted>)"),
@@ -693,15 +698,28 @@ fn parse_snapshot(argument: &str) -> Result<SharedCommand, String> {
     struct Options {
         scope: Option<String>,
         diff: bool,
+        baseline: Option<bool>,
     }
     if argument.is_empty() {
-        return Ok(SharedCommand::Snapshot(String::new(), false));
+        return Ok(SharedCommand::Snapshot {
+            scope: String::new(),
+            diff: false,
+            baseline: true,
+        });
     }
-    let Options { scope, diff } = serde_json::from_str(argument).map_err(|_| "invalid argument")?;
+    let Options {
+        scope,
+        diff,
+        baseline,
+    } = serde_json::from_str(argument).map_err(|_| "invalid argument")?;
     if scope.as_deref().is_some_and(|s| s.trim().is_empty()) {
         return Err("invalid argument".into());
     }
-    Ok(SharedCommand::Snapshot(scope.unwrap_or_default(), diff))
+    Ok(SharedCommand::Snapshot {
+        scope: scope.unwrap_or_default(),
+        diff,
+        baseline: baseline.unwrap_or(true),
+    })
 }
 
 fn parse_wait(argument: &str) -> Result<SharedCommand, String> {

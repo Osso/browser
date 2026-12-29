@@ -97,12 +97,20 @@ async fn check_readiness(view: &WebView, origin: &str) {
     }
 }
 
+fn snapshot_of(scope: &str, diff: bool) -> SharedCommand {
+    SharedCommand::Snapshot {
+        scope: scope.into(),
+        diff,
+        baseline: true,
+    }
+}
+
 async fn check_snapshots(view: &WebView, origin: &str) {
     use SharedCommand::*;
     let html = r#"<section><label>Name<input id=name value=secret></label><label>Country<select aria-labelledby=chosen><option id=chosen>Italy</option></select></label><ul><li>Item B<button id=edit>Edit</button><textarea>secret</textarea></li></ul><button title=Submit></button><input type=checkbox checked><div style='opacity:0'><button>Invisible</button></div></section>"#;
     let script = format!("document.body.insertAdjacentHTML('beforeend', `{html}`)");
     issue(view, origin, Eval(script)).await.unwrap();
-    let snapshot = |diff| Snapshot("section".into(), diff);
+    let snapshot = |diff| snapshot_of("section", diff);
     let raw = issue(view, origin, snapshot(false)).await.unwrap();
     assert!(!raw.contains("secret"), "{raw}");
     let rows: Value = serde_json::from_str(&raw).unwrap();
@@ -471,9 +479,7 @@ async fn check_full_screenshot(view: &WebView, origin: &str) {
 async fn check_screenshots(view: &WebView, origin: &str) {
     use SharedCommand::*;
     issue(view,origin,Eval("document.body.innerHTML='<button style=\"position:fixed;left:24px;top:40px;width:144px;height:48px;border:0;background:green\" id=clip>Capture</button>'".into())).await.unwrap();
-    let raw = issue(view, origin, Snapshot(String::new(), false))
-        .await
-        .unwrap();
+    let raw = issue(view, origin, snapshot_of("", false)).await.unwrap();
     let rows: Value = serde_json::from_str(&raw).unwrap();
     let target = rows[0]["ref"].as_str().unwrap();
     let encoded = issue(view, origin, ScreenshotElement(target.to_owned()))
@@ -488,9 +494,7 @@ async fn check_screenshots(view: &WebView, origin: &str) {
     assert_ne!(plain, marked);
     assert_eq!(plain, issue(view, origin, Screenshot).await.unwrap());
     assert_eq!(
-        issue(view, origin, Snapshot(String::new(), true))
-            .await
-            .unwrap(),
+        issue(view, origin, snapshot_of("", true)).await.unwrap(),
         "[]"
     );
 }
