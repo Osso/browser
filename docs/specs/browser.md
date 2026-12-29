@@ -1,7 +1,7 @@
 # Browser
 
-A desktop web browser with tab panels, tree tabs, isolated containers, browsing history and
-an address bar. The GPUI window (`gpui-kit` with the `gpui-fast` backend) hosts
+A Linux desktop web browser with tab panels, tree tabs, isolated containers, browsing history and
+an address bar. This spec covers only the Linux browser; the separate macOS app has [its own spec](mac.md). The GPUI window (`gpui-kit` with the `gpui-fast` backend) hosts
 WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 `src/`. See the [engine wiki](../wiki/systems/engine.md) for the architecture
 and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.

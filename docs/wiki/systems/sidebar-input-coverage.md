@@ -89,7 +89,7 @@ This table records the W2e rows from the supplied Sidebery inventory. It does no
 
 | Inventory row | Sidebery default | New status | Proof or gap |
 | --- | --- | --- | --- |
-| `_execute_sidebar_action` | Ctrl+E; mac MacCtrl+E; windows F1 | MATCHED | Seat. Linux default. The browser does not ship macOS or Windows builds. |
+| `_execute_sidebar_action` | Ctrl+E; mac MacCtrl+E; windows F1 | MATCHED | Seat. Linux default. The separate [macOS app](../../specs/mac.md) has no sidebar toggle. There is no Windows build. |
 | `activate` | Alt+Space | PARTIAL | Seat. Acts on native tab/nav selection. Bookmarks, history, and active search results keep their existing dedicated controls. |
 | `reset_selection` | Alt+R | PARTIAL | Code. Acts on native tab/nav selection. Bookmarks, history, and active search results keep their existing dedicated controls. |
 | `loop_panels_forwards` | Unbound | PARTIAL | Code. Loops over native tab panels only. |
