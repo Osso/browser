@@ -31,7 +31,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         if !self.tree.is_pinned(tab) {
-            self.close_tab(tab, window, cx);
+            self.close_tab_only(tab, window, cx);
         }
     }
 }

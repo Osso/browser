@@ -234,8 +234,22 @@ impl HistoryPanel {
     /// Re-reads the store after a visit or title update, only while visible.
     pub(super) fn refresh_if_visible(&mut self, cx: &mut Context<Self>) {
         if self.query.is_some() {
+            let [cursor, anchor] = [self.selected, self.keyboard_anchor].map(|index| {
+                let row = *self.visit_rows.get(index?)?;
+                Some(self.visit_at_row(row)?.id)
+            });
             self.refresh(cx);
+            self.selected = self.visit_index(cursor);
+            self.keyboard_anchor = self.visit_index(anchor);
         }
+    }
+
+    fn visit_index(&self, id: Option<usize>) -> Option<usize> {
+        let shows = |&row: &usize| self.visit_at_row(row).map(|visit| visit.id) == id;
+        self.visit_rows
+            .iter()
+            .position(shows)
+            .filter(|_| id.is_some())
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {

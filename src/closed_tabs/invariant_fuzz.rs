@@ -296,6 +296,7 @@ fn snapshot(position: ClosedPosition) -> ClosedTab {
     ClosedTab {
         position,
         title: format!("Tab {}", position.id).into(),
+        custom_title: None,
         url: format!("https://notes.test/{}", position.id),
         container: None,
         favicon: None,

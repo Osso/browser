@@ -491,6 +491,24 @@ impl Browser {
         cx.notify();
     }
 
+    /// A restored layout can lack the panels that this window shows.
+    #[cfg(feature = "panels")]
+    pub(super) fn leave_missing_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self
+            .tree
+            .ordered_ids()
+            .filter(|&id| !self.tree.is_pinned(id));
+        let mut missing: Vec<_> = shown.filter_map(|id| self.tree.panel(id)).collect();
+        missing.push(self.active_panel);
+        missing.sort_unstable();
+        missing.dedup();
+        missing.retain(|&panel| !self.panel_exists(panel));
+        let next = self.panel_ids()[0];
+        for panel in missing {
+            self.relocate_removed_panel(panel, next, window, cx);
+        }
+    }
+
     #[cfg(feature = "panels")]
     fn forget_removed_panel(&mut self, panel: PanelId) {
         self.panel_tabs.remove(&panel);

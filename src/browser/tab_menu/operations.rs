@@ -85,10 +85,14 @@ impl Browser {
             .is_some_and(|url| matches!(url.scheme(), "http" | "https"))
     }
 
-    pub(super) fn clear_menu_tab_cookies(&self, ids: &[TabId]) {
-        for &id in ids.iter().filter(|&&id| self.can_clear_tab_cookies(id)) {
-            self.engine
-                .send(crate::engine::Command::ClearSiteCookies(id));
+    pub(in crate::browser) fn clear_tab_cookies(&self, ids: &[TabId]) {
+        for id in ids.iter().filter(|&&id| self.can_clear_tab_cookies(id)) {
+            let tab = &self.tabs[id];
+            self.engine.send(crate::engine::Command::ClearSiteCookies {
+                window: self.window_controls.id,
+                container: tab.container.clone(),
+                url: tab.url.clone(),
+            });
         }
     }
 

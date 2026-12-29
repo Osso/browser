@@ -15,6 +15,8 @@ mod sorting;
 use layout::{NamedRow, NamedTool};
 use operations::RelatedTabs;
 
+#[cfg(feature = "bookmarks")]
+pub(super) use paste::captured_link;
 pub(super) use sorting::SortKey;
 use sorting::sort_submenu;
 

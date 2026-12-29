@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Image, SharedString};
 
-use crate::containers::ContainerId;
+use crate::containers::{ContainerId, Containers};
 use crate::engine::TabId;
 use crate::tabs::ClosedPosition;
 
@@ -17,11 +17,25 @@ use crate::tabs::ClosedPosition;
 pub struct ClosedTab {
     pub position: ClosedPosition,
     pub title: SharedString,
+    /// The title that the user gave.
+    pub custom_title: Option<SharedString>,
     pub url: String,
     pub container: Option<ContainerId>,
     pub favicon: Option<Arc<Image>>,
     pub history: Option<String>,
     pub session_storage: Option<String>,
+}
+
+impl ClosedTab {
+    /// As after a restart, a tab whose container the user removed opens without one.
+    pub fn leave_missing_container(&mut self, containers: &Containers) {
+        let id = self.container.as_deref();
+        if id.is_some_and(|id| containers.find(id).is_none()) {
+            self.container = None;
+            self.history = None;
+            self.session_storage = None;
+        }
+    }
 }
 
 pub struct CloseEntry {
@@ -110,6 +124,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{CloseEntry, ClosedTab, ClosedTabs, RestoreScope};
+    use crate::containers::Containers;
     use crate::tabs::{ClosePolicy, ClosedPosition, Placement, TabTree};
 
     #[test]
@@ -274,12 +289,35 @@ mod tests {
         ClosedTab {
             position,
             title: format!("Tab {id}").into(),
+            custom_title: None,
             url: format!("https://notes.test/{id}"),
             container: Some(format!("session-{id}")),
             favicon: None,
             history: Some(format!("history-{id}")),
             session_storage: None,
         }
+    }
+
+    #[test]
+    fn a_closed_tab_leaves_only_a_container_that_is_gone() {
+        let containers = Containers::parse(
+            "[[container]]\nid = 'work'\nname = 'Work'\ncolor = 'blue'\nicon = 'briefcase'",
+        )
+        .unwrap();
+        let mut tree = TabTree::default();
+        tree.insert(1, 0, Placement::PanelEnd);
+        let position = tree.closed_position(1, &HashSet::from([1]));
+        let reopened = |container: &str| {
+            let mut tab = snapshot(position);
+            tab.container = Some(container.into());
+            tab.leave_missing_container(&containers);
+            (tab.container, tab.history)
+        };
+        assert_eq!(
+            reopened("work"),
+            (Some("work".into()), Some("history-1".into()))
+        );
+        assert_eq!(reopened("gone"), (None, None));
     }
 
     #[test]

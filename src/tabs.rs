@@ -1207,6 +1207,7 @@ mod tests {
                     url: url.into(),
                     container,
                     title: "Tab".into(),
+                    custom_title: None,
                     favicon: None,
                     history: None,
                     session_storage: None,

@@ -109,8 +109,8 @@ impl Browser {
             return;
         };
         let text = self.find_bar.input.read(cx).value().to_string();
+        self.find_bar.matches = None;
         let find = if text.is_empty() {
-            self.find_bar.matches = None;
             Find::Finish
         } else {
             Find::Text(text)

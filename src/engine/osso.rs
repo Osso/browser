@@ -340,6 +340,7 @@ impl EngineState {
             | Command::Reload(tab)
             | Command::ReloadBypassCache(tab)
             | Command::Stop(tab)
+            | Command::Print(tab)
             | Command::Load { tab, .. }
             | Command::Input { tab, .. }
             | Command::CopyKey { tab, .. }
@@ -364,6 +365,10 @@ impl EngineState {
                 osso.input(input);
             }
             Command::Input { input, .. } | Command::CopyKey { input, .. } => osso.input(input),
+            Command::Print(_) => {
+                let reason = "the Osso engine cannot print yet".into();
+                emit_event(&self.events, Event::PrintFailed { tab, reason });
+            }
             Command::Focus { focused: false, .. } => osso.held_keys.clear(),
             // The engine cannot stop a load yet, and needs no focus.
             _ => {}
@@ -381,6 +386,9 @@ impl EngineState {
         if is_running {
             osso.send(&json!({ "go": 0 }));
         } else if let Some(address) = address {
+            // The user can have typed another one that the engine never reported.
+            let uri = address.clone();
+            emit_event(&self.events, Event::Uri { tab, uri });
             self.start_osso(tab, &address);
         }
     }

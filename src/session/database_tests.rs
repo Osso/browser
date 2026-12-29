@@ -190,6 +190,25 @@ fn a_legacy_json_session_is_imported_once() -> Result<()> {
 }
 
 #[test]
+fn a_legacy_session_that_cannot_be_renamed_is_restored_and_imported_once() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("session.sqlite");
+    let json = directory.path().join("session.json");
+    let legacy = vec![detailed_window()];
+    let file = SessionFile {
+        windows: legacy.clone(),
+    };
+    fs::write(&json, serde_json::to_vec(&file)?)?;
+    fs::create_dir(directory.path().join("session.json.imported"))?;
+
+    assert_eq!(SessionDb::open(&path)?.windows(), legacy);
+    SessionDb::open(&path)?.write(vec![window(vec![tab(1, "https://example.org/")])])?;
+    assert_eq!(SessionDb::open(&path)?.windows().len(), 1);
+    assert_ne!(SessionDb::open(&path)?.windows(), legacy);
+    Ok(())
+}
+
+#[test]
 fn an_unreadable_legacy_session_is_left_unchanged() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.sqlite");

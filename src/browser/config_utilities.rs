@@ -233,6 +233,7 @@ impl ConfigPage {
             for name in changed {
                 cx.emit(ConfigEvent::Changed(name));
             }
+            cx.emit(ConfigEvent::BackupRestored);
             shortcut_table::reload(&self.prefs, cx);
             "Restored selected categories."
         });

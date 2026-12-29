@@ -223,6 +223,11 @@ impl Browser {
         let Some(panel) = self
             .current_bookmarks_auxiliary()
             .filter(|panel| panel.auto_convert)
+            .filter(|panel| {
+                panel
+                    .root
+                    .is_some_and(|root| self.bookmarks.tree.node(root).is_some())
+            })
         else {
             return false;
         };

@@ -45,14 +45,7 @@ impl HistoryPanel {
     }
 
     pub(in crate::browser) fn selected_visit_count(&self) -> usize {
-        if self.selection.is_empty() {
-            return 0;
-        }
-        self.visit_rows
-            .iter()
-            .filter_map(|&row| self.visit_at_row(row))
-            .filter(|visit| self.selection.contains(&visit.id))
-            .count()
+        self.selected_visits().count()
     }
 
     fn keyboard_index(&self) -> Option<usize> {
@@ -90,7 +83,7 @@ impl HistoryPanel {
             .or_else(|| self.filtering().then_some(0))
     }
 
-    fn visit_at_row(&self, row: usize) -> Option<&Visit> {
+    pub(super) fn visit_at_row(&self, row: usize) -> Option<&Visit> {
         let HistoryRow::Visit { day, visit } = *self.rows.get(row)? else {
             return None;
         };
@@ -196,6 +189,8 @@ mod tests {
         // counts nor becomes the keyboard target.
         panel.selection.extend([3, 2, 1, 99]);
         assert_eq!(panel.selected_visit_count(), 2);
+        let selected: Vec<_> = panel.selected_visits().map(|visit| visit.id).collect();
+        assert_eq!(selected, [1, 2]);
         assert_eq!(
             panel.selected_url().as_deref(),
             Some("https://example.test/1")

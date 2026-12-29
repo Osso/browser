@@ -139,10 +139,12 @@ impl Prefs {
                 section.apply(category, &mut new_values, &mut layout, &mut data)?;
             }
         }
+        let restored = data.names();
         data.save(&self.path, session)?;
         let changed = self.changed_preference_names(&new_values);
         if !changed.is_empty() || layout != self.panel_layout || shortcuts != self.shortcuts {
-            write_preferences(&self.path, &new_values, &layout, &shortcuts)?;
+            write_preferences(&self.path, &new_values, &layout, &shortcuts)
+                .map_err(|error| format!("{error}{restored}"))?;
         }
         self.modified = new_values;
         self.panel_layout = layout;
@@ -245,6 +247,20 @@ impl RestoredAssets {
             self.favicons = Some(decode_favicons(icons)?);
         }
         Ok(())
+    }
+
+    /// Tells after a later error what is already in place.
+    fn names(&self) -> &'static str {
+        #[cfg(feature = "containers")]
+        let has_containers = self.containers.is_some();
+        #[cfg(not(feature = "containers"))]
+        let has_containers = false;
+        match (has_containers, self.favicons.is_some()) {
+            (true, true) => ". The containers and icons are restored.",
+            (true, false) => ". The containers are restored.",
+            (false, true) => ". The icons are restored.",
+            (false, false) => "",
+        }
     }
 
     fn save(self, preferences: &Path, session: &Path) -> Result<(), String> {

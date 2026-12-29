@@ -201,6 +201,10 @@ impl Browser {
             for &id in ids {
                 self.remove_tab_surface(id, cx);
             }
+            if !self.private {
+                // Closing writes the other windows again.
+                browser_app::forget_windows(cx);
+            }
             self.close_browser_window(window, cx);
             return;
         }

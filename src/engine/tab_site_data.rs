@@ -3,76 +3,65 @@
 use std::ffi::{CStr, CString};
 use std::ptr;
 
+use gpui_kit::WindowId;
 use wpe_webkit::{
-    NetworkSession, WebViewExt as _, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
+    WebsiteData, WebsiteDataManager, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
 };
 
-use super::{EngineState, TabId, report_failure};
+use super::{EngineState, report_failure};
+use crate::containers::ContainerId;
 
 impl EngineState {
-    pub(super) fn clear_site_cookies(&self, tab: TabId) {
-        let Some((url, session, private)) = self.cookie_site(tab) else {
+    /// The page itself need not be open.
+    pub(super) fn clear_site_cookies(
+        &self,
+        window: WindowId,
+        container: Option<&ContainerId>,
+        url: &str,
+    ) {
+        let Some(domain) = cookie_domain(url) else {
             return;
         };
-        let Some(domain) = cookie_domain(&url) else {
-            return;
+        let session = self.sessions.find_for_window(window, container);
+        let Some(manager) = session.and_then(|session| session.network.website_data_manager())
+        else {
+            let error = format!("clear cookies: no session for container {container:?}");
+            return report_failure(&self.events, error);
         };
-        let Some(manager) = session.website_data_manager() else {
-            return;
-        };
-        let scope = if private {
-            format!("private tab {tab}")
+        let scope = if self.sessions.private(window).is_some() {
+            "a private tab".to_owned()
         } else {
             domain.clone()
         };
         let events = self.events.clone();
         glib::MainContext::ref_thread_default().spawn_local(async move {
-            let cookies = WebsiteDataTypes::COOKIES;
-            let records = match manager.fetch_future(cookies).await {
-                Ok(records) => records,
+            match remove_cookies(&manager, &domain).await {
+                Ok(()) => log::info!("Cleared cookies for {scope}"),
                 Err(error) => {
-                    return report_failure(&events, format!("read cookies for {scope}: {error}"));
+                    report_failure(&events, format!("clear cookies for {scope}: {error}"))
                 }
-            };
-            let site: Vec<_> = records
-                .iter()
-                .filter(|record| {
-                    record
-                        .name()
-                        .is_some_and(|name| matches_cookie_domain(&name, &domain))
-                })
-                .collect();
-            if site.is_empty() {
-                return;
             }
-            manager.remove(
-                cookies,
-                &site,
-                gio::Cancellable::NONE,
-                move |result| match result {
-                    Ok(()) => log::info!("Cleared cookies for {scope} in tab {tab}'s session"),
-                    Err(error) => {
-                        report_failure(&events, format!("clear cookies for {scope}: {error}"))
-                    }
-                },
-            );
         });
     }
+}
 
-    fn cookie_site(&self, tab: TabId) -> Option<(String, NetworkSession, bool)> {
-        if let Some(active) = self.tabs.get(&tab) {
-            let view = &active.web_view;
-            let private = active
-                .window
-                .is_some_and(|id| self.sessions.private(id).is_some());
-            return Some((view.uri()?.to_string(), view.network_session()?, private));
-        }
-        let saved = self.unloaded.get(&tab)?;
-        let (url, container) = saved.site()?;
-        let session = self.sessions.find_for_window(saved.window, container)?;
-        let private = self.sessions.private(saved.window).is_some();
-        Some((url.to_owned(), session.network.clone(), private))
+async fn remove_cookies(manager: &WebsiteDataManager, domain: &str) -> Result<(), glib::Error> {
+    let cookies = WebsiteDataTypes::COOKIES;
+    let records = manager.fetch_future(cookies).await?;
+    let is_of_site = |record: &&WebsiteData| {
+        let name = record.name();
+        name.is_some_and(|name| matches_cookie_domain(&name, domain))
+    };
+    let site: Vec<_> = records.iter().filter(is_of_site).collect();
+    if site.is_empty() {
+        return Ok(());
     }
+    let (done, removed) = futures::channel::oneshot::channel();
+    manager.remove(cookies, &site, gio::Cancellable::NONE, move |result| {
+        let _ = done.send(result);
+    });
+    // WebKit always answers. A dropped answer means that Browser ends.
+    removed.await.unwrap_or(Ok(()))
 }
 
 fn cookie_domain(url: &str) -> Option<String> {

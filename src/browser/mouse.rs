@@ -9,7 +9,7 @@ use super::Browser;
 use super::sidebar_search::Destination;
 use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
-use crate::engine::{Command, TabId};
+use crate::engine::TabId;
 #[cfg(feature = "panels")]
 use crate::panel_layout::NewTabButton;
 use crate::prefs::Prefs;
@@ -351,7 +351,7 @@ impl Browser {
             "dup_child" => self.duplicate_tab(tab, true, window, cx),
             "pin" => self.toggle_pin(tab, cx),
             "mute" => self.toggle_mute(tab, cx),
-            "clear_cookies" => self.engine.send(Command::ClearSiteCookies(tab)),
+            "clear_cookies" => self.clear_tab_cookies(&[tab]),
             "exp" => self.toggle_fold(tab, cx),
             "new_child" if !self.tree.is_pinned(tab) => {
                 self.open_related_tab(tab, Placement::LastChildOf(tab), None, window, cx)

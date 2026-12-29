@@ -120,7 +120,11 @@ impl SessionDb {
         };
         self.write(file.windows)?;
         let imported = json.with_file_name("session.json.imported");
-        fs::rename(json, &imported).with_context(|| format!("rename {}", json.display()))
+        // The database now has the session, and only a new one imports.
+        if let Err(error) = fs::rename(json, &imported) {
+            log::error!("rename the imported {}: {error}", json.display());
+        }
+        Ok(())
     }
 }
 

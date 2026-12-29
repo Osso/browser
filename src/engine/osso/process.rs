@@ -168,6 +168,8 @@ impl Listener {
         }
         for WindowTab { tab, .. } in shared.windows.values() {
             log::error!("osso engine of tab {tab}: {error}");
+            let request = None;
+            self.emit(Event::ScriptDialog { tab: *tab, request });
             self.emit(Event::PageStopped { tab: *tab });
         }
     }

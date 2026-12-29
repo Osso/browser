@@ -50,16 +50,6 @@ impl UnloadedTab {
     }
 
     #[cfg(feature = "containers")]
-    pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
-        Some((self.url.as_deref()?, self.container.as_ref()))
-    }
-
-    #[cfg(not(feature = "containers"))]
-    pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
-        Some((self.url.as_deref()?, None))
-    }
-
-    #[cfg(feature = "containers")]
     pub(super) fn change_container(
         &mut self,
         containers: &Containers,
@@ -300,18 +290,12 @@ sites = ["work.test"]
         assert!(free.session_storage.is_some());
         free.change_container(&containers, Some("other".into()));
         assert!(free.session_storage.is_none());
-        assert_eq!(
-            free.site(),
-            Some(("https://example.test/", Some(&"other".into())))
-        );
+        assert_eq!(free.container.as_deref(), Some("other"));
         free.change_container(&containers, None);
-        assert_eq!(free.site(), Some(("https://example.test/", None)));
+        assert_eq!(free.container.as_deref(), None);
 
         let mut ruled = unloaded("https://mail.work.test/");
         ruled.change_container(&containers, Some("other".into()));
-        assert_eq!(
-            ruled.site(),
-            Some(("https://mail.work.test/", Some(&"work".into())))
-        );
+        assert_eq!(ruled.container.as_deref(), Some("work"));
     }
 }

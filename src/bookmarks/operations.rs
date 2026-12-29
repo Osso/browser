@@ -672,11 +672,7 @@ impl Bookmarks {
         let Some(folder) = self.node(id).filter(|node| node.kind == Kind::Folder) else {
             return false;
         };
-        !folder.folder_only
-            && self
-                .nodes
-                .iter()
-                .any(|child| is_first_matching_link(folder, child))
+        self.nodes.iter().any(|child| folder.has_own_page(child))
     }
 
     pub fn restore_tabs(&self, ids: &[BookmarkId], preserve_tree: bool) -> Vec<TabBookmark> {
@@ -695,8 +691,7 @@ impl Bookmarks {
             if node.kind == Kind::Folder {
                 folders.insert(node.id);
                 // In tree order the folder's own page, if present, is the next row.
-                let page =
-                    nodes.next_if(|child| !node.folder_only && is_first_matching_link(node, child));
+                let page = nodes.next_if(|child| node.has_own_page(child));
                 tabs.push(TabBookmark {
                     id: node.id,
                     parent,
@@ -802,11 +797,15 @@ fn match_saved_entries(
     (matches, siblings)
 }
 
-fn is_first_matching_link(folder: &Node, child: &Node) -> bool {
-    child.parent == Some(folder.id)
-        && child.index == 0
-        && child.url.is_some()
-        && child.title == folder.title
+impl Node {
+    /// Tells if the folder is a saved tab with children, and `child` has its page.
+    pub(super) fn has_own_page(&self, child: &Node) -> bool {
+        !self.folder_only
+            && child.parent == Some(self.id)
+            && child.index == 0
+            && child.url.is_some()
+            && child.title == self.title
+    }
 }
 
 fn clone_bookmark_branches(

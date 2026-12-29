@@ -61,6 +61,7 @@ impl Browser {
                 ClosedTab {
                     position,
                     title: state.display_title().clone(),
+                    custom_title: state.custom_title.clone(),
                     url: state.url.clone(),
                     container: state.container.clone(),
                     favicon: state.favicon.clone(),
@@ -152,7 +153,7 @@ impl Browser {
 
     fn restore_snapshots(
         &mut self,
-        snapshots: Vec<ClosedTab>,
+        mut snapshots: Vec<ClosedTab>,
         activate: Option<TabId>,
         target: Option<Drop>,
         window: &mut Window,
@@ -164,6 +165,9 @@ impl Browser {
         let Some(surfaces) = self.allocate_restore_surfaces(snapshots.len(), window, cx) else {
             return;
         };
+        for tab in &mut snapshots {
+            tab.leave_missing_container(&self.containers);
+        }
         let ids = snapshots
             .iter()
             .zip(&surfaces)
@@ -269,6 +273,7 @@ impl Browser {
             id,
             TabState {
                 title: tab.title.clone(),
+                custom_title: tab.custom_title.clone(),
                 url: tab.url.clone(),
                 container: tab.container.clone(),
                 favicon: tab.favicon.clone(),

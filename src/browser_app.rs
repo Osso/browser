@@ -17,7 +17,7 @@ use crate::{Profile, browser_window_options, exit, page};
 
 pub(crate) mod cli_targets;
 mod session_store;
-pub(crate) use session_store::schedule_session_write;
+pub(crate) use session_store::{forget_windows, schedule_session_write};
 
 pub(crate) enum StartWindow {
     Blank,
@@ -299,7 +299,9 @@ fn save_before_quit(cx: &mut App) {
 pub(crate) fn refresh_preferences(cx: &mut App) {
     cx.defer(|cx| {
         for window in windows(cx) {
-            let _ = window.update(cx, |browser, _, cx| browser.refresh_preferences(cx));
+            let _ = window.update(cx, |browser, window, cx| {
+                browser.refresh_preferences(window, cx)
+            });
         }
     });
 }

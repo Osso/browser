@@ -198,7 +198,11 @@ impl Browser {
             .update(cx, |panel, cx| panel.refresh_if_visible(cx));
     }
 
-    pub(crate) fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "panels")]
+        self.leave_missing_panels(window, cx);
+        #[cfg(not(feature = "panels"))]
+        let _ = window;
         self.refresh_idle_sleep_pref(cx);
         if self.apply_tree_limit() {
             self.session_changed(cx);
@@ -521,6 +525,9 @@ impl Browser {
         if self.tabs.is_empty() {
             self.close_browser_window(window, cx);
             return;
+        }
+        for &id in ids {
+            self.skip_retired_reload(id, window, cx);
         }
         if let Some(successor) = successor {
             self.select_tab(successor, window, cx);

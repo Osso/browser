@@ -5,9 +5,10 @@ use regex::{Captures, Regex};
 
 use crate::bookmarks::{SavedBookmark, TabBookmark};
 use crate::browser::bookmarks_panel::bookmarkable_url;
+use crate::browser::tab_menu::captured_link;
 
 static CLIPBOARD_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)<a\b[^>]*\bhref\s*=\s*"(?P<html_url>[^"]+)"[^>]*>(?P<html_title>.*?)</a>|\[(?P<md_title>[^\]]*)\]\((?P<md_url>[^)\s]+)\)|(?P<url>[a-z][a-z0-9+.\-]*:[^\s<>]+)"#)
+    Regex::new(r#"(?i)<a\b[^>]*\bhref\s*=\s*"(?P<html_url>[^"]+)"[^>]*>(?P<html_title>.*?)</a>|\[(?P<md_title>[^\]]*)\]\((?P<md_url>(?:[^()\s]|\([^()\s]*\))+)\)|(?P<url>[a-z][a-z0-9+.\-]*:[^\s<>]+)"#)
         .expect("valid clipboard link expression")
 });
 
@@ -65,20 +66,11 @@ fn push_item(
 }
 
 fn read_link(parts: Captures<'_>) -> Option<(String, String)> {
-    let url = parts
-        .name("html_url")
-        .or_else(|| parts.name("md_url"))
-        .or_else(|| parts.name("url"))?
-        .as_str();
-    if !bookmarkable_url(url) {
+    let (url, title) = captured_link(&parts)?;
+    if !bookmarkable_url(&url) {
         return None;
     }
-    let title = parts.name("html_title").or_else(|| parts.name("md_title"));
-    let title = title
-        .map(|value| value.as_str())
-        .filter(|value| !value.is_empty())
-        .unwrap_or(url);
-    Some((title.to_owned(), url.to_owned()))
+    Some((title.unwrap_or_else(|| url.clone()), url))
 }
 
 fn with_link_descendants(items: Vec<TabBookmark>) -> Vec<TabBookmark> {
@@ -102,6 +94,25 @@ mod fuzz;
 mod tests {
     use super::parse_bookmark_clipboard;
     use crate::bookmarks::{Bookmarks, Kind, OTHER};
+
+    #[test]
+    fn a_pasted_link_keeps_its_whole_address() {
+        let entries = parse_bookmark_clipboard(concat!(
+            "[Mercury](https://example.test/wiki/Mercury_(planet))\n",
+            r#"<a href="https://example.test/?a=1&amp;b=2">A &amp; B</a>"#
+        ));
+        let links: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.title.as_str(), entry.url.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("Mercury", "https://example.test/wiki/Mercury_(planet)"),
+                ("A & B", "https://example.test/?a=1&b=2")
+            ]
+        );
+    }
 
     #[test]
     fn saved_clipboard_tree_keeps_nested_folders_html_and_markdown_links() {

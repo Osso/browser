@@ -138,10 +138,11 @@ impl HistoryPanel {
         }
     }
 
+    /// The selected visits that the panel shows. Those of a folded day do not count.
     pub(super) fn selected_visits(&self) -> impl Iterator<Item = &Visit> {
-        self.days
+        self.visit_rows
             .iter()
-            .flat_map(|day| &day.visits)
+            .filter_map(|&row| self.visit_at_row(row))
             .filter(|visit| self.selection.contains(&visit.id))
     }
 
@@ -562,6 +563,8 @@ mod tests {
                 visits: ids.map(visit).to_vec(),
             })
             .to_vec();
+        panel.query = Some("page".into());
+        panel.rebuild_rows();
         panel.selection = HashSet::from([8, 5]);
 
         assert_eq!(

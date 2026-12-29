@@ -64,6 +64,13 @@ impl Logins {
         }
     }
 
+    /// Tells if the picker opened from a field of the page.
+    pub(super) fn is_inline(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.inline.is_some())
+    }
+
     pub(super) fn receive_accounts(&mut self, tab: TabId, query: u64, result: LoginList) {
         if let Some(popup) = self.popup.as_mut() {
             popup.receive_accounts(tab, query, result);

@@ -13,7 +13,7 @@ use crate::browser::controls::well;
 use crate::browser::style::{self, scaled_px};
 use crate::colors::ContainerColor;
 #[cfg(feature = "containers")]
-use crate::containers::ContainerId;
+use crate::containers::{ContainerId, Containers};
 use crate::engine::TabId;
 use crate::panel_layout::MoveRule;
 use crate::tabs::PanelId;
@@ -29,6 +29,8 @@ pub(in crate::browser) struct SiteEditor {
     saved_container: Option<ContainerId>,
     panel: Option<PanelId>,
     top_level_only: bool,
+    /// The panel and `top_level_only` before the user edits.
+    saved_place: (Option<PanelId>, bool),
     error: Option<String>,
 }
 
@@ -91,6 +93,7 @@ impl Browser {
             container,
             panel,
             top_level_only,
+            saved_place: (panel, top_level_only),
             error: None,
         }));
         self.focus_content(window, cx);
@@ -126,12 +129,22 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         #[cfg(feature = "containers")]
-        if editor.container != editor.saved_container {
-            let mut config = (*self.containers).clone();
-            config.set_site(&editor.host, editor.container.as_deref())?;
-            self.persist_containers(config, cx)?;
+        let containers = self.containers_with_site(editor)?;
+        self.save_site_panel_rule(editor, cx)?;
+        #[cfg(feature = "containers")]
+        if let Some(containers) = containers {
+            self.persist_containers(containers, cx)?;
         }
-        self.save_site_panel_rule(editor, cx)
+        Ok(())
+    }
+    #[cfg(feature = "containers")]
+    fn containers_with_site(&self, editor: &SiteEditor) -> Result<Option<Containers>, String> {
+        if editor.container == editor.saved_container {
+            return Ok(None);
+        }
+        let mut config = (*self.containers).clone();
+        config.set_site(&editor.host, editor.container.as_deref())?;
+        Ok(Some(config))
     }
     fn apply_saved_site_rules(
         &mut self,
@@ -156,6 +169,14 @@ impl Browser {
         } else {
             pattern.into()
         };
+        let is_same_rule = match &editor.saved_pattern {
+            Some(saved) if is_host_rule(saved, &editor.host) => draft.trim().is_empty(),
+            Some(saved) => *saved == pattern,
+            None => editor.panel.is_none(),
+        };
+        if is_same_rule && editor.saved_place == (editor.panel, editor.top_level_only) {
+            return Ok(());
+        }
         for mut panel in layout.panels().to_vec() {
             panel.move_rules.retain(|rule| {
                 let edited = editor.saved_pattern.as_deref() == Some(rule.url.as_str());

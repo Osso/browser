@@ -791,7 +791,9 @@ impl PanelLayout {
         {
             return None;
         }
-        panel.move_excluded_to.filter(|&id| id != current)
+        // An editor that was open while another window removed the panel can still name it.
+        let destination = panel.move_excluded_to?;
+        (destination != current && self.find(destination).is_some()).then_some(destination)
     }
 
     fn active_move_rules(&self) -> impl Iterator<Item = (PanelId, &MoveRule)> {
@@ -1569,6 +1571,11 @@ mod tests {
         reddit.move_rules = vec![rule("c.test", false)];
         layout.update(reddit);
         assert_eq!(route(&layout), Some(2));
+
+        let mut stale = layout.clone();
+        stale.remove(2);
+        stale.update(tabs.clone());
+        assert_eq!(route(&stale), None);
 
         tabs.move_rules.clear();
         layout.update(tabs);

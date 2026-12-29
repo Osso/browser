@@ -38,6 +38,7 @@ mod history_panel;
 #[cfg(not(feature = "history"))]
 #[path = "browser/history_panel_disabled.rs"]
 mod history_panel;
+mod html_references;
 mod login_start;
 mod logins;
 mod media_permission;
@@ -231,7 +232,6 @@ impl TabState {
             self.cached_favicon = None;
         }
         self.adornments.clear_title_idle();
-        self.clear_media_playback();
         self.session_history = None;
         self.url = uri;
         true
@@ -534,8 +534,13 @@ impl Browser {
                 self.sync_site_connection(tab, cx);
             }
             Event::PageStopped { tab } => {
-                self.update_tab(tab, |state| state.media_permission = None);
+                self.update_tab(tab, |state| {
+                    state.media_permission = None;
+                    state.loading = false;
+                });
                 self.set_page_stopped(tab, true, cx);
+                self.skip_retired_reload(tab, window, cx);
+                self.sync_toolbar(tab, window, cx);
             }
             Event::PageStarted { tab } => {
                 self.update_tab(tab, |state| state.media_permission = None);
@@ -926,6 +931,7 @@ impl Browser {
     ) {
         let name = match event {
             ConfigEvent::Changed(name) => name,
+            ConfigEvent::BackupRestored => return browser_app::refresh_preferences(cx),
             ConfigEvent::ClearFavicons => return self.start_favicon_clear(cx),
             ConfigEvent::OpenCertificateApprovals => {
                 return self.load(CERTIFICATES_URL.into(), window, cx);
@@ -1222,6 +1228,9 @@ impl Browser {
     }
 
     fn focus_address(&mut self, _: &FocusAddress, window: &mut Window, cx: &mut Context<Self>) {
+        if self.script_dialog.is_some() {
+            return;
+        }
         self.toolbar
             .update(cx, |toolbar, cx| toolbar.focus_address(window, cx));
     }
@@ -1587,9 +1596,14 @@ impl Browser {
         if self.close_bookmark_popup(window, cx) {
             return;
         }
+        let is_inline = self.logins.is_inline();
         if self.close_logins(cx) {
-            self.toolbar
-                .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
+            if is_inline {
+                self.focus_content(window, cx);
+            } else {
+                self.toolbar
+                    .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
+            }
             return;
         }
         if self.sidebar_destination().view() == SidebarView::History

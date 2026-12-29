@@ -49,8 +49,19 @@ pub(super) fn write_open_windows(cx: &mut App) {
 }
 
 pub(super) fn write_windows(windows: Vec<WindowSession>, cx: &mut App) {
+    if !windows.is_empty() {
+        replace_windows(windows, cx);
+    }
+}
+
+/// The user has moved every tab out of the windows that a restart restores.
+pub(crate) fn forget_windows(cx: &mut App) {
+    replace_windows(Vec::new(), cx);
+}
+
+fn replace_windows(windows: Vec<WindowSession>, cx: &mut App) {
     cx.global_mut::<BrowserApp>().session_save.take();
-    if windows.is_empty() || !restore_enabled(cx) {
+    if !restore_enabled(cx) {
         return;
     }
     let app = cx.global_mut::<BrowserApp>();

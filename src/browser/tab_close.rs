@@ -37,6 +37,16 @@ impl Browser {
         self.request_tab_close(&[id], None, false, window, cx);
     }
 
+    /// Keeps the children, also if the settings close them with their parent.
+    pub(super) fn close_tab_only(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_tab_close(&[id], Some(CloseChildren::None), false, window, cx);
+    }
+
     pub(super) fn close_tab_from_pointer(
         &mut self,
         id: TabId,

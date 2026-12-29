@@ -48,6 +48,11 @@ impl Bookmarks {
         }
         let mut children = self.unordered_child_lists(|_| true);
         let mut groups = selected_groups(selected, expanded, &mut children, by);
+        for (&parent, nodes) in &mut groups {
+            // A saved tab keeps its own page before those of its children.
+            let folder = self.node(parent);
+            nodes.retain(|node| !folder.is_some_and(|folder| folder.has_own_page(node)));
+        }
         groups.retain(|_, nodes| nodes.len() > 1);
         groups
             .into_iter()
@@ -223,6 +228,32 @@ mod tests {
         assert_eq!(ids(&tree, OTHER), [open, alpha, zulu, separator]);
         assert_eq!(ids(&tree, open), [closed, open_a, open_z]);
         assert_eq!(ids(&tree, closed), [closed_z, closed_a]);
+    }
+
+    #[test]
+    fn a_sorted_saved_tab_keeps_its_own_page_first() {
+        let mut tree = Bookmarks::default();
+        let zebra = tree
+            .insert(OTHER, Kind::Folder, "Zebra".into(), None, 1)
+            .unwrap();
+        let [page, beta, alpha] = ["Zebra", "Beta", "Alpha"]
+            .map(|name| link(&mut tree, zebra, name, &format!("https://{name}.test")));
+        tree.sort_selected(&[zebra], |_| true, Sort::Title, false)
+            .unwrap();
+        assert_eq!(ids(&tree, zebra), [page, alpha, beta]);
+        let restored = tree.restore_tabs(&[zebra], true);
+        let parents: Vec<_> = restored
+            .iter()
+            .map(|tab| (tab.title.as_str(), tab.parent, tab.url.is_some()))
+            .collect();
+        assert_eq!(
+            parents,
+            [
+                ("Zebra", None, true),
+                ("Alpha", Some(zebra), true),
+                ("Beta", Some(zebra), true)
+            ]
+        );
     }
 
     #[test]

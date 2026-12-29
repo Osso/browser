@@ -158,7 +158,11 @@ pub enum Command {
         uri: String,
         sha256: String,
     },
-    ClearSiteCookies(TabId),
+    ClearSiteCookies {
+        window: WindowId,
+        container: Option<ContainerId>,
+        url: String,
+    },
     CopyNavigation {
         from: TabId,
         to: TabId,
@@ -2205,7 +2209,11 @@ impl EngineState {
                     log::error!("Save site zoom: {error:#}");
                 }
             }),
-            Command::ClearSiteCookies(tab) => self.clear_site_cookies(tab),
+            Command::ClearSiteCookies {
+                window,
+                container,
+                url,
+            } => self.clear_site_cookies(window, container.as_ref(), &url),
             Command::CopyNavigation {
                 from,
                 to,

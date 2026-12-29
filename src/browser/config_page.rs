@@ -38,6 +38,8 @@ const TRANSPARENT: u32 = 0x00000000;
 
 pub enum ConfigEvent {
     Changed(String),
+    /// The panels can be other ones now.
+    BackupRestored,
     ClearFavicons,
     OpenCertificateApprovals,
 }

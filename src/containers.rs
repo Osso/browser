@@ -138,6 +138,8 @@ impl Containers {
             .find(|existing| existing.id == entry.id)
         {
             *existing = entry.clone();
+        } else if !entry.id.is_empty() {
+            return Err("This container no longer exists.".into());
         } else {
             loop {
                 draft.next_id = draft
@@ -459,12 +461,18 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         let mut edited = reopened.find(&id).unwrap().clone();
         assert_eq!(edited.proxy.as_deref(), Some(proxy));
         edited.proxy = Some(format!("{proxy}/unexpected"));
-        let error = reopened.edit(edited).unwrap_err();
+        let error = reopened.edit(edited.clone()).unwrap_err();
         assert_eq!(
             error,
             "A proxy URL cannot include a path, query or fragment."
         );
         assert_eq!(reopened.find(&id).unwrap().proxy.as_deref(), Some(proxy));
+
+        reopened.remove(&id).unwrap();
+        let before = reopened.clone();
+        edited.proxy = None;
+        assert!(reopened.edit(edited).is_err());
+        assert_eq!(reopened, before);
     }
 
     #[test]

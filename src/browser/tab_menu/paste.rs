@@ -5,7 +5,7 @@ use regex::Regex;
 use url::Url;
 
 use super::Browser;
-use crate::browser::{GROUP_URL, TabState, tab_lifecycle::ViewLifecycle};
+use crate::browser::{GROUP_URL, TabState, html_references, tab_lifecycle::ViewLifecycle};
 use crate::engine::TabId;
 use crate::settings::Settings;
 use crate::tabs::{PanelId, Placement, TabPosition};
@@ -156,22 +156,29 @@ fn read_clipboard_tabs(text: &str) -> Vec<PastedTab> {
 }
 
 fn link_from_capture(parts: regex::Captures<'_>, indent: usize) -> Option<PastedTab> {
-    let raw = parts
-        .name("html_url")
-        .or_else(|| parts.name("md_url"))
-        .or_else(|| parts.name("url"))?;
-    let url = Url::parse(raw.as_str()).ok()?.to_string();
-    let label = parts.name("html_title").or_else(|| parts.name("md_title"));
-    let title = label
-        .map(|value| value.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| clipboard_link_title(&url));
+    let (raw, label) = captured_link(&parts)?;
+    let url = Url::parse(&raw).ok()?.to_string();
+    let title = label.unwrap_or_else(|| clipboard_link_title(&url));
     Some(PastedTab {
         url: Some(url),
         title,
         indent,
     })
+}
+
+/// The address and the label, if it has one, of a pasted HTML, Markdown or plain link.
+pub(in crate::browser) fn captured_link(
+    parts: &regex::Captures<'_>,
+) -> Option<(String, Option<String>)> {
+    let text = |name| parts.name(name).map(|value| value.as_str());
+    let (url, label) = if let Some(url) = text("html_url") {
+        let label = text("html_title").map(|label| html_references::decode(label).into_owned());
+        (html_references::decode(url).into_owned(), label)
+    } else {
+        let url = text("md_url").or_else(|| text("url"))?;
+        (url.to_owned(), text("md_title").map(str::to_owned))
+    };
+    Some((url, label.filter(|label| !label.is_empty())))
 }
 
 fn clipboard_link_title(url: &str) -> String {
@@ -244,6 +251,18 @@ about:config data:text/plain,Hello"#;
                 ("Bookmarks", false, 2),
                 ("https://example.org/notes", true, 4)
             ]
+        );
+        let items = read_clipboard_tabs(
+            r#"<a href="https://example.test/?a=1&amp;b=2">A &amp; B</a> https://example.test/?x&amp;y"#,
+        );
+        assert_eq!(items[0].title, "A & B");
+        assert_eq!(
+            items[0].url.as_deref(),
+            Some("https://example.test/?a=1&b=2")
+        );
+        assert_eq!(
+            items[1].url.as_deref(),
+            Some("https://example.test/?x&amp;y")
         );
         // Blank lines are skipped, list bullets leave plain headings, and an
         // empty link label falls back to the normalized URL.
