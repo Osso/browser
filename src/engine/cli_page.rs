@@ -109,6 +109,20 @@ impl EngineState {
             let _ = reply.send(result);
             return;
         }
+        // These records are in this process, so that a dialog does not hold them.
+        if let SharedCommand::FailedRequests = command {
+            let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
+            return;
+        }
+        if let SharedCommand::Downloads = command {
+            let downloads = entry.downloads.as_ref().filter(|list| list.is_listed());
+            let _ = reply.send(
+                downloads
+                    .map(Downloads::to_json)
+                    .ok_or("unavailable".into()),
+            );
+            return;
+        }
         if entry
             .dialogs
             .as_ref()
@@ -125,19 +139,6 @@ impl EngineState {
                 Some(error) => drop(reply.send(Err(error))),
                 None => shared_view::poll_document(entry, command, reply),
             };
-        }
-        if let SharedCommand::FailedRequests = command {
-            let _ = reply.send(Ok(entry.failed_requests.snapshot_json()));
-            return;
-        }
-        if let SharedCommand::Downloads = command {
-            let downloads = entry.downloads.as_ref().filter(|list| list.is_listed());
-            let _ = reply.send(
-                downloads
-                    .map(Downloads::to_json)
-                    .ok_or("unavailable".into()),
-            );
-            return;
         }
         if let SharedCommand::EnpassFill {
             origin,
@@ -241,6 +242,7 @@ pub(super) struct TabDocument<'a> {
     pub(super) view: &'a WebView,
     pub(super) state: &'a super::ViewPasskeyState,
     pub(super) failures: &'a FailedRequests,
+    pub(super) dialogs: Option<&'a Rc<super::script_dialog::Dialogs>>,
 }
 
 impl super::EngineTab {
@@ -249,6 +251,7 @@ impl super::EngineTab {
             view: &self.web_view,
             state: &self.passkeys,
             failures: &self.failed_requests,
+            dialogs: self.dialogs.as_ref(),
         }
     }
 }
@@ -256,6 +259,7 @@ impl super::EngineTab {
 pub(super) fn dispatch_when_ready(document: TabDocument, command: SharedCommand, reply: CliReply) {
     let ready = displayed_document(document, load_wait(&command));
     let failures = document.failures.clone();
+    let dialogs = document.dialogs.cloned();
     glib::MainContext::default().spawn_local(async move {
         let mut ready = ready.await;
         // A picture of an error page is still useful.
@@ -263,7 +267,7 @@ pub(super) fn dispatch_when_ready(document: TabDocument, command: SharedCommand,
             ready = without_page_error(ready, &failures);
         }
         match ready {
-            Ok((view, origin)) => shared_view::execute(&view, &origin, command, reply),
+            Ok((view, origin)) => shared_view::execute(&view, &origin, command, dialogs, reply),
             Err(error) => drop(reply.send(Err(error))),
         }
     });

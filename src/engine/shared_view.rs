@@ -1,12 +1,14 @@
 //! Page-only commands for opted-in, non-private shared tabs.
 
-use std::sync::mpsc::SyncSender;
+use std::{rc::Rc, sync::mpsc::SyncSender};
 
 use base64::Engine as _;
+use futures::future::{Either, select};
 use url::Url;
 use wpe_platform::{Modifiers, ViewExt as _};
 use wpe_webkit::{JavascriptError, SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
+use super::script_dialog::Dialogs;
 use crate::shared_tab::SharedCommand;
 
 pub(super) mod page_input;
@@ -29,7 +31,13 @@ pub(super) fn poll_document(
     let committed = entry.passkeys.borrow().document_id.is_some();
     let current = entry.web_view.uri().as_deref().and_then(origin);
     if committed && let Some(allowed) = current {
-        execute_script(&entry.web_view, &allowed, command, reply);
+        execute_script(
+            &entry.web_view,
+            &allowed,
+            command,
+            entry.dialogs.clone(),
+            reply,
+        );
         return;
     }
     let empty = if matches!(command, SharedCommand::Count(_)) {
@@ -90,6 +98,7 @@ pub(super) fn execute(
     web_view: &WebView,
     allowed: &str,
     command: SharedCommand,
+    dialogs: Option<Rc<Dialogs>>,
     reply: SyncSender<Result<String, String>>,
 ) {
     let committed = match committed_origin(web_view) {
@@ -126,7 +135,7 @@ pub(super) fn execute(
         }
         SharedCommand::ScreenshotAnnotated => capture_controls(web_view, &committed, None, reply),
         SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),
-        command => execute_script(web_view, &committed, command, reply),
+        command => execute_script(web_view, &committed, command, dialogs, reply),
     }
 }
 
@@ -134,6 +143,7 @@ fn execute_script(
     web_view: &WebView,
     committed: &str,
     command: SharedCommand,
+    dialogs: Option<Rc<Dialogs>>,
     reply: SyncSender<Result<String, String>>,
 ) {
     let (operation, target, value) = match command {
@@ -160,11 +170,29 @@ fn execute_script(
     let view = web_view.clone();
     let committed = committed.to_owned();
     glib::MainContext::ref_thread_default().spawn_local(async move {
-        let result = run_page_operation(&view, &committed, operation, &target, &value)
+        let work = run_page_operation(&view, &committed, operation, &target, &value);
+        let result = unless_dialog(dialogs.as_deref(), work)
             .await
             .and_then(|value| page_result(operation, &value));
         answer(&reply, result);
     });
+}
+
+/// A dialog that the operation opens holds its script until somebody answers the dialog.
+async fn unless_dialog<T>(
+    dialogs: Option<&Dialogs>,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(shown) = dialogs.map(Dialogs::next_shown) else {
+        return work.await;
+    };
+    match select(shown, Box::pin(work)).await {
+        Either::Left((Ok(()), _)) => {
+            Err("the command opened a JavaScript dialog and waits for its answer".into())
+        }
+        Either::Left((Err(_), work)) => work.await,
+        Either::Right((result, _)) => result,
+    }
 }
 
 /// Runs one operation of `shared_page.js` and returns its value, or its error.

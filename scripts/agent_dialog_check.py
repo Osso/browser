@@ -21,6 +21,7 @@ PAGE = b"""<!doctype html>
 <meta charset="utf-8">
 <title>Dialog smoke fixture</title>
 <button id="start" type="button">Run dialog sequence</button>
+<input id="terms" type="checkbox" onclick="this.dataset.answer = confirm('Smoke check')">
 <script>
 document.querySelector('#start').addEventListener('click', () => {
     const result = {
@@ -134,6 +135,17 @@ def check_dialogs(call, origin):
         raise AssertionError(f"Dialog remained after the sequence: {pending!r}")
 
 
+def check_dialog_of_an_edit(call, origin):
+    call("check", "#terms", refusal="opened a javascript dialog")
+    confirm = wait_dialog(call, origin, "confirm", "Smoke check", set())
+    if json.loads(call("--json", "failed-requests")) is None:
+        raise AssertionError("The failed requests were not readable behind a dialog")
+    call("dialog", "accept", confirm)
+    answer = call("get", "attr", "#terms", "data-answer")
+    if answer != "true":
+        raise AssertionError(f"Expected the answer to reach the page, got {answer!r}")
+
+
 def check(cli, browser):
     session = f"dialog-smoke-{uuid.uuid4().hex}"
     env = dict(os.environ)
@@ -164,9 +176,10 @@ def check(cli, browser):
         try:
             call("open", f"{origin}/dialog.html")
             check_dialogs(call, origin)
+            check_dialog_of_an_edit(call, origin)
         finally:
             call("close")
-    print(f"PASS {browser}: alert, confirm, prompt, dismiss, and stale dialog ID")
+    print(f"PASS {browser}: alert, confirm, prompt, dismiss, stale dialog ID, and the dialog of an edit")
 
 
 def main():

@@ -58,7 +58,7 @@ async fn issue(view: &WebView, origin: &str, command: SharedCommand) -> Result<S
         command => command,
     };
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    execute(view, origin, command, tx);
+    execute(view, origin, command, None, tx);
     // Allow the full three-second actionability timeout plus the WebKit round trip.
     for _ in 0..150 {
         if let Ok(result) = rx.try_recv() {
@@ -558,6 +558,7 @@ async fn attach_during_same_url_reload() {
         view: &view,
         state: &state,
         failures: &failures,
+        dialogs: None,
     };
     cli_page::dispatch_when_ready(document, dummy_upload("#doc"), tx);
     for _ in 0..120 {
@@ -621,6 +622,7 @@ async fn keep_document_after_uncommitted_load() {
             view: &view,
             state: &state,
             failures: &failures,
+            dialogs: None,
         };
         cli_page::dispatch_when_ready(document, read, tx);
         glib::timeout_future(Duration::from_millis(300)).await;
@@ -724,6 +726,7 @@ fn a_failed_load_reports_its_failure() {
                 view: &view,
                 state: &state,
                 failures: &failures,
+                dialogs: None,
             };
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             cli_page::dispatch_when_ready(document, command, tx);
