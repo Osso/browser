@@ -25,7 +25,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
         body = (
             f"<!doctype html><title>{title}</title>"
-            f"<body style='background:#80d0a0'><h1>{title}</h1>"
+            f"<body style='background:#00ff00'><h1>{title}</h1>"
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")

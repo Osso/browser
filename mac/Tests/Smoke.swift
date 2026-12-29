@@ -94,8 +94,8 @@ struct Smoke {
                 fatalError("WebKit capture: \(String(describing: error))")
             }
             let center = pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
-            precondition(abs(center.redComponent - 0.502) < 0.04 && abs(center.greenComponent - 0.816) < 0.04
-                && abs(center.blueComponent - 0.627) < 0.04, "wrong page color: \(center)")
+            precondition(center.redComponent < 0.04 && center.greenComponent > 0.96
+                && center.blueComponent < 0.04, "wrong page color: \(center)")
             let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
             root.cacheDisplay(in: root.bounds, to: bitmap)
             NSGraphicsContext.saveGraphicsState()
