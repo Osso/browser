@@ -16,7 +16,7 @@ from theme_check import PAGE_MIDDLE, wait_text
 
 PAGE = (
     "<body style='background:#fff;height:100vh'"
-    " onclick=\"fetch('/answer/' + confirm('Question'))\">"
+    " onclick=\"fetch('/answer/' + confirm('Question'))\">Ready"
 )
 CASES = {
     "enter": (["Return"], "true"),
@@ -63,9 +63,9 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failed = 0
     with Seat([str(args.binary.resolve())], out, env={"HOME": str(out)}) as seat:
-        time.sleep(3)
+        time.sleep(8)
         seat.navigate(f"http://127.0.0.1:{server.server_port}/")
-        time.sleep(3)
+        wait_text(seat, "Ready", timeout=45)
         for name, (keys, expected) in CASES.items():
             answer = answer_with(seat, name, keys)
             passed = answer == expected
