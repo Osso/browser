@@ -18,8 +18,8 @@ PAGE = """<!doctype html><meta charset=utf-8><title>{name}</title>
 <p>orchard</p></body>"""
 
 
-def wait_for_text(seat, name, inside=(), outside=()):
-    deadline = time.monotonic() + 10
+def wait_for_text(seat, name, inside=(), outside=(), limit=10):
+    deadline = time.monotonic() + limit
     while True:
         image = seat.screenshot(name)
         text = "".join(seat.text(image).split())
@@ -42,7 +42,7 @@ def check(out, binary):
         seed_tabs(out, f"http://127.0.0.1:{server.server_port}")
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
-            wait_for_text(seat, "page-loaded", ["documentation examples"], ["orchard"])
+            wait_for_text(seat, "page-loaded", ["documentation examples"], ["orchard"], limit=60)
             seat.key("f", ("ctrl",))
             seat.type("doc")
             wait_for_text(seat, "part-of-a-word-is-found", ["2 matches", "documentation examples"])

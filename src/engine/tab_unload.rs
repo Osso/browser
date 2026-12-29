@@ -7,8 +7,6 @@ use wpe_webkit::{MediaCaptureState, WebView, WebViewExt as _, WebViewSessionStat
 
 use super::session_history::decode_history;
 use super::{Command, Engine, EngineState, Event, TabId, report_failure, send_event};
-#[cfg(not(feature = "containers"))]
-use crate::containers::ContainerId;
 #[cfg(feature = "containers")]
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
