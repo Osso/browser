@@ -200,8 +200,9 @@ def check_page_inspection(session_call):
 
 
 def check_background_session(cli, seat, session_path, before):
+    first = str(list_rows(cli, seat)[0]["id"])
     checked_output(
-        cli_command(cli, seat, "--session", "fixture", "tabs", "switch", "0")
+        cli_command(cli, seat, "--session", "fixture", "tabs", "switch", first)
     )
     require(
         active_url(session_path) == before,
