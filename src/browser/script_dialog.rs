@@ -79,6 +79,13 @@ impl Browser {
         cx.notify();
     }
 
+    fn dialog_button_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.script_dialog.as_ref().is_some_and(|dialog| {
+            let input = dialog.input.as_ref().map(|input| input.focus_handle(cx));
+            !dialog.focus.is_focused(window) && !input.is_some_and(|input| input.is_focused(window))
+        })
+    }
+
     fn script_dialog_key(
         &mut self,
         event: &KeyDownEvent,
@@ -86,7 +93,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let accept = match event.keystroke.key.as_str() {
-            "enter" => true,
+            // A button that has the focus handles Enter itself.
+            "enter" if !self.dialog_button_has_focus(window, cx) => true,
             "escape" => false,
             _ => return,
         };
