@@ -1,11 +1,10 @@
 """Check `browser-cli enpass-fill` with the real Enpass app on a private seat.
 
-Uses a disposable vault, synthetic accounts, a stand-in Pi signer and copies of
-the installed browser-cli. Never uses the live vault, profile or signer.
+Uses a disposable vault, synthetic accounts, a stand-in Pi signer and the
+installed browser-cli. Never uses the live vault, profile or signer.
 """
 
 import argparse
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,10 +24,9 @@ from enpass_check import (
 )
 from links_check import navigate
 from logins_check import picker_command, start_real_enpass, unlock_real_enpass
-from seat import Seat, serve_fixtures
+from seat import BROWSER_CLI, Seat, serve_fixtures
 from shared_tab_check import CLI_TESTS
 
-INSTALLED_CLI = Path.home() / ".cargo/bin/browser-cli"
 LIVE_ENPASS = Path("/srv/releases/enpass-gui/current/enpass-gui")
 PAGE = """<!doctype html>
 <title>Agent fill</title>
@@ -101,8 +99,8 @@ BEHIND_NOTICE = """<!doctype html>
 
 
 class Cli:
-    def __init__(self, program, env, origin):
-        self.command = [program, "--browser", "browser", "--session", "agent-fill"]
+    def __init__(self, env, origin):
+        self.command = [BROWSER_CLI, "--browser", "browser", "--session", "agent-fill"]
         self.env = env
         self.origin = origin
 
@@ -235,11 +233,8 @@ def check(out, binary, enpass):
         relying_party(out / "passkey-rp.log") as (passkey_url, passkey_log),
     ):
         origin = f"http://localhost:{server.server_port}"
-        # Enpass accepts only the browser-cli installed in its own home directory.
         home = Path(directory) / "home"
-        program = home / ".cargo/bin/browser-cli"
-        program.parent.mkdir(parents=True)
-        shutil.copy2(INSTALLED_CLI, program)
+        home.mkdir()
         prepare_vault(home, origin)
         signer_home = Path(directory) / "signer"
         signer_home.mkdir()
@@ -249,7 +244,7 @@ def check(out, binary, enpass):
         with Seat(app, out, scale=1, env=env) as seat:
             focus(seat, "browser")
             navigate(seat, origin + "/index.html")
-            cli = Cli(program, cli_env(seat, signer), origin)
+            cli = Cli(cli_env(seat, signer), origin)
             check_fills(seat, cli, enpass)
             check_passkey(seat, cli, passkey_url, passkey_log)
 

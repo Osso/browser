@@ -24,6 +24,8 @@ from pathlib import Path
 
 from layout import ROOT, TEXT_SCALE
 
+BROWSER_CLI = "/usr/local/bin/browser-cli"
+
 # Built by `cargo build --example vpointer`.
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 VPOINTER = TARGET.resolve() / "debug/examples/vpointer"

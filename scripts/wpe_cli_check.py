@@ -8,7 +8,7 @@ import socket
 import threading
 from pathlib import Path
 
-from seat import ROOT, Seat
+from seat import BROWSER_CLI, ROOT, Seat
 from webdriver_fixture import wait_for_driver
 
 
@@ -51,7 +51,7 @@ def check(out):
             port = reserve.getsockname()[1]
         url = f"http://localhost:{server.server_port}/"
         binary = ROOT / "target/release/browser"
-        cli = str(Path.home() / ".cargo/bin/browser-cli")
+        cli = BROWSER_CLI
         env = {"BROWSER_CLI_WPE_BINARY": str(binary)}
         with Seat(
             ["/usr/bin/WPEWebDriver", "--host=127.0.0.1", f"--port={port}"],
