@@ -9,7 +9,6 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt}
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -184,15 +183,17 @@ impl fmt::Debug for SharedCommand {
 pub(crate) struct SharedListener {
     path: PathBuf,
     socket_identity: (u64, u64),
-    stop: Arc<AtomicBool>,
+    stop: Option<UnixStream>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for SharedListener {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("socket listener panicked: {}", self.path.display());
         }
         remove_owned_socket(&self.path, self.socket_identity);
     }
@@ -232,8 +233,7 @@ fn listen_at(
         .set_nonblocking(true)
         .context("set shared-tab listener nonblocking")?;
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let thread_stop = Arc::clone(&stop);
+    let (stop, thread_stop) = UnixStream::pair().context("create listener shutdown signal")?;
     let server = thread::Builder::new()
         .name(
             path.file_stem()
@@ -247,7 +247,7 @@ fn listen_at(
     Ok(SharedListener {
         path,
         socket_identity,
-        stop,
+        stop: Some(stop),
         thread: Some(server),
     })
 }
@@ -343,14 +343,39 @@ fn remove_owned_socket(path: &Path, identity: (u64, u64)) {
     }
 }
 
-fn serve(listener: UnixListener, handle: impl Fn(UnixStream), stop: Arc<AtomicBool>) {
-    while !stop.load(Ordering::Acquire) {
+fn serve(listener: UnixListener, handle: impl Fn(UnixStream), stop: UnixStream) {
+    let mut sockets = [listener.as_raw_fd(), stop.as_raw_fd()].map(|fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    loop {
+        // SAFETY: both sockets stay open for the entire wait. Dropping the peer wakes poll.
+        if unsafe { libc::poll(sockets.as_mut_ptr(), sockets.len() as _, -1) } < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            log::error!("listener poll failed: {error}");
+            return;
+        }
+        if sockets[1].revents != 0 {
+            return;
+        }
         match listener.accept() {
             Ok((stream, _)) => handle(stream),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10));
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
             }
-            Err(_) => thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                log::warn!("listener accept failed: {error}");
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 }
@@ -860,6 +885,21 @@ mod tests {
         let file = tempfile::tempfile().unwrap();
         let not_socket = UnixStream::from(std::os::fd::OwnedFd::from(file));
         assert!(!peer_is_owner(&not_socket));
+    }
+
+    #[test]
+    fn dropping_an_idle_listener_wakes_it_without_a_client() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("idle.sock");
+        let listener = listen_at(path.clone(), |_| panic!("unexpected connection")).unwrap();
+        let (done, stopped) = std::sync::mpsc::channel();
+        let cleanup = thread::spawn(move || {
+            drop(listener);
+            done.send(()).unwrap();
+        });
+        stopped.recv_timeout(Duration::from_secs(2)).unwrap();
+        cleanup.join().unwrap();
+        assert!(!path.exists());
     }
 
     #[test]
