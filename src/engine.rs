@@ -627,6 +627,7 @@ async fn run_commands(
                 }
             }
             EngineInput::Command(command) => state.handle(command),
+            EngineInput::OssoAddress(tab) => state.apply_osso_zoom(tab, None),
             #[cfg(feature = "containers")]
             EngineInput::SiteRoute(route) => state.route_tab(route),
             EngineInput::CloseControlled(tab) => {
@@ -645,6 +646,7 @@ async fn run_commands(
 
 enum EngineInput {
     Command(Command),
+    OssoAddress(TabId),
     #[cfg(feature = "containers")]
     SiteRoute(SiteRoute),
     CloseControlled(TabId),

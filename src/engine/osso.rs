@@ -41,14 +41,16 @@ struct OssoTab {
     window: u32,
     /// The bits of `MouseEvent.buttons`.
     held_buttons: u8,
+    zoom: f64,
     held_keys: HashSet<u32>,
 }
 
 impl OssoTab {
-    fn new(engine: Rc<Process>, window: u32) -> Self {
+    fn new(engine: Rc<Process>, window: u32, zoom: f64) -> Self {
         Self {
             engine,
             window,
+            zoom,
             held_buttons: 0,
             held_keys: HashSet::new(),
         }
@@ -94,7 +96,7 @@ impl OssoTab {
     fn resize(&self, layout: &WindowLayout) {
         let (width, height, scale) = layout.page_size();
         self.engine.socket.send(&json!({
-            "resize": { "width": width, "height": height, "scale": scale },
+            "resize": { "width": f64::from(width) / self.zoom, "height": f64::from(height) / self.zoom, "scale": scale * self.zoom },
         }));
     }
 
@@ -125,9 +127,9 @@ impl OssoTab {
                 precise,
                 modifiers,
             } => {
-                let step = if precise { 1.0 } else { WHEEL_STEP };
+                let step = if precise { 1.0 / self.zoom } else { WHEEL_STEP };
                 json!({ "wheel": {
-                    "x": x, "y": y, "delta_x": -dx * step, "delta_y": -dy * step,
+                    "x": x / self.zoom, "y": y / self.zoom, "delta_x": -dx * step, "delta_y": -dy * step,
                     "held": self.held_buttons, "modifiers": modifier_names(modifiers),
                 } })
             }
@@ -173,7 +175,7 @@ impl OssoTab {
 
     fn pointer_order(&self, action: &Value, (x, y): (f64, f64), modifiers: u32) -> Value {
         json!({ "pointer": {
-            "action": action, "x": x, "y": y,
+            "action": action, "x": x / self.zoom, "y": y / self.zoom,
             "held": self.held_buttons, "modifiers": modifier_names(modifiers),
         } })
     }
@@ -243,10 +245,12 @@ impl EngineState {
         let output = |socket| Output::new(screen, socket, surface, FIRST_WINDOW, is_visible);
         let reports = Reports {
             events: self.events.clone(),
+            inputs: self.view_inputs.clone(),
             tab_ids: self.tab_ids.clone(),
         };
         let engine = Process::start(tab, url, output, reports)?;
-        let osso = OssoTab::new(Rc::new(engine), FIRST_WINDOW);
+        let zoom = self.osso_zoom_store(saved.window).borrow().level(url);
+        let osso = OssoTab::new(Rc::new(engine), FIRST_WINDOW, zoom);
         osso.resize(self.windows.entry(saved.window).or_default());
         self.osso.tabs.insert(tab, osso);
         emit_event(&self.events, Event::PageStarted { tab });
@@ -262,7 +266,10 @@ impl EngineState {
     ) -> bool {
         let found = self.osso.tabs.iter().find_map(|(opener, osso)| {
             let number = osso.engine.window_of(tab)?;
-            Some((*opener, OssoTab::new(osso.engine.clone(), number)))
+            Some((
+                *opener,
+                OssoTab::new(osso.engine.clone(), number, osso.zoom),
+            ))
         });
         let Some((opener, osso)) = found else {
             return false;
@@ -279,6 +286,7 @@ impl EngineState {
         );
         self.unloaded.insert(tab, saved);
         self.osso.tabs.insert(tab, osso);
+        self.apply_osso_zoom(tab, None);
         true
     }
 
@@ -332,10 +340,49 @@ impl EngineState {
         osso.resize(self.windows.entry(window).or_default());
     }
 
+    fn osso_zoom_store(&self, window: WindowId) -> super::sessions::ZoomStore {
+        self.sessions
+            .zoom_store(self.sessions.private(window).map(|_| window))
+    }
+
+    pub(super) fn apply_osso_zoom(&mut self, tab: TabId, factor: Option<f64>) {
+        let Some(saved) = self.unloaded.get(&tab) else {
+            return;
+        };
+        let store = self.osso_zoom_store(saved.window);
+        let Some(osso) = self.osso.tabs.get_mut(&tab) else {
+            return;
+        };
+        let address = osso
+            .engine
+            .shared()
+            .windows
+            .get(&osso.window)
+            .map(|w| w.page.address.clone());
+        let Some(address) = address else { return };
+        let zoom = match factor {
+            None => store.borrow().level(&address),
+            Some(factor) => {
+                let level = super::site_zoom::normalize_level(osso.zoom * factor);
+                if let Err(error) = store.borrow_mut().remember(&address, level) {
+                    log::error!("Save site zoom: {error:#}");
+                }
+                level
+            }
+        };
+        if osso.zoom != zoom {
+            osso.zoom = zoom;
+            if osso.shown_window() == Some(osso.window) {
+                osso.resize(self.windows.entry(saved.window).or_default());
+            }
+        }
+    }
+
     /// Runs a command for an Osso tab. Gives back the commands that are not for one.
     pub(super) fn handle_osso(&mut self, command: Command) -> Option<Command> {
         let tab = match &command {
             Command::Back(tab)
+            | Command::Zoom(tab, _)
             | Command::Forward(tab)
             | Command::Reload(tab)
             | Command::ReloadBypassCache(tab)
@@ -354,6 +401,7 @@ impl EngineState {
             return Some(command);
         };
         match command {
+            Command::Zoom(_, factor) => self.apply_osso_zoom(tab, Some(factor)),
             Command::Back(_) => osso.send(&json!({ "go": -1 })),
             Command::Forward(_) => osso.send(&json!({ "go": 1 })),
             Command::Reload(_) | Command::ReloadBypassCache(_) => self.reload_osso(tab),

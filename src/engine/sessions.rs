@@ -29,7 +29,7 @@ use super::site_zoom::SiteZoom;
 use crate::containers::{AGENT_CONTAINER, Container, ContainerId, Containers};
 #[cfg(not(feature = "containers"))]
 use crate::containers::{ContainerId, Containers};
-type ZoomStore = Rc<RefCell<SiteZoom>>;
+pub(super) type ZoomStore = Rc<RefCell<SiteZoom>>;
 
 pub(super) struct Session {
     pub network: NetworkSession,

@@ -32,7 +32,7 @@ impl ViewZoom {
     }
 
     pub(super) fn adjust(&self, view: &WebView, factor: f64) -> anyhow::Result<()> {
-        let level = (view.zoom_level() * factor).clamp(0.25, 5.0);
+        let level = super::site_zoom::normalize_level(view.zoom_level() * factor);
         view.set_zoom_level(level);
         if let Some(uri) = self.committed_uri.borrow().as_deref() {
             self.store.borrow_mut().remember(uri, level)?;

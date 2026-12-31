@@ -33,9 +33,9 @@ DESKTOP = {
     "halcyon/libexec/wpe-webkit-2.0/WPEGPUProcess": 0o755,
     "halcyon/share/wpe-webkit-2.0/inspector.gresource": 0o644,
 }
-# The stripped program of osso-engine commit 19a4b48, built on its own server.
+# The stripped program of osso-engine commit eac2e02, built on its own server.
 OSSO_ENGINE = "target/osso-engine"
-OSSO_ENGINE_SHA256 = "af56e912c33789bfaf313a311c977272d262f69b5c407da0dd09f34b7a7974c6"
+OSSO_ENGINE_SHA256 = "f1c94d3e63c74030651ecf5ba65cb68bcfbc887d147623a6ca5178c20d476844"
 USAGE = "Usage: deploy.sh build|stage|deploy|status desktop|agent OR deploy.sh activate|rollback desktop|agent sha256:DIGEST"
 
 

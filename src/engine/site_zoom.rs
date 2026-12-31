@@ -80,7 +80,7 @@ fn parse_web_url(uri: &str) -> Option<Url> {
     matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
-fn normalize_level(level: f64) -> f64 {
+pub(super) fn normalize_level(level: f64) -> f64 {
     // Zooming back by the reciprocal multiplier can leave rounding residue.
     let default = default_level();
     if !level.is_finite() || (level - default).abs() <= 4.0 * f64::EPSILON {

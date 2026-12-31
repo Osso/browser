@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from chrome_scale_check import color_box, image_at
-from layout import PAGE_X, PAGE_Y, tab_row
+from layout import PAGE_X, PAGE_Y, TEXT_SCALE, tab_row
 from seat import TARGET, Seat, serve_fixtures
 from windows_check import browser_windows, close, focus, wait_for
 
@@ -206,12 +206,47 @@ def check(out, binary):
     print("PASS isolated-seat site zoom checks", flush=True)
 
 
+def check_osso(out, binary):
+    from osso_engine_check import engines
+
+    out.mkdir(parents=True)
+    fixtures = out / "fixtures"
+    make_fixtures(fixtures)
+    env = prepare_profile(out / "profile")
+    with serve_fixtures(fixtures) as server, Seat(
+        [str(binary)], out / "osso", scale=1, env=env
+    ) as seat:
+        seat.wait_for_window("browser")
+        probe = ZoomCheck(server.server_port)
+        probe.go(seat, "first")
+        default = round(DEFAULT * TEXT_SCALE)
+        zoomed = round(ZOOMED * TEXT_SCALE)
+        probe.width(seat, "webkit-default", "first", default)
+        seat.click(*tab_row(0), button="right")
+        point = wait_for("Osso menu", lambda: seat.find_text(seat.screenshot("menu"), "Osso"))
+        seat.click(*point)
+        wait_for("Osso process", lambda: engines(seat) or None)
+        probe.go(seat, "second")
+        point = probe.width(seat, "osso-default", "second", default)
+        seat.click(*point)
+        seat.key("equal", CTRL)
+        probe.width(seat, "osso-zoomed", "second", zoomed)
+        probe.go(seat, "other", other=True)
+        probe.width(seat, "osso-other-host", "other", default)
+        probe.go(seat, "next")
+        probe.width(seat, "osso-restored", "next", zoomed)
+        close_browser(seat)
+    assert not probe.failures, probe.failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
+    parser.add_argument("--osso", action="store_true", help="compare WebKit and Osso page zoom")
     args = parser.parse_args()
-    check(args.out.resolve(), args.binary.resolve())
+    run = check_osso if args.osso else check
+    run(args.out.resolve(), args.binary.resolve())
 
 
 if __name__ == "__main__":

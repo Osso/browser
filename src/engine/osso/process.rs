@@ -64,6 +64,7 @@ pub(super) struct WindowTab {
 #[derive(Clone)]
 pub(super) struct Reports {
     pub events: UnboundedSender<Event>,
+    pub inputs: UnboundedSender<crate::engine::EngineInput>,
     pub tab_ids: Arc<AtomicU64>,
 }
 
@@ -298,6 +299,14 @@ impl Listener {
         if new.address != old.address {
             let uri = new.address.clone();
             self.emit(Event::Uri { tab, uri });
+            if self
+                .reports
+                .inputs
+                .unbounded_send(crate::engine::EngineInput::OssoAddress(tab))
+                .is_err()
+            {
+                log::debug!("engine closed before Osso zoom update");
+            }
         }
         if let Some(title) = new
             .shown_title()
