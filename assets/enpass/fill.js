@@ -1,6 +1,7 @@
-(function fillLogin(origin, documentId, username, password, inline, requestId, preflight, secondStep = false) {
+(function fillLogin(origin, documentId, username, password, inline, requestId, preflight, secondStep) {
   "use strict";
   requestId ??= null;
+  secondStep ??= false;
 
   function isExposedInViewport(input) {
     const rect = input.getBoundingClientRect();
