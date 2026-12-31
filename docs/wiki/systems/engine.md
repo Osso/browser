@@ -528,6 +528,8 @@ as the default page zoom. When navigation commits, a [saved zoom level](../../..
 for the exact HTTP or HTTPS hostname replaces that default. For example, a
 saved level of 120% stays at 120% even if the desktop factor is 1.35.
 
+[Osso](../../../src/engine/osso.rs) reads the same zoom store at startup and on address changes. Browser sends `RestoreOssoZoom` on the URI event. It divides the logical page size, pointer coordinates and precise scroll distances by the zoom and multiplies the render scale by it. The frame keeps its device-pixel dimensions.
+
 Output scale is separate from page zoom. WebKit truncates the scaled WPE
 length. niri rounds both scaled surface edges and subtracts them. On each
 axis, [`align_page_axis`](../../../src/page.rs) tries the logical length and
