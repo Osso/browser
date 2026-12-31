@@ -30,6 +30,7 @@ patch -d "$S" -p1 < "$P/looping-video.patch"
 patch -d "$S" -p1 < "$P/closed-toplevel-accessible.patch"
 patch -d "$S" -p1 < "$P/service-worker-update-cookies.patch"
 patch -d "$S" -p1 < "$P/offscreen-opacity.patch"
+patch -d "$S" -p1 < "$P/web-process-pid.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
@@ -40,6 +41,8 @@ python prototypes/wpe-webgpu/probe_adapter.py --canvas --device "$T"
 python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
 python prototypes/wpe-webgpu/probe_halcyon.py "$T"
 ```
+
+`web-process-pid.patch` exposes the current main-frame process ID as the read-only `web-process-pid` property. The GLib API in this release exposes only the page ID. Remove this patch when WPE provides a public getter for the host PID without launching a process.
 
 `offscreen-opacity.patch` is intended to stop opacity and color-only filter animations outside the viewport from scheduling continuous rendering on an otherwise unchanged page. During painting, the Skia compositor checks the projected bounds of accelerated leaf layers against the viewport before requesting another frame. Every animation must change only opacity or `filter`. Every filter keyframe must contain only basic component-transfer or color-matrix operations. The check excludes masks, children, replicas, preserved 3D, backdrop filters, local filter outsets and filtered ancestors. Use `--brightness` to include a brightness filter in the fixture. Run `python3 scripts/offscreen_animation_check.py OUT --binary PATH` on a private GLES2 seat to check offscreen activity, animation events and scroll resumption. It leaves WebCore animation deadlines unchanged. A scroll or layout update paints with the current animation time. Remove the patch and its build step when the upstream WPE WebKit version used for this build provides the same behavior, including animation event delivery and resumption on scroll into view.
 

@@ -1,0 +1,25 @@
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -258,4 +258,5 @@
+     PROP_EDITABLE,
+     PROP_PAGE_ID,
++    PROP_WEB_PROCESS_PID,
+     PROP_IS_MUTED,
+     PROP_WEBSITE_POLICIES,
+@@ -1242,4 +1243,9 @@
+         g_value_set_uint64(value, webkit_web_view_get_page_id(webView));
+         break;
++    case PROP_WEB_PROCESS_PID: {
++        auto& page = getPage(webView);
++        g_value_set_uint(value, page.hasRunningProcess() ? page.legacyMainFrameProcessID() : 0);
++        break;
++    }
+     case PROP_IS_MUTED:
+         g_value_set_boolean(value, webkit_web_view_get_is_muted(webView));
+@@ -1685,4 +1691,6 @@
+      * Since: 2.28
+      */
++    sObjProperties[PROP_WEB_PROCESS_PID] =
++        g_param_spec_uint("web-process-pid", nullptr, nullptr, 0, G_MAXUINT, 0, WEBKIT_PARAM_READABLE);
+     sObjProperties[PROP_PAGE_ID] =
+         g_param_spec_uint64(
