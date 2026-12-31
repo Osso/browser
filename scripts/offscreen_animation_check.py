@@ -28,19 +28,26 @@ PAGE = (
 <style>
 body { margin: 0; min-height: calc(60000px + 100vh); background: white; color: black; }
 #top, #box { position: absolute; left: 32px; width: 80px; height: 80px; }
-#top { top: 0; background: blue; }
+#top { top: 0; background: black; }
+#finite { position: absolute; top: 45000px; width: 50px; height: 50px; background: red; animation: fade 1s linear 2; }
 #box { top: 60000px; background: red; animation: fade 1s linear infinite alternate; }
 @keyframes fade { from { opacity: 1; } to { opacity: .25; } }
 p { margin: 0 0 0 260px; line-height: 24px; }
 button { position: fixed; left: 128px; top: 40px; width: 110px; height: 40px; }
 </style>
-<div id="top"></div><div id="box"></div><button type="button">Scroll</button>
+<div id="top"></div><div id="finite"></div><div id="box"></div><button type="button">Scroll</button>
 """
     + "".join(f"<p>Stationary row {row}</p>\n" for row in range(1, 501))
     + """
 <script>
 const topMarker = document.querySelector('#top');
 const box = document.querySelector('#box');
+const finite = document.querySelector('#finite');
+let iterations = 0;
+finite.onanimationiteration = () => iterations++;
+finite.onanimationend = () => {
+    if (iterations === 1 && scrollY === 0) topMarker.style.background = 'blue';
+};
 const observer = new IntersectionObserver(() => {});
 document.querySelectorAll('p').forEach(row => observer.observe(row));
 document.querySelector('button').addEventListener('click', event => {
