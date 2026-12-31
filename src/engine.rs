@@ -2746,6 +2746,21 @@ struct OpenHooks {
     automation: bool,
 }
 
+// WPE disables this by default. WebKit applies it only when the page is visually idle.
+fn throttle_hidden_timers(view: &WebView) {
+    thread_local! {
+        static THROTTLE: wpe_webkit::Feature = {
+            let features = wpe_webkit::Settings::all_features().expect("WebKit feature list");
+            (0..features.length())
+                .filter_map(|index| features.get(index))
+                .find(|feature| feature.identifier().as_deref() == Some("HiddenPageDOMTimerThrottling"))
+                .expect("WPE must support hidden page DOM timer throttling")
+        };
+    }
+    let settings = view.settings().expect("WebKit view settings");
+    THROTTLE.with(|feature| settings.set_feature_enabled(feature, true));
+}
+
 impl OpenHooks {
     /// Private and automation views get no password manager, site-trust approval or persisted page identity.
     fn ephemeral(&self) -> bool {
@@ -2794,6 +2809,7 @@ impl OpenHooks {
     }
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
+        throttle_hidden_timers(&web_view);
         let tx = self.events.clone();
         wpe_display::connect_cursor(&view, move |cursor| {
             send_event(&tx, Event::Cursor { tab, cursor });
