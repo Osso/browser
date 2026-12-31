@@ -58,6 +58,12 @@ Checking an unresponsive process for cache reuse then tries to dispatch back
 onto that same locked queue. `python -B scripts/engine_shutdown_check.py
  target/release/browser` checks SIGTERM and the saved tab on a private seat.
 
+## Desktop process diagnostics
+
+The desktop Browser listens at `$XDG_RUNTIME_DIR/browser/processes.sock`. A connection requests one snapshot. The client and server each check that the peer has the same OS user ID. This socket is separate from the signed shared-tab socket.
+
+The GPUI thread collects tab IDs, kinds and owners from open windows. The WebKit thread reads the current URI and main-frame host PID from each existing WebView. It uses the read-only `web-process-pid` property from the [Halcyon patch](../../../prototypes/wpe-webgpu/README.md). The result is a point-in-time snapshot: a navigation can change a tab's PID. It does not list network, GPU or other WPE processes that do not host a reported main frame.
+
 ## Frame path (zero-copy)
 
 1. `Page::add_tab` creates a gpui-fast native surface (`WindowComposition::create_native_surface`): a desynchronized `wl_subsurface` with a `wp_viewport` sized to the page area's logical bounds. Its `wl_surface` pointer goes to the engine in `Command::Open`.
