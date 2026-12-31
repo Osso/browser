@@ -596,7 +596,7 @@ def start_real_enpass(seat, binary):
         time.sleep(0.1)
 
 
-def unlock_real_enpass(seat):
+def unlock_real_enpass(seat, picker_title="Test RP Login"):
     focus(seat, "browser")
     seat.click(*KEY)
     popup_text(seat, "locked", "Unlock Enpass to see logins")
@@ -608,7 +608,7 @@ def unlock_real_enpass(seat):
     seat.key("Return")
     wait_text(seat, "enpass-unlocked", "Test RP Login")
     focus(seat, "browser")
-    popup_text(seat, "unlocked-return", "Test RP Login", bounds=POPUP)
+    popup_text(seat, "unlocked-return", picker_title, bounds=POPUP)
     seat.key("Escape")
 
 

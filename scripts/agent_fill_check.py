@@ -278,7 +278,7 @@ def start_fills(seat, cli, enpass):
     cli.call("wait", "--ready", "#clear")
     cli.check_refused("Enpass not running", "unavailable: Enpass does not run")
     start_real_enpass(seat, enpass)
-    unlock_real_enpass(seat)
+    unlock_real_enpass(seat, "Agent Fill Fixture")
 
 
 def check_fills(cli):
