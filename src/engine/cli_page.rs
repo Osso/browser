@@ -23,7 +23,7 @@ use wpe_webkit::{WebView, WebViewExt as _};
 
 const AGENT_FILL_TIMEOUT: Duration = Duration::from_secs(65);
 const CALLER_CHECK_INTERVAL: Duration = Duration::from_millis(40);
-const AGENT_FILL_BODY: &str = "return globalThis.__enpassFill(origin, documentId, ...JSON.parse(login), false, requestId, preflight);";
+const AGENT_FILL_BODY: &str = "return globalThis.__enpassFill(origin, documentId, ...JSON.parse(login), false, requestId, preflight, secondStep);";
 
 type CliReply = SyncSender<Result<String, String>>;
 
@@ -75,6 +75,7 @@ struct AgentFill {
     id: String,
     binding: LoginBinding,
     username: String,
+    second_step: bool,
     caller: CliCaller,
     view: glib::WeakRef<WebView>,
     state: Weak<RefCell<ViewPasskeys>>,
@@ -143,6 +144,7 @@ impl EngineState {
         if let SharedCommand::EnpassFill {
             origin,
             username,
+            second_step,
             caller,
         } = command
         {
@@ -151,8 +153,7 @@ impl EngineState {
                     tab,
                     &entry.web_view,
                     &entry.passkeys,
-                    origin,
-                    username,
+                    (origin, username, second_step),
                     caller,
                     reply,
                 );
@@ -327,8 +328,7 @@ fn start_agent_fill(
     tab: TabId,
     view: &WebView,
     state: &ViewPasskeyState,
-    origin: String,
-    username: String,
+    (origin, username, second_step): (String, String, bool),
     caller: CliCaller,
     reply: CliReply,
 ) {
@@ -357,6 +357,7 @@ fn start_agent_fill(
         id: id.clone(),
         binding,
         username,
+        second_step,
         caller,
         view: view.downgrade(),
         state: Rc::downgrade(state),
@@ -419,10 +420,18 @@ impl AgentFill {
     async fn run(&self) -> Result<String, String> {
         let step = self.evaluate("[null,null]", true).await;
         let (login, result) = match step.as_deref() {
-            Some("password") => (self.request_login().await?, "filled"),
+            Some("code") if self.second_step => (self.request_login().await?, "code filled"),
+            Some("password") if !self.second_step => (self.request_login().await?, "filled"),
             // The caller already knows the username, so Enpass is not needed.
-            Some("username") => (enpass::username_argument(&self.username), "username filled"),
-            Some(reason @ ("no_login_field" | "several_login_fields")) => {
+            Some("username") if !self.second_step => {
+                (enpass::username_argument(&self.username), "username filled")
+            }
+            Some(
+                reason @ ("no_login_field"
+                | "several_login_fields"
+                | "no_code_field"
+                | "several_code_fields"),
+            ) => {
                 return Err(unavailable(reason));
             }
             _ => return Err(unavailable(PAGE_CHANGED)),
@@ -441,14 +450,18 @@ impl AgentFill {
             &self.username,
             &self.id,
             self.caller.identity,
+            self.second_step,
         )
         .await;
         match reply {
             Ok(Some(enpass::PasswordReply::Password(credentials)))
-                if credentials.matches_username(&self.username) =>
+                if !self.second_step && credentials.matches_username(&self.username) =>
             {
                 Ok(credentials.into_json_argument())
             }
+            Ok(Some(enpass::PasswordReply::Code { code })) if self.second_step => code
+                .into_code_argument()
+                .ok_or_else(|| unavailable("enpass_error")),
             Ok(Some(enpass::PasswordReply::Denied(denial))) => Err(denial.to_string()),
             Ok(None) => Err(enpass::NoConnection.to_string()),
             _ => Err(unavailable("enpass_error")),
@@ -464,6 +477,7 @@ impl AgentFill {
         args.insert("requestId", self.id.as_str());
         args.insert("login", login);
         args.insert("preflight", i32::from(preflight));
+        args.insert("secondStep", i32::from(self.second_step));
         let answer = view
             .call_async_javascript_function_future(
                 AGENT_FILL_BODY,
@@ -518,8 +532,7 @@ mod tests {
                     7,
                     &view,
                     &state,
-                    origin.into(),
-                    "fixture".into(),
+                    (origin.into(), "fixture".into(), false),
                     CliCaller::fixture(&socket),
                     tx.clone(),
                 )

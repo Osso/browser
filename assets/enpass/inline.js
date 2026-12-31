@@ -25,6 +25,12 @@
         return (input.getAttribute("autocomplete") ?? input.autocomplete).trim().toLowerCase().split(/\s+/);
       }
 
+      function isCodeField(input) {
+        return input instanceof HTMLInputElement && ["text", "tel", "number", "password"].includes(input.type)
+          && autocompleteTokens(input).includes("one-time-code");
+      }
+      globalThis.__enpassIsCodeField = isCodeField;
+
       function isLoginField(input) {
         if (!(input instanceof HTMLInputElement) || input.type === "hidden") return false;
         const autocomplete = autocompleteTokens(input);
@@ -197,16 +203,18 @@
             });
             return;
           }
-          if (!isLoginField(markedInput)) return;
+          const code = root.__enpassDesktop && isCodeField(markedInput);
+          if (!code && !isLoginField(markedInput)) return;
           const usernameOnly = capturePickerTarget(markedInput);
           postMessage({
             type: "open_logins",
             document_id: root.__enpassDocument,
             document_origin: self.origin,
             field_bounds: fieldBounds,
-            username_only: usernameOnly,
+            username_only: !code && usernameOnly,
+            ...(code ? { one_time_code: true } : {}),
             // Only the top document can have a conditional passkey request.
-            webauthn: root === globalThis && autocompleteTokens(markedInput).at(-1) === "webauthn",
+            webauthn: !code && root === globalThis && autocompleteTokens(markedInput).at(-1) === "webauthn",
           });
         });
         return true;
@@ -279,8 +287,10 @@
           return;
         }
         const address = addressTarget(target);
-        markedInput = address || isLoginField(target) ? target : null;
+        const code = root.__enpassDesktop && isCodeField(target);
+        markedInput = address || code || isLoginField(target) ? target : null;
         markedLabel = address ? "Fill address from Enpass" : "Open Enpass logins";
+        if (code) markedLabel = "Fill one-time code from Enpass";
         position();
       }
 

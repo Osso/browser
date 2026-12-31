@@ -288,7 +288,26 @@ test("password activation requests full login selection", () => {
   assert.equal(env.context.__enpassFillTargetType, "password");
 });
 
-test("ordinary search, OTP, disabled, and hidden fields do not show a button", () => {
+test("desktop code picker binds a trusted click to the code field, not the login pair", () => {
+  for (const type of ["text", "tel", "number", "password"]) {
+    const env = setup();
+    env.context.__enpassDesktop = true;
+    env.context.__enpassAddressTarget = () => null;
+    env.doc.visibilityState = "visible";
+    const code = new Input(type, { autocomplete: "section-login ONE-TIME-CODE" });
+    focus(env, code);
+    assert.equal(env.button.getAttribute("aria-label"), "Fill one-time code from Enpass");
+    activate(env, false);
+    assert.equal(env.messages.length, 0);
+    activate(env);
+    assert.equal(env.messages[0].one_time_code, true);
+    assert.equal(env.messages[0].username_only, false);
+    assert.equal(env.messages[0].webauthn, false);
+    assert.equal(env.context.__enpassFillTarget, code);
+  }
+});
+
+test("ordinary search, non-desktop OTP, disabled, and hidden fields do not show a button", () => {
   for (const input of [
     new Input("search"),
     new Input("text", { name: "search" }),
