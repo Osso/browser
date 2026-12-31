@@ -966,6 +966,7 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `scripts/scale_check.py` — renders a local fixture on nested niri at scale 13/12. It checks that the requested browser executable is running in the private seat before closing the window and is absent afterward. Pass the binary by path or by name on `PATH`, not a launcher that starts a different executable.
 - `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
+- `scripts/cursor_css_check.py --osso` checks the Osso tab's named CSS cursors and restoration after a tab switch. `scripts/hidden_tab_timer_check.py --osso` checks visibility events, timer limits and paused animation frames in that engine.
 - `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.
 - `scripts/osso_engine_check.py` — a tab in the Osso engine: menus, separate storage, click, history, tab switch, return to WebKit and a crash. `osso-engine` must be beside the Browser binary
 - `scripts/osso_windows_check.py` — windows, dialogs, clipboard and closing of pages in the Osso engine

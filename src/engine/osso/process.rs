@@ -295,6 +295,10 @@ impl Listener {
     }
 
     fn report_page(&self, tab: TabId, new: &PageState, old: &PageState) {
+        if new.pointer_shape != old.pointer_shape {
+            let cursor = crate::wpe_display::named_cursor(&new.pointer_shape);
+            self.emit(Event::Cursor { tab, cursor });
+        }
         if new.address != old.address {
             let uri = new.address.clone();
             self.emit(Event::Uri { tab, uri });

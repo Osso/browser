@@ -57,6 +57,7 @@ pub(super) struct PageState {
     pub is_loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    pub pointer_shape: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

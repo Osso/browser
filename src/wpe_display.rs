@@ -614,7 +614,7 @@ unsafe extern "C" fn view_set_cursor_from_name(view: *mut ffi::WPEView, name: *c
     }
 }
 
-fn named_cursor(name: &str) -> CursorStyle {
+pub(crate) fn named_cursor(name: &str) -> CursorStyle {
     match name {
         "default" => CursorStyle::Arrow,
         "pointer" => CursorStyle::PointingHand,

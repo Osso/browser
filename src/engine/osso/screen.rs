@@ -146,6 +146,10 @@ impl Output {
         window: u32,
         is_visible: bool,
     ) -> Self {
+        // The embedded engine starts visible. Set visibility before opening the URL.
+        if !is_visible {
+            socket.send(&json!({ "visible": false }));
+        }
         Self {
             screen,
             socket,
@@ -203,7 +207,10 @@ impl Output {
     }
 
     pub fn set_visible(&mut self, is_visible: bool) {
-        self.is_visible = is_visible;
+        if self.is_visible != is_visible {
+            self.socket.send(&json!({ "visible": is_visible }));
+            self.is_visible = is_visible;
+        }
         if !is_visible {
             return;
         }
@@ -225,7 +232,7 @@ impl Output {
     pub fn retarget(&mut self, surface: WlSurface, window: u32) {
         self.surface = Some(surface);
         self.window = window;
-        self.is_visible = false;
+        self.set_visible(false);
         if self.held.is_none() {
             self.held = self.last.clone();
         }
@@ -234,7 +241,7 @@ impl Output {
     /// The surface ends. Another tab can give a new one.
     pub fn detach(&mut self) {
         self.surface = None;
-        self.is_visible = false;
+        self.set_visible(false);
     }
 
     fn present(&mut self) {
