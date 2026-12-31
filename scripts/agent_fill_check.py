@@ -50,7 +50,12 @@ PAGE = """<!doctype html>
   const [user, secret, status] = ['user', 'secret', 'status'].map(id => document.getElementById(id));
   const update = () => {
     const exact = user.value === 'agent-test-user' && secret.value === 'fixture-agent-password';
-    status.textContent = exact ? 'Exact synthetic fill' : 'Waiting';
+    if (user.value === 'agent-twin-user') {
+      status.textContent = secret.value === 'fixture-twin-one' ? 'First twin' :
+        secret.value === 'fixture-twin-two' ? 'Second twin' : 'Wrong twin';
+    } else {
+      status.textContent = exact ? 'Exact synthetic fill' : 'Waiting';
+    }
   };
   document.addEventListener('input', update);
   document.getElementById('clear').onclick = () => { user.value = secret.value = ''; update(); };
@@ -268,13 +273,16 @@ def check_passkey(seat, cli, url, log):
     print("PASS two-step verification: the site accepted the existing passkey")
 
 
-def check_fills(seat, cli, enpass):
-    no_match = "denied: Enpass did not find exactly one login"
+def start_fills(seat, cli, enpass):
     cli.call("open", cli.origin + "/index.html")
     cli.call("wait", "--ready", "#clear")
     cli.check_refused("Enpass not running", "unavailable: Enpass does not run")
     start_real_enpass(seat, enpass)
     unlock_real_enpass(seat)
+
+
+def check_fills(cli):
+    no_match = "denied: Enpass did not find exactly one login"
     cli.check_refused(
         "other origin",
         "unavailable: the tab shows another origin",
@@ -293,7 +301,34 @@ def check_fills(seat, cli, enpass):
     )
 
 
-def check(out, binary, enpass):
+def check_twins(cli, items):
+    other, first, second = items
+    account = ["--origin", cli.origin, "--username", "agent-twin-user"]
+    for command in ["enpass-fill", "enpass-second-step"]:
+        if command == "enpass-second-step":
+            cli.call("open", cli.origin + "/code.html")
+            cli.call("wait", "--ready", "#code")
+        ambiguous = cli.run(command, *account)
+        assert ambiguous.returncode == 1 and "2 items match" in ambiguous.stderr
+        wrong = cli.run(command, *account, "--item", other)
+        assert wrong.returncode == 1 and "denied" in wrong.stderr
+        cli.check_status("Waiting")
+        print(f"PASS {command}: count 2 and wrong username refused")
+        if command == "enpass-fill":
+            for item, status in [(first, "First twin"), (second, "Second twin")]:
+                cli.call(command, *account, "--item", item)
+                cli.check_status(status)
+                cli.call("click", "#clear")
+                cli.check_status("Waiting")
+                print(f"PASS selected password: {status}")
+        else:
+            cli.call(command, *account, "--item", first)
+            cli.call("wait", "#status[data-checked]")
+            cli.check_status("Accepted")
+            print("PASS selected code: First twin")
+
+
+def check(out, binary, enpass, twins):
     sys.path.append(str(CLI_TESTS))
     from dummy_signer import Signer, cli_env
 
@@ -322,7 +357,7 @@ def check(out, binary, enpass):
         origin = f"http://localhost:{server.server_port}"
         home = Path(directory) / "home"
         home.mkdir()
-        prepare_vault(home, origin)
+        items = prepare_vault(home, origin, *(["--twins"] if twins else []))
         signer_home = Path(directory) / "signer"
         signer_home.mkdir()
         signer = Signer(signer_home)
@@ -332,7 +367,11 @@ def check(out, binary, enpass):
             focus(seat, "browser")
             navigate(seat, origin + "/index.html")
             cli = Cli(cli_env(seat, signer), origin)
-            check_fills(seat, cli, enpass)
+            start_fills(seat, cli, enpass)
+            if twins:
+                check_twins(cli, items)
+                return
+            check_fills(cli)
             check_passkey(seat, cli, passkey_url, passkey_log)
             check_code_picker(seat, origin)
 
@@ -342,5 +381,8 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path, help="fresh output directory")
     parser.add_argument("--binary", type=Path, required=True, help="Browser to test")
     parser.add_argument("--enpass", type=Path, default=LIVE_ENPASS)
+    parser.add_argument(
+        "--twins", action="store_true", help="check duplicate login selection"
+    )
     args = parser.parse_args()
-    check(args.out.resolve(), args.binary.resolve(), args.enpass.resolve())
+    check(args.out.resolve(), args.binary.resolve(), args.enpass.resolve(), args.twins)

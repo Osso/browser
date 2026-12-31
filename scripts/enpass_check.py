@@ -50,14 +50,17 @@ def prepare_browser_desktop(out, binary):
 
 def prepare_vault(home, *login_origin):
     vault = home / 'Documents/Enpass/Vaults/test-rp'
-    subprocess.run(
+    generated = subprocess.run(
         [str(TARGET / 'debug/examples/test-rp-vault'), str(vault), *login_origin],
+        stdout=subprocess.PIPE,
+        text=True,
         env=dict(os.environ, HOME=str(home)),
         check=True,
         timeout=60,
     )
     metadata = vault / 'vault.json'
     metadata.write_text(json.dumps(json.loads(metadata.read_text()), indent=2))
+    return [line.split()[1] for line in generated.stdout.splitlines() if line.startswith('item ')]
 
 
 @contextmanager
