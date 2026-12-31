@@ -24,7 +24,16 @@ from enpass_check import (
     windows_of,
 )
 from links_check import navigate
-from logins_check import picker_command, start_real_enpass, unlock_real_enpass
+from logins_check import (
+    POPUP_WIDTH,
+    focus_inline_field,
+    inline_key_center,
+    picker_command,
+    popup_text,
+    start_real_enpass,
+    unlock_real_enpass,
+    wait_text,
+)
 from seat import BROWSER_CLI, Seat, serve_fixtures
 from shared_tab_check import CLI_TESTS
 
@@ -198,6 +207,24 @@ def check_code(cli):
     print("PASS one-time code: exact synthetic value, no password or submit")
 
 
+def check_code_picker(seat, origin):
+    focus(seat, "browser")
+    navigate(seat, origin + "/code.html")
+    field = focus_inline_field(seat, "Code", "picker-code", "Verification step")
+    seat.click(*inline_key_center(field))
+    _, _, right, bottom = field
+    left = right - POPUP_WIDTH
+    popup_text(
+        seat,
+        "picker-code-account",
+        "Enpass one-time codes",
+        "Agent fill fixture",
+        bounds=(left, bottom, right, bottom + 85),
+    )
+    seat.click(left + 95, bottom + 50)
+    wait_text(seat, "picker-code-result", "Accepted")
+
+
 def check_two_step_passkey(cli, url, log):
     paired, repeated = rp_ids(log, "VERIFIED")
     cli.call("open", url + "agent-passkey.html")
@@ -307,6 +334,7 @@ def check(out, binary, enpass):
             cli = Cli(cli_env(seat, signer), origin)
             check_fills(seat, cli, enpass)
             check_passkey(seat, cli, passkey_url, passkey_log)
+            check_code_picker(seat, origin)
 
 
 if __name__ == "__main__":

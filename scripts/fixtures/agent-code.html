@@ -1,8 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Authenticator verification</title>
+<style>
+  body { font: 20px system-ui; margin: 32px; }
+  input { width: 320px; }
+</style>
+<h1>Verification step</h1>
 <form>
-  <label>Authenticator code <input id="code" type="password" autocomplete="one-time-code"></label>
+  <label>Code <input id="code" type="password" autocomplete="one-time-code"></label>
   <button>Verify</button>
 </form>
 <p id="status">Waiting</p>
