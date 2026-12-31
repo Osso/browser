@@ -1,4 +1,4 @@
-"""Check offscreen opacity animation in an ordinary active tab on a private seat.
+"""Check offscreen opacity or opacity-plus-brightness animation on a private seat.
 
 Build the browser and the vpointer example before running this check.
 """
@@ -32,6 +32,11 @@ body { margin: 0; min-height: calc(60000px + 100vh); background: white; color: b
 #finite { position: absolute; top: 45000px; width: 50px; height: 50px; background: red; animation: fade 1s linear 2; }
 #box { top: 60000px; background: red; animation: fade 1s linear infinite alternate; }
 @keyframes fade { from { opacity: 1; } to { opacity: .25; } }
+#box.brightness { animation-name: fade-brightness; }
+@keyframes fade-brightness {
+    from { opacity: 1; filter: brightness(.25); }
+    to { opacity: .25; filter: brightness(.75); }
+}
 p { margin: 0 0 0 260px; line-height: 24px; }
 button { position: fixed; left: 128px; top: 40px; width: 110px; height: 40px; }
 </style>
@@ -122,25 +127,26 @@ def marker_pixel(page):
     return page.getpixel((72 - 8, 40 - 8))
 
 
-def marker_matches(color, visible):
+def marker_matches(color, visible, brightness):
     if not visible:
         return color == (0, 0, 255)
     red, green, blue = color
-    return red == 255 and green == blue and green <= 200
+    expected_red = green < red < 255 if brightness else red == 255
+    return expected_red and green == blue and green <= 200
 
 
-def wait_for_marker(seat, label, visible):
+def wait_for_marker(seat, label, visible, brightness):
     deadline = time.monotonic() + 12
     while True:
         color = marker_pixel(capture_page(seat, f"{label}-ready"))
-        if marker_matches(color, visible):
+        if marker_matches(color, visible, brightness):
             return
         if time.monotonic() >= deadline:
             raise AssertionError(f"{label}: expected fixture marker; saw {color}")
         time.sleep(0.2)
 
 
-def measure_phase(seat, pid, label, visible):
+def measure_phase(seat, pid, label, visible, brightness):
     before = capture_page(seat, f"{label}-before")
     # Do not request screencopies inside the activity window.
     total, seconds = measure_switches(pid)
@@ -150,27 +156,37 @@ def measure_phase(seat, pid, label, visible):
             time.sleep(0.35)
             after.append(capture_page(seat, f"{label}-after-{index}"))
     colors = [marker_pixel(page) for page in [before, *after]]
+    if not all(marker_matches(color, visible, brightness) for color in colors):
+        raise AssertionError(f"{label}: unexpected fixture marker colors: {colors}")
     greens = [color[1] for color in colors]
     span = max(greens) - min(greens)
+    brightness_ok = True
+    brightness_detail = ""
+    if visible and brightness:
+        # Remove the white background contribution and undo the opacity blend.
+        reds = [255 * (red - green) / (255 - green) for red, green, _ in colors]
+        brightness_span = max(reds) - min(reds)
+        brightness_ok = brightness_span >= MIN_VISIBLE_COLOR_SPAN
+        brightness_detail = f"; marker unblended red span: {brightness_span:.1f}"
     changed = any(ImageChops.difference(before, page).getbbox() for page in after)
     rate = total / seconds
     print(
         f"{label}: {total} voluntary switches in {seconds:.2f} s ({rate:.1f}/s); "
-        f"viewport changed: {changed}; marker green span: {span}",
+        f"viewport changed: {changed}; marker green span: {span}{brightness_detail}",
         flush=True,
     )
-    if not all(marker_matches(color, visible) for color in colors):
-        raise AssertionError(f"{label}: fixture marker changed location: {colors}")
     if visible:
         passed = (
-            span >= MIN_VISIBLE_COLOR_SPAN and rate >= MIN_VISIBLE_SWITCHES_PER_SECOND
+            span >= MIN_VISIBLE_COLOR_SPAN
+            and brightness_ok
+            and rate >= MIN_VISIBLE_SWITCHES_PER_SECOND
         )
     else:
         passed = not changed and rate < MAX_OFFSCREEN_SWITCHES_PER_SECOND
     return before, passed
 
 
-def exercise(seat, url):
+def exercise(seat, url, brightness):
     seat.wait_for_window("browser")
     seat.navigate(url)
     pages = []
@@ -184,7 +200,7 @@ def exercise(seat, url):
         if pages:
             seat.click(*SCROLL_BUTTON)
             seat.move(PAGE_X + 120, PAGE_Y + 120)
-        wait_for_marker(seat, label, visible)
+        wait_for_marker(seat, label, visible, brightness)
         # Even the static control stays busy for several seconds after scrolling.
         time.sleep(7)
         processes = web_processes(seat)
@@ -193,7 +209,7 @@ def exercise(seat, url):
                 f"{label}: expected one unchanged private web process; found {processes}"
             )
         (pid,) = processes
-        page, passed = measure_phase(seat, pid, label, visible)
+        page, passed = measure_phase(seat, pid, label, visible, brightness)
         pages.append(page)
         if not passed:
             failures.append(label)
@@ -202,10 +218,11 @@ def exercise(seat, url):
     if ImageChops.difference(pages[0], pages[-1]).getbbox():
         failures.append("restored viewport differs from the initial viewport")
     if failures:
+        channels = "green and unblended red" if brightness else "green"
         raise AssertionError(
             f"Failed: {', '.join(failures)}. Expected unchanged offscreen pixels and "
-            f"<{MAX_OFFSCREEN_SWITCHES_PER_SECOND}/s; visible marker span "
-            f">={MIN_VISIBLE_COLOR_SPAN} and activity >={MIN_VISIBLE_SWITCHES_PER_SECOND}/s."
+            f"<{MAX_OFFSCREEN_SWITCHES_PER_SECOND}/s; visible marker {channels} "
+            f"span >={MIN_VISIBLE_COLOR_SPAN} and activity >={MIN_VISIBLE_SWITCHES_PER_SECOND}/s."
         )
 
 
@@ -217,6 +234,11 @@ def main():
     parser.add_argument(
         "--binary", type=executable_path, default=str(TARGET / "release/browser")
     )
+    parser.add_argument(
+        "--brightness",
+        action="store_true",
+        help="animate opacity and brightness together",
+    )
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -225,7 +247,12 @@ def main():
 
     web = out / "web"
     web.mkdir()
-    (web / "probe.html").write_text(PAGE, encoding="utf-8")
+    page = (
+        PAGE.replace('id="box"', 'id="box" class="brightness"')
+        if args.brightness
+        else PAGE
+    )
+    (web / "probe.html").write_text(page, encoding="utf-8")
     seat_out = out / "seat"
     with (
         serve_fixtures(web) as server,
@@ -233,7 +260,9 @@ def main():
             [str(args.binary)], seat_out, scale=1, env={"HOME": str(seat_out)}
         ) as seat,
     ):
-        exercise(seat, f"http://127.0.0.1:{server.server_port}/probe.html")
+        exercise(
+            seat, f"http://127.0.0.1:{server.server_port}/probe.html", args.brightness
+        )
     print("PASS offscreen animation stayed quiet and resumed when visible")
 
 
