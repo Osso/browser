@@ -245,7 +245,6 @@ impl EngineState {
         let output = |socket| Output::new(screen, socket, surface, FIRST_WINDOW, is_visible);
         let reports = Reports {
             events: self.events.clone(),
-            inputs: self.view_inputs.clone(),
             tab_ids: self.tab_ids.clone(),
         };
         let engine = Process::start(tab, url, output, reports)?;

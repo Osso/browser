@@ -526,6 +526,9 @@ impl Browser {
         match event {
             Event::Title { tab, title } => self.update_title(tab, title, cx),
             Event::Uri { tab, uri } if !self.is_internal_tab(tab) => {
+                if self.tabs.get(&tab).is_some_and(|state| state.is_osso()) {
+                    self.engine.send(Command::RestoreOssoZoom(tab));
+                }
                 self.update_uri(tab, uri, window, cx)
             }
             Event::Uri { .. } => {}

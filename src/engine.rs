@@ -154,6 +154,7 @@ pub enum Command {
     Print(TabId),
     Find(TabId, Find),
     Zoom(TabId, f64),
+    RestoreOssoZoom(TabId),
     TrustRejectedCertificate {
         tab: TabId,
         uri: String,
@@ -627,7 +628,6 @@ async fn run_commands(
                 }
             }
             EngineInput::Command(command) => state.handle(command),
-            EngineInput::OssoAddress(tab) => state.apply_osso_zoom(tab, None),
             #[cfg(feature = "containers")]
             EngineInput::SiteRoute(route) => state.route_tab(route),
             EngineInput::CloseControlled(tab) => {
@@ -646,7 +646,6 @@ async fn run_commands(
 
 enum EngineInput {
     Command(Command),
-    OssoAddress(TabId),
     #[cfg(feature = "containers")]
     SiteRoute(SiteRoute),
     CloseControlled(TabId),
@@ -2114,6 +2113,7 @@ impl EngineState {
         };
         match command {
             Command::OpenOsso { tab, url } => self.open_osso(tab, &url),
+            Command::RestoreOssoZoom(tab) => self.apply_osso_zoom(tab, None),
             Command::Open {
                 window,
                 tab,
@@ -2302,6 +2302,7 @@ impl EngineState {
             | Command::Close(_)
             | Command::Unload(_)
             | Command::OpenOsso { .. }
+            | Command::RestoreOssoZoom(_)
             | Command::SleepIdleTabs { .. }
             | Command::Wake { .. }
             | Command::OpenPrivateWindow(_)
