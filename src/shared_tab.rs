@@ -17,6 +17,8 @@ mod capability;
 #[cfg(feature = "panels")]
 pub(crate) mod desktop;
 pub(crate) mod pin;
+#[cfg(feature = "panels")]
+pub(crate) mod processes;
 pub(crate) mod upload;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
