@@ -7,6 +7,7 @@ For the installed programs, pass --binary <tree>/bin/browser
 Use a fresh output directory under trusted, non-writable-by-others ancestors.
 Run with a fake socket: python scripts/logins_check.py target/logins-fake-proof --fake
 Run only the modal regression: python scripts/logins_check.py target/logins-shadow-modal-proof --fake --shadow-modal-only
+Run only the one-time code picker: python scripts/logins_check.py target/logins-code-proof --fake --code-only
 """
 
 import argparse
@@ -74,6 +75,17 @@ ACCOUNTS = [
 ]
 
 WITHOUT_PASSWORD = [ACCOUNTS[0], {**ACCOUNTS[1], "has_password": False}]
+FAKE_CODE = "012345"
+CODE_ACCOUNTS = [
+    {**ACCOUNTS[0], "has_code": True},
+    {
+        "id": "password-only",
+        "title": "Password account",
+        "username": "password.user",
+        "has_code": False,
+    },
+    {**WITHOUT_PASSWORD[1], "has_code": True},
+]
 
 
 class EnpassRequest(socketserver.StreamRequestHandler):
@@ -104,10 +116,15 @@ class EnpassRequest(socketserver.StreamRequestHandler):
                 self.server.ticket = secrets.token_urlsafe(32)
                 return {
                     "type": "picker_logins",
-                    "accounts": WITHOUT_PASSWORD if mode == "passwordless" else ACCOUNTS,
+                    "accounts": {
+                        "passwordless": WITHOUT_PASSWORD,
+                        "code": CODE_ACCOUNTS,
+                    }.get(mode, ACCOUNTS),
                     "ticket": self.server.ticket,
                 }
             return {"type": "logins", "accounts": ACCOUNTS}
+        if mode == "code" and request["type"] == "picker_code":
+            return {"type": "code", "code": FAKE_CODE}
         if request["type"] == "auto_fill":
             if mode != "automatic":
                 return {"type": "denied"}
@@ -162,11 +179,11 @@ def expect_picker(fake, origin):
     return request
 
 
-def expect_fill(fake, origin, picker):
+def expect_fill(fake, origin, picker, *, kind="picker_fill"):
     return expect_request(
         fake,
         origin,
-        "picker_fill",
+        kind,
         document=picker["document"],
         id="rp",
         ticket=fake.ticket,
@@ -290,12 +307,12 @@ def focus_inline_field(seat, label, screenshot_name, ready_text, *, bounds=None)
     return field
 
 
-def inline_popup_text(seat, name, field, text, *, above=False):
+def inline_popup_text(seat, name, field, *expected, above=False):
     _, top, right, bottom = field
     edge = top if above else bottom
     y = top - ACCOUNTS_HEIGHT if above else bottom
     bounds = right - POPUP_WIDTH, y, right, y + ACCOUNTS_HEIGHT
-    image = popup_text(seat, name, text, bounds=bounds)
+    image = popup_text(seat, name, *expected, bounds=bounds)
     # OCR alone can pass even when the panel is shifted. Straddle both edges
     # away from the rounded corner, allowing for the input's rounded border.
     direction = -1 if above else 1
@@ -506,9 +523,34 @@ def check_cancellation(seat, origin, fake, name, dismiss):
     return picker["document"]
 
 
-def check_fake(seat, origin, *, shadow_modal_only=False):
+def check_code(seat, origin, fake):
+    fake.mode = "code"
+    navigate(seat, origin + "/logins-code.html")
+    field = focus_inline_field(seat, "Code", "code-inline", "Verification step")
+    seat.click(*inline_key_center(field))
+    picker = expect_picker(fake, origin)
+    image, bounds = inline_popup_text(
+        seat,
+        "code-accounts",
+        field,
+        "Enpass one-time codes",
+        "Work account",
+        "Test RP Login",
+    )
+    assert "password account" not in ocr(image, bounds), image
+    seat.click(*second_account(bounds))
+    expect_fill(fake, origin, picker, kind="picker_code")
+    wait_text(seat, "code-filled", "Verified one-time code")
+    assert fake.received.empty() and fake.automatic.empty(), "unexpected Enpass request"
+    assert FAKE_CODE not in (seat.out / "app.log").read_text(), "one-time code in log"
+
+
+def check_fake(seat, origin, *, shadow_modal_only=False, code_only=False):
     seat.enpass_socket.parent.mkdir(parents=True, exist_ok=True)
     with FakeEnpass(seat.enpass_socket) as fake:
+        if code_only:
+            check_code(seat, origin, fake)
+            return
         if shadow_modal_only:
             check_shadow_modal(seat, origin, fake)
             return
@@ -802,12 +844,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fake", action="store_true")
     mode.add_argument("--enpass", type=Path, help="use this prebuilt Enpass GUI")
-    parser.add_argument(
+    focused = parser.add_mutually_exclusive_group()
+    focused.add_argument(
         "--shadow-modal-only", action="store_true", help="run only with --fake"
+    )
+    focused.add_argument(
+        "--code-only", action="store_true", help="run only with --fake"
     )
     args = parser.parse_args()
     if args.shadow_modal_only and not args.fake:
         parser.error("--shadow-modal-only requires --fake")
+    if args.code_only and not args.fake:
+        parser.error("--code-only requires --fake")
     out = args.out.resolve()
     assert not out.exists() or not any(out.iterdir()), (
         "use a fresh private seat output directory"
@@ -823,7 +871,7 @@ def main():
                 prepare_vault(Path(home))
             with Seat(app, out, scale=1, env=env) as seat:
                 focus(seat, "browser")
-                if not args.shadow_modal_only:
+                if not (args.shadow_modal_only or args.code_only):
                     fixture = (
                         "/logins-form.html?escaped"
                         if args.fake
@@ -833,7 +881,12 @@ def main():
                 if enpass:
                     check_real(seat, origin, enpass)
                 else:
-                    check_fake(seat, origin, shadow_modal_only=args.shadow_modal_only)
+                    check_fake(
+                        seat,
+                        origin,
+                        shadow_modal_only=args.shadow_modal_only,
+                        code_only=args.code_only,
+                    )
     finally:
         server.shutdown()
         server.server_close()
