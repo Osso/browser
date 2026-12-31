@@ -64,11 +64,17 @@ onto that same locked queue. `python -B scripts/engine_shutdown_check.py
 2. `wpe_display.rs` registers `BrowserWPEDisplay` (subclass of `WPEDisplay`) and `BrowserWPEView` (subclass of `WPEView`) with raw GObject calls. The headless types are final, so the display wraps an inner `WPEDisplayHeadless` for `get_egl_display` / `get_drm_device`, and creates `WPEToplevelHeadless` toplevels.
 3. WebKit calls the view's `render_buffer` with a `WPEBufferDMABuf`. `presenter.rs` imports each buffer once (`zwp_linux_buffer_params_v1.create`, waiting for `created`; never `create_immed`, whose failure is a protocol error that would kill GPUI's connection too), then attaches, damages, requests a frame callback and commits.
 4. The frame callback becomes `wpe_view_buffer_rendered`; `wl_buffer.release` becomes `wpe_view_buffer_released`. `buffers_changed` destroys `wl_buffer`s of buffers WebKit dropped. When `render_buffer` fails (a compositor that rejects the buffer, or a shared-memory buffer on a host without a graphics card), WebKit ends the frame but keeps the buffer, so `presenter::render` releases it. Without that, each frame costs the page process a file descriptor until it ends at 1024.
-5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, and `set_visible` shows only the active web tab when its page is not stopped. A stopped page hides its native surface so the “Page stopped” message and Reload button replace the frozen content; it does not reload automatically. After each show or hide, `Page::show` sends `Command::SurfaceShown { tab, visible }`. A hidden surface may get no frame callback, so while it is hidden the presenter does not commit: it acknowledges each frame at once and keeps the newest as the front buffer, which the next show attaches. browser-cli tabs keep a mapped view while hidden, so their pages keep running as visible pages.
+5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, and `set_visible` shows only the active web tab when its page is not stopped. A stopped page hides its native surface so the “Page stopped” message and Reload button replace the frozen content; it does not reload automatically. After each show or hide, `Page::show` sends `Command::SurfaceShown { tab, visible }`. A hidden surface may get no frame callback, so while it is hidden the presenter does not commit: it acknowledges each frame at once and keeps the newest as the front buffer, which the next show attaches. See [Background DOM timers](#background-dom-timers) for the effect of view mapping on timer scheduling.
 
 The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `ObjectId::from_ptr` on a `Backend::from_foreign_display` connection (libwayland, `client_system`), so requests share GPUI's socket while events for objects it creates land on its own queue.
 
 Lifetime: `Command::Close` makes the engine forget the surface, then it answers `Event::Closed`; only then does the page remove the surface from the composition. `Engine::drop` joins the WebKit thread after it closes every tab.
+
+### Background DOM timers
+
+`OpenHooks::connect_tab` enables `HiddenPageDOMTimerThrottling` on each WebView. WebKit decides when a page is visually idle and applies the throttle. The engine unmaps ordinary background views and maps them again on selection. It keeps loaded `browser-cli` views mapped even when their surfaces are hidden, so hiding the surface alone does not make WebKit treat those pages as hidden.
+
+This changes DOM timer scheduling, not tab unloading. No CPU or power savings have been verified.
 
 ### Rounded page corner (gpui-fast)
 
