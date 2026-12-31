@@ -12,7 +12,11 @@ class Input {
   }
   get value() { return this.#value; }
   set value(value) { this.#value = value; }
-  matches(selector) { return selector === ':disabled' && this.disabled; }
+  matches(selector) {
+    if (selector === ':disabled') return Boolean(this.disabled);
+    assert.equal(selector, '[autocomplete~="one-time-code" i]');
+    return this.autocomplete?.toLowerCase().split(/\s+/).includes('one-time-code') ?? false;
+  }
   getBoundingClientRect() { return this.rect; }
   scrollIntoView() { Object.assign(this, this.afterScroll); }
   contains(element) { return element === this; }
@@ -44,6 +48,8 @@ function page(inputs, {
     Event,
     self,
     __enpassIsLoginField: ({ type }) => type === 'email' || type === 'password',
+    __enpassIsCodeField: (input) => ['text', 'password', 'tel', 'number'].includes(input.type)
+      && input.matches('[autocomplete~="one-time-code" i]'),
     __enpassRoot: foreignFrame ? null : { __enpassDocument: documentId },
     __enpassFillTarget: target,
     __enpassFillTargetType: targetType,
@@ -61,8 +67,12 @@ function page(inputs, {
   }
   return {
     context,
-    run({ inline = false, username = 'alex@test', password = 'pass"word', requestId = null, preflight = false } = {}) {
-      const args = ['https://example.test', 'doc', username, password, inline, requestId, preflight];
+    run({
+      inline = false, username = 'alex@test', password = 'pass"word', requestId = null,
+      preflight = false, secondStep, fillDocumentId = 'doc',
+    } = {}) {
+      const args = ['https://example.test', fillDocumentId, username, password, inline, requestId, preflight];
+      if (secondStep !== undefined) args.push(secondStep);
       return vm.runInContext(`${source}(...${JSON.stringify(args)})`, context);
     },
   };
@@ -390,4 +400,176 @@ test('agent fill rejects a changed origin, document or frame after preflight', (
     assert.equal(fixture.run(agentFill), false);
     assert.equal(field.value, '');
   }
+});
+
+const codeAutocomplete = { autocomplete: 'section-login ONE-TIME-CODE' };
+const codeFill = { secondStep: true, username: null, password: '012345' };
+const codePreflight = { ...agentPreflight, secondStep: true };
+const agentCodeFill = { ...agentFill, ...codeFill };
+
+function assertUntouched(...fields) {
+  for (const field of fields) {
+    assert.equal(field.value, '');
+    assert.deepEqual(field.events, []);
+  }
+}
+
+test('agent code fill requires a matching preflight and writes only the unique explicit code field', () => {
+  const form = {};
+  const username = new Input('email', form);
+  const password = new Input('password', form);
+  const code = new Input('password', form, codeAutocomplete);
+  const disabled = new Input('tel', form, { ...codeAutocomplete, disabled: true });
+  const fixture = page([username, password, code, disabled]);
+
+  assert.equal(fixture.run(agentCodeFill), false);
+  assert.equal(fixture.run(codePreflight), 'code');
+  assert.equal(fixture.run({ ...agentCodeFill, requestId: 'wrong-request' }), false);
+  assertUntouched(username, password, code, disabled);
+  assert.equal(fixture.run(agentCodeFill), true);
+  assert.deepEqual(code.events, [['input', '012345', true], ['change', '012345', true]]);
+  assertUntouched(username, password, disabled);
+  assert.equal(fixture.run(agentCodeFill), false);
+});
+
+test('agent code preflight distinguishes missing and several eligible fields', () => {
+  const noCodes = [
+    new Input('text', {}, { name: 'otp', autocomplete: 'not-one-time-code' }),
+    new Input('email', {}, codeAutocomplete),
+    new Input('tel', {}, { ...codeAutocomplete, visibility: 'hidden' }),
+  ];
+  const fixture = page(noCodes);
+  assert.equal(fixture.run(codePreflight), 'no_code_field');
+  assert.equal(fixture.run(agentCodeFill), false);
+  assertUntouched(...noCodes);
+
+  const codes = [new Input('text', {}, codeAutocomplete), new Input('number', {}, codeAutocomplete)];
+  const ambiguous = page(codes);
+  assert.equal(ambiguous.run(codePreflight), 'several_code_fields');
+  assert.equal(ambiguous.run(agentCodeFill), false);
+  assertUntouched(...codes);
+});
+
+test('agent code fill rejects replacement, ambiguity, and eligibility changes after preflight', () => {
+  const changes = {
+    replacement(fields, code) { fields[0] = new Input('text', {}, { ...codeAutocomplete, rect: code.rect }); },
+    detached(_fields, code) { code.isConnected = false; },
+    hidden(_fields, code) { code.opacity = '0'; },
+    retyped(_fields, code) { code.type = 'tel'; },
+    unmarked(_fields, code) { code.autocomplete = 'username'; },
+    ambiguous(_fields, _code, other) { other.autocomplete = codeAutocomplete.autocomplete; },
+  };
+  for (const [change, mutate] of Object.entries(changes)) {
+    const code = new Input('text', {}, codeAutocomplete);
+    const other = new Input('text');
+    const fields = [code, other];
+    const fixture = page(fields);
+    assert.equal(fixture.run(codePreflight), 'code');
+    mutate(fields, code, other);
+    assert.equal(fixture.run(agentCodeFill), false, change);
+    assertUntouched(code, ...fields);
+  }
+});
+
+test('agent code fill cannot use a preflight for a different document ID or mode', () => {
+  const password = new Input('password');
+  const code = new Input('text', {}, codeAutocomplete);
+  const fixture = page([password, code]);
+  assert.equal(fixture.run(codePreflight), 'code');
+  assert.equal(fixture.run(agentFill), false);
+  assert.equal(fixture.run(agentPreflight), 'password');
+  assert.equal(fixture.run(agentCodeFill), false);
+
+  assert.equal(fixture.run(codePreflight), 'code');
+  fixture.context.__enpassRoot.__enpassDocument = 'next';
+  assert.equal(fixture.run({ ...agentCodeFill, fillDocumentId: 'next' }), false);
+  assertUntouched(password, code);
+});
+
+test('manual inline code fill writes only the captured field for every supported type', () => {
+  for (const type of ['text', 'password', 'tel', 'number']) {
+    const form = {
+      submit() { assert.fail('submitted the form'); },
+      requestSubmit() { assert.fail('requested form submission'); },
+    };
+    const other = new Input('text', form, codeAutocomplete);
+    const target = new Input(type, form, codeAutocomplete);
+    const password = new Input('password', form);
+    Object.defineProperty(target, 'value', { set() { assert.fail('used overridden setter'); } });
+    const fixture = page([other, target, password], { target, targetType: type });
+    assert.equal(fixture.run({ ...codeFill, inline: 'inline' }), true, type);
+    assert.deepEqual(target.events, [['input', '012345', true], ['change', '012345', true]]);
+    assertUntouched(other, password);
+  }
+});
+
+test('code fill rejects toolbar, automatic, mixed modes and non-digit payloads', () => {
+  const code = new Input('text', {}, codeAutocomplete);
+  const fixture = page([code], { target: code, targetType: 'text' });
+  const manual = { ...codeFill, inline: true };
+  for (const options of [codeFill, { ...manual, inline: 'automatic' },
+    { ...manual, requestId: 'request-1' }, { ...manual, preflight: true }, { ...manual, username: 'alex@test' }]) {
+    assert.equal(fixture.run(options), false);
+  }
+  for (const password of [null, 123, '', '123\n', '12 34', '+123', '123e4', '123a', '１２３']) {
+    assert.equal(fixture.run({ ...manual, password }), false, JSON.stringify(password));
+  }
+  assertUntouched(code);
+});
+
+test('manual inline code fill rechecks the captured type and autocomplete token', () => {
+  const code = new Input('password', {}, codeAutocomplete);
+  const fixture = page([code], { target: code, targetType: 'password' });
+  const manual = { ...codeFill, inline: true };
+  code.type = 'text';
+  assert.equal(fixture.run(manual), false);
+  code.type = 'password';
+  code.autocomplete = 'current-password';
+  assert.equal(fixture.run(manual), false);
+  assertUntouched(code);
+});
+
+test('toolbar, inline, automatic and agent login fills skip explicit code fields in mixed forms', () => {
+  for (const mode of ['toolbar', 'inline', 'automatic', 'agent']) {
+    const form = {};
+    const identity = new Input('email', form);
+    const codes = ['text', 'email', 'password'].map(type => new Input(type, form, codeAutocomplete));
+    const password = new Input('password', form);
+    const fixture = page([identity, ...codes, password], { target: password, targetType: 'password' });
+    fixture.context.__enpassAutomaticPair = () => ({ identity, password, form });
+    if (mode === 'agent') assert.equal(fixture.run(agentPreflight), 'password');
+    const options = { toolbar: {}, inline: { inline: true }, automatic: { inline: 'automatic' }, agent: agentFill };
+    assert.equal(fixture.run(options[mode]), true, mode);
+    assert.equal(identity.value, 'alex@test');
+    assert.equal(password.value, 'pass"word');
+    assertUntouched(...codes);
+  }
+});
+
+test('agent username-only and captured inline login paths do not treat code fields as credentials', () => {
+  const username = new Input('email');
+  const masked = new Input('password', {}, codeAutocomplete);
+  const emailCode = new Input('email', {}, codeAutocomplete);
+  const fixture = page([username, masked, emailCode]);
+  assert.equal(fixture.run(agentPreflight), 'username');
+  assert.equal(fixture.run({ ...agentFill, password: null }), true);
+  assert.equal(username.value, 'alex@test');
+
+  assert.equal(run([masked], { inline: true, target: masked, targetType: 'password' }), false);
+  assert.equal(run([emailCode], { inline: true, target: emailCode, targetType: 'email', password: null }), false);
+  assertUntouched(masked, emailCode);
+});
+
+test('login fill stops if the username input event changes the password field into a code field', () => {
+  const form = {};
+  const identity = new Input('email', form);
+  const password = new Input('password', form);
+  const dispatch = identity.dispatchEvent.bind(identity);
+  identity.dispatchEvent = (event) => {
+    dispatch(event);
+    if (event.type === 'input') password.autocomplete = codeAutocomplete.autocomplete;
+  };
+  assert.equal(run([identity, password]), false);
+  assert.equal(identity.value, 'alex@test');
+  assertUntouched(password);
 });
