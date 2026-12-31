@@ -419,6 +419,45 @@ test("click returns the stable centre rect for a unique visible enabled hit-test
   assert.deepEqual(page.timers, [50]);
 });
 
+test("click accepts fractional iframe dimensions but not scaling or a cover", async () => {
+  const button = new FakeElement({
+    rect: rect({
+      x: 0,
+      y: 0,
+      width: 390.370361328125,
+      height: 45.081016540527344,
+    }),
+  });
+  const frame = new FakeElement({
+    localName: "iframe",
+    rect: rect({ width: 390, height: 843.9930419921875 }),
+  });
+  const page = makePage({ bySelector: { "#menu": [button] }, stack: [frame] });
+  Object.assign(frame, {
+    ownerDocument: page.document,
+    offsetWidth: 390,
+    offsetHeight: 844,
+    clientLeft: 0,
+    clientTop: 0,
+    contentDocument: {
+      defaultView: { frameElement: frame },
+      elementsFromPoint: () => [button],
+    },
+  });
+  button.getRootNode = () => frame.contentDocument;
+  assert.deepEqual(await page.run("click", "#menu"), {
+    ...button.rectValue,
+    x: 10,
+    y: 20,
+  });
+  const blocked = { error: "click timed out: obstructed" };
+  frame.rectValue.width = 195;
+  assert.deepEqual(await page.run("click", "#menu"), blocked);
+  frame.rectValue.width = 390;
+  page.stack = [new FakeElement(), frame];
+  assert.deepEqual(await page.run("click", "#menu"), blocked);
+});
+
 test("click checks the given place in the target only for a short time", async () => {
   const element = new FakeElement({ rect: rect() });
   const page = makePage({ bySelector: { "#go": [element] }, stack: [element] });
@@ -492,7 +531,10 @@ test("uncheck accepts a drawing over the checkbox in its label, but not a link",
     error: "check timed out: obstructed",
   });
   page.stack = [new FakeElement({ closestInteractive: { control: box } }), box];
-  assert.equal((await page.run("check", "#remember", "false")).error, undefined);
+  assert.equal(
+    (await page.run("check", "#remember", "false")).error,
+    undefined,
+  );
 });
 
 test("click rejects a target covered at the top of the hit stack", async () => {
@@ -845,7 +887,10 @@ test("wait_state ready stays a single probe without retries", async () => {
   assert.equal(await hiddenPage.run("wait_state", "#hidden", "ready"), "false");
   assert.equal(hiddenPage.elapsed, 0);
   assert.deepEqual(hiddenPage.timers, []);
-  assert.equal(await hiddenPage.run("wait_state", "#missing", "ready"), "false");
+  assert.equal(
+    await hiddenPage.run("wait_state", "#missing", "ready"),
+    "false",
+  );
   assert.equal(hiddenPage.elapsed, 0);
 
   const covered = new FakeElement({ rect: rect() });
@@ -881,7 +926,11 @@ test("fill replaces and type appends, dispatching one bubbling input event", asy
 });
 
 test("fill reports a page that puts the old value back, and accepts one that formats it", async () => {
-  const input = new FakeElement({ localName: "input", type: "text", value: "old" });
+  const input = new FakeElement({
+    localName: "input",
+    type: "text",
+    value: "old",
+  });
   const page = makePage({ bySelector: { "#name": [input] } });
   const dispatch = input.dispatchEvent.bind(input);
   const listen = (change) => {

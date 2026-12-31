@@ -75,7 +75,11 @@ const pointerRect = (element, rect, place) => {
     node = root.defaultView?.frameElement;
     if (!node || node.contentDocument !== root) return null;
     const frame = node.getBoundingClientRect();
-    if (frame.width !== node.offsetWidth || frame.height !== node.offsetHeight)
+    // Offset dimensions are integer CSS pixels, even at fractional page zoom.
+    if (
+      Math.round(frame.width) !== node.offsetWidth ||
+      Math.round(frame.height) !== node.offsetHeight
+    )
       return null;
     x += frame.x + node.clientLeft;
     y += frame.y + node.clientTop;
@@ -155,7 +159,8 @@ const isPointerAction = (operation) =>
   operation === "click" || operation === "hover";
 
 const performAction = async (operation, target, value) => {
-  const place = isPointerAction(operation) && value ? JSON.parse(value) : CENTRE;
+  const place =
+    isPointerAction(operation) && value ? JSON.parse(value) : CENTRE;
   const result = await actionableTarget(target, place);
   if (result.error) return result;
   const el = result.element;
