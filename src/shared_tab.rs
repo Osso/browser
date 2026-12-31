@@ -1,4 +1,4 @@
-use crate::enpass::{Denial, NoConnection};
+use crate::enpass::{AgentAccount, Denial, NoConnection};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::fmt;
@@ -114,8 +114,7 @@ pub enum SharedCommand {
     Fill(String, String),
     Type(String, String),
     EnpassFill {
-        origin: String,
-        username: String,
+        account: AgentAccount,
         second_step: bool,
         caller: Option<CliCaller>,
     },
@@ -769,15 +768,12 @@ fn parse_wait(argument: &str) -> Result<SharedCommand, String> {
 }
 
 fn parse_enpass_fill(argument: &str, second_step: bool) -> Result<SharedCommand, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Account {
-        origin: String,
-        username: String,
-    }
-    let Account { origin, username } =
+    let account: AgentAccount =
         serde_json::from_str(argument).map_err(|_| "invalid account request")?;
-    if crate::enpass::origin_of(&origin).as_deref() != Some(origin.as_str())
+    let AgentAccount {
+        origin, username, ..
+    } = &account;
+    if crate::enpass::origin_of(origin).as_deref() != Some(origin.as_str())
         || username.trim().is_empty()
         || username.len() > 320
         || username.chars().any(char::is_control)
@@ -785,8 +781,7 @@ fn parse_enpass_fill(argument: &str, second_step: bool) -> Result<SharedCommand,
         return Err("invalid account request".into());
     }
     Ok(SharedCommand::EnpassFill {
-        origin,
-        username,
+        account,
         second_step,
         caller: None,
     })
@@ -1316,8 +1311,7 @@ mod tests {
         assert!(matches!(
             &command,
             SharedCommand::EnpassFill {
-                origin: actual_origin,
-                username: actual_username,
+                account: super::AgentAccount { origin: actual_origin, username: actual_username, item: None },
                 second_step: false,
                 caller: None,
             } if actual_origin == origin && actual_username == &username
@@ -1337,8 +1331,7 @@ mod tests {
         assert!(matches!(
             request.command,
             SharedCommand::EnpassFill {
-                origin,
-                username,
+                account: super::AgentAccount { origin, username, item: None },
                 second_step: true,
                 caller: None,
             } if origin == ACCOUNT_ORIGIN && username == ACCOUNT_USERNAME
@@ -1631,6 +1624,38 @@ mod tests {
             "argument",
             json!(account_argument(ACCOUNT_ORIGIN, "bob")),
         );
+    }
+
+    #[test]
+    fn enpass_item_is_signed_and_must_be_a_uuid() {
+        let item = "11111111-1111-4111-8111-111111111111";
+        let argument = |item: Value| {
+            json!({"origin": ACCOUNT_ORIGIN, "username": ACCOUNT_USERNAME, "item": item})
+                .to_string()
+        };
+        assert_account_capability_mismatch("argument", json!(argument(json!(item))));
+        let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        for invalid in [
+            json!(null),
+            json!(""),
+            json!("name"),
+            json!(format!("{item}\0")),
+        ] {
+            request["argument"] = json!(argument(invalid));
+            assert_eq!(
+                parse_request(&request).unwrap_err(),
+                "invalid account request"
+            );
+        }
+        request["argument"] = json!(argument(json!(item)));
+        for name in ["enpass_fill", "enpass_second_step"] {
+            request["command"] = json!(name);
+            let (_, _, command) = parse_request(&request).unwrap();
+            assert!(
+                matches!(&command, SharedCommand::EnpassFill { account, .. } if account.item.as_deref() == Some(item))
+            );
+            assert_eq!(format!("{command:?}"), "EnpassFill(<redacted>)");
+        }
     }
 
     #[test]

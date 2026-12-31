@@ -429,13 +429,34 @@ impl<'a> PickerFillRequest<'a> {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAccount {
+    pub origin: String,
+    pub username: String,
+    #[serde(
+        default,
+        deserialize_with = "read_item",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub item: Option<String>,
+}
+
+fn read_item<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let item = String::deserialize(input)?;
+    if item.contains('\0') || !glib::uuid_string_is_valid(&item) {
+        return Err(serde::de::Error::custom("invalid Enpass item UUID"));
+    }
+    Ok(Some(item))
+}
+
 #[derive(Serialize)]
 struct AgentFillRequest<'a> {
     caller: CliIdentity,
-    origin: &'a str,
+    #[serde(flatten)]
+    account: &'a AgentAccount,
     document: &'a str,
     tab: u64,
-    username: &'a str,
     request_id: &'a str,
 }
 
@@ -526,17 +547,20 @@ pub enum PasswordReply {
 }
 
 /// Displays as the answer for `browser-cli`: `denied` or `denied: REASON`.
-/// Enpass gives no reason when there is not exactly one matching login.
 #[derive(Debug, Deserialize)]
 pub struct Denial {
     reason: Option<String>,
+    matches: Option<usize>,
 }
 
 impl std::fmt::Display for Denial {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.reason {
-            Some(reason) => write!(formatter, "denied: {reason}"),
-            None => formatter.write_str("denied"),
+        match (self.reason.as_deref(), self.matches) {
+            (Some("multiple_matches"), Some(count)) => {
+                write!(formatter, "denied: {count} items match")
+            }
+            (Some(reason), _) => write!(formatter, "denied: {reason}"),
+            (None, _) => formatter.write_str("denied"),
         }
     }
 }
@@ -666,20 +690,18 @@ pub(crate) fn verify_cli(caller: CliIdentity) -> Result<()> {
 }
 
 pub async fn request_agent_fill(
-    origin: &str,
+    account: &AgentAccount,
     document: &str,
     tab: u64,
-    username: &str,
     request_id: &str,
     caller: CliIdentity,
     second_step: bool,
 ) -> Result<Option<PasswordReply>> {
     let fill = AgentFillRequest {
         caller,
-        origin,
+        account,
         document,
         tab,
-        username,
         request_id,
     };
     request(&fill.into_request(second_step)).await
@@ -1407,10 +1429,13 @@ mod tests {
                     dev: 4,
                     ino: 77,
                 },
-                origin: "https://example.test",
+                account: &AgentAccount {
+                    origin: "https://example.test".into(),
+                    username: "account@example.test".into(),
+                    item: Some("11111111-1111-4111-8111-111111111111".into()),
+                },
                 document: "document-a",
                 tab: 42,
-                username: "account@example.test",
                 request_id: "request-a",
             };
             assert_login_request_frame(
@@ -1422,6 +1447,7 @@ mod tests {
                     "document": "document-a",
                     "tab": 42,
                     "username": "account@example.test",
+                    "item": "11111111-1111-4111-8111-111111111111",
                     "request_id": "request-a"
                 }),
             );
@@ -1556,6 +1582,10 @@ mod tests {
         for (reply, answer) in [
             (r#"{"type":"denied"}"#, "denied"),
             (r#"{"type":"denied","reason":"locked"}"#, "denied: locked"),
+            (
+                r#"{"type":"denied","reason":"multiple_matches","matches":2}"#,
+                "denied: 2 items match",
+            ),
         ] {
             let PasswordReply::Denied(denial) = serde_json::from_str(reply).unwrap() else {
                 panic!("expected a denial")
@@ -1639,10 +1669,13 @@ mod tests {
                     dev: 4,
                     ino: 77,
                 },
-                origin: "https://example.test",
+                account: &AgentAccount {
+                    origin: "https://example.test".into(),
+                    username: "test-user".into(),
+                    item: None,
+                },
                 document: "doc-a",
                 tab: 42,
-                username: "test-user",
                 request_id: "req-a",
             };
             let request = fill.into_request(false);

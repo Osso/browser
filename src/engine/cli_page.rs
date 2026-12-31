@@ -74,7 +74,7 @@ struct AgentFill {
     tab: TabId,
     id: String,
     binding: LoginBinding,
-    username: String,
+    account: enpass::AgentAccount,
     second_step: bool,
     caller: CliCaller,
     view: glib::WeakRef<WebView>,
@@ -142,8 +142,7 @@ impl EngineState {
             };
         }
         if let SharedCommand::EnpassFill {
-            origin,
-            username,
+            account,
             second_step,
             caller,
         } = command
@@ -153,7 +152,7 @@ impl EngineState {
                     tab,
                     &entry.web_view,
                     &entry.passkeys,
-                    (origin, username, second_step),
+                    (account, second_step),
                     caller,
                     reply,
                 );
@@ -328,14 +327,14 @@ fn start_agent_fill(
     tab: TabId,
     view: &WebView,
     state: &ViewPasskeyState,
-    (origin, username, second_step): (String, String, bool),
+    (account, second_step): (enpass::AgentAccount, bool),
     caller: CliCaller,
     reply: CliReply,
 ) {
     let mut current = state.borrow_mut();
     let binding = match current.login_binding(view) {
         _ if view.is_loading() => Err("loading"),
-        Some(binding) if binding.origin == origin => Ok(binding),
+        Some(binding) if binding.origin == account.origin => Ok(binding),
         _ => Err("other_origin"),
     };
     let is_busy =
@@ -356,7 +355,7 @@ fn start_agent_fill(
         tab,
         id: id.clone(),
         binding,
-        username,
+        account,
         second_step,
         caller,
         view: view.downgrade(),
@@ -423,9 +422,10 @@ impl AgentFill {
             Some("code") if self.second_step => (self.request_login().await?, "code filled"),
             Some("password") if !self.second_step => (self.request_login().await?, "filled"),
             // The caller already knows the username, so Enpass is not needed.
-            Some("username") if !self.second_step => {
-                (enpass::username_argument(&self.username), "username filled")
-            }
+            Some("username") if !self.second_step => (
+                enpass::username_argument(&self.account.username),
+                "username filled",
+            ),
             Some(
                 reason @ ("no_login_field"
                 | "several_login_fields"
@@ -444,10 +444,9 @@ impl AgentFill {
 
     async fn request_login(&self) -> Result<enpass::SecretString, String> {
         let reply = enpass::request_agent_fill(
-            &self.binding.origin,
+            &self.account,
             &self.binding.document,
             self.tab,
-            &self.username,
             &self.id,
             self.caller.identity,
             self.second_step,
@@ -455,7 +454,7 @@ impl AgentFill {
         .await;
         match reply {
             Ok(Some(enpass::PasswordReply::Password(credentials)))
-                if !self.second_step && credentials.matches_username(&self.username) =>
+                if !self.second_step && credentials.matches_username(&self.account.username) =>
             {
                 Ok(credentials.into_json_argument())
             }
@@ -532,7 +531,14 @@ mod tests {
                     7,
                     &view,
                     &state,
-                    (origin.into(), "fixture".into(), false),
+                    (
+                        enpass::AgentAccount {
+                            origin: origin.into(),
+                            username: "fixture".into(),
+                            item: Some("11111111-1111-4111-8111-111111111111".into()),
+                        },
+                        false,
+                    ),
                     CliCaller::fixture(&socket),
                     tx.clone(),
                 )
@@ -559,6 +565,7 @@ mod tests {
             provider.read_to_end(&mut frame).unwrap();
             let request: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
             assert_eq!(request["type"], "agent_fill_v2");
+            assert_eq!(request["item"], "11111111-1111-4111-8111-111111111111");
             assert_eq!(request["document"], binding.document);
             assert_eq!(request["origin"], binding.origin);
             assert!(
