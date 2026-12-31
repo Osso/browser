@@ -9,24 +9,51 @@
  #if ENABLE(DAMAGE_TRACKING)
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
-@@ -481,5 +481,5 @@
+@@ -36,4 +36,5 @@
+ #include "FilterOperations.h"
+ #include "FontCache.h"
++#include "GraphicsLayerFilterAnimationValue.h"
+ #include "PlatformDisplay.h"
+ #include "Region.h"
+@@ -481,5 +482,23 @@
  }
 
 -bool SkiaCompositingLayer::computeTransformsAndAnimations(const TransformationMatrix& parentTransform, const TransformationMatrix& futureParentTransform, MonotonicTime time)
++// Check all keyframes: a later blur or transform could reach the viewport without a scroll.
++static bool keepsAnimatedPixelsInPlace(const TextureMapperAnimation& animation)
++{
++    auto& frames = animation.keyframes();
++    if (frames.property() == AnimatedProperty::Opacity)
++        return true;
++    if (frames.property() != AnimatedProperty::Filter)
++        return false;
++    for (size_t i = 0; i < frames.size(); ++i) {
++        auto& filters = static_cast<const GraphicsLayerFilterAnimationValue&>(frames.at(i)).value();
++        for (auto& operation : filters) {
++            if (!operation->isBasicComponentTransferFilterOperation() && !operation->isBasicColorMatrixFilterOperation())
++                return false;
++        }
++    }
++    return true;
++}
++
 +bool SkiaCompositingLayer::computeTransformsAndAnimations(const TransformationMatrix& parentTransform, const TransformationMatrix& futureParentTransform, MonotonicTime time, const IntRect* viewport)
  {
      m_animationsState = syncAnimations(time);
-@@ -546,7 +546,16 @@
+@@ -546,7 +565,19 @@
          hasRunningAnimations |= m_replica->computeTransformsAndAnimations(m_transforms.combined, m_transforms.futureCombined, time);
 
-+    // A replica or filter can display pixels outside the original layer bounds.
-+    if (m_replica || filter() || m_preserves3D)
++    if (m_replica || m_preserves3D || m_backdrop.filter || (m_filter && !m_filter->outsets.isZero()))
 +        viewport = nullptr;
 +
-+    // Still sample the current opacity on every paint, including after a scroll.
-+    // Only omit the next frame if opacity alone cannot change a visible pixel.
-+    if (viewport && hasRunningAnimations && m_children.isEmpty() && !m_mask && m_animations.size() == 1 && m_animationsState->opacity)
-+        hasRunningAnimations = projectedBoundingBox(m_transforms.combined, paintedLayerRect(), *viewport).intersects(*viewport);
++    // Still sample the animation on every paint, including after a scroll.
++    if (viewport && hasRunningAnimations && m_children.isEmpty() && !m_mask
++        && !projectedBoundingBox(m_transforms.combined, paintedLayerRect(), *viewport).intersects(*viewport)
++        && std::ranges::all_of(m_animations.animations(), keepsAnimatedPixelsInPlace))
++        hasRunningAnimations = false;
++
++    if (filter())
++        viewport = nullptr;
 +
      m_shouldBlend = !!m_blendMode;
      for (auto& child : m_children) {
@@ -34,7 +61,7 @@
 +        hasRunningAnimations |= child->computeTransformsAndAnimations(combinedForChildren, futureCombinedForChildren, time, viewport);
          m_shouldBlend |= !!child->m_blendMode;
      }
-@@ -563,5 +572,6 @@
+@@ -563,5 +594,6 @@
  {
      // Both walks below assume the animations have been applied and the transforms computed.
 -    bool hasRunningAnimations = computeTransformsAndAnimations({ }, { }, MonotonicTime::now());
