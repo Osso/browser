@@ -449,6 +449,37 @@ async fn check_click_wait(view: &WebView, origin: &str) {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
+#[test]
+#[ignore = "run with scripts/wpe_test.py; requires WPE headless graphics"]
+fn full_screenshot_at_fractional_display_scale() {
+    use wpe_platform::ToplevelExt as _;
+    glib::MainContext::default().block_on(async {
+        let view = fixture_view();
+        let platform = view.wpe_view().unwrap();
+        let toplevel = platform.toplevel().unwrap();
+        toplevel.scale_changed(1.15);
+        toplevel.resize(832, 565);
+        view.set_zoom_level(1.35);
+        let origin = "http://localhost";
+        wait_for_load(&view, || {
+            view.load_html("<!doctype html><body style='margin:0'><div style='height:4743px;background:linear-gradient(white,red)'></div>", Some(origin));
+        }).await;
+        let state = || SharedCommand::Eval("[innerWidth,innerHeight,devicePixelRatio,document.documentElement.scrollWidth,document.documentElement.scrollHeight,scrollY]".into());
+        issue(&view, origin, SharedCommand::Eval("scrollTo(0,80); true".into())).await.unwrap();
+        let before = issue(&view, origin, state()).await.unwrap();
+        let image = view.snapshot_future(SnapshotRegion::FullDocument, SnapshotOptions::NONE).await.unwrap();
+        let encoded = issue(&view, origin, SharedCommand::ScreenshotFull).await.unwrap_or_else(|error| panic!("{error}: {before}, snapshot {}x{}",image.width(),image.height()));
+        let png = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert!(info.height >= 7362, "{before}: {info:?}");
+        let bottom = (info.height as usize - 3) * info.line_size + info.line_size / 2;
+        assert!(pixels[bottom] > 245 && pixels[bottom+1] < 10 && pixels[bottom+2] < 10);
+        assert_eq!(issue(&view, origin, state()).await.unwrap(), before);
+    });
+}
+
 async fn check_full_screenshot(view: &WebView, origin: &str) {
     use SharedCommand::*;
     let page = |height: u32| {
