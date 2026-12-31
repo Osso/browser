@@ -40,7 +40,7 @@
      bool hasRunningAnimations = syncAnimations(time);
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-@@ -413,7 +413,8 @@
+@@ -413,6 +413,7 @@
      m_textureMapper->endClip();
      m_textureMapper->endPainting();
 
@@ -49,4 +49,3 @@
 +    if (sceneHasRunningAnimations && currentRootLayer.needsAnimationFrame(clipRect))
          requestComposition(CompositionReason::Animation);
  }
-
