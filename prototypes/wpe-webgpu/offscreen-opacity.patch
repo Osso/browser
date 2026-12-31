@@ -1,0 +1,37 @@
+--- a/Source/WebCore/animation/KeyframeEffect.cpp
++++ b/Source/WebCore/animation/KeyframeEffect.cpp
+@@ -2771,4 +2771,11 @@
+         return false;
+ 
++    // Opacity alone cannot move the target into the viewport. Keep iteration and end deadlines.
++    auto& properties = m_blendingKeyframes.properties();
++    if (properties.size() == 1 && properties.contains(CSSPropertyOpacity)) {
++        if (CheckedPtr target = renderer(); target && !target->needsLayout() && !target->mayCauseRepaintInsideViewport())
++            return false;
++    }
++
+     if (isCompletelyAccelerated() && isRunningAccelerated()) {
+ #if ENABLE(THREADED_ANIMATIONS)
+--- a/Source/WebCore/animation/DocumentTimeline.cpp
++++ b/Source/WebCore/animation/DocumentTimeline.cpp
+@@ -194,6 +194,19 @@
+     bool wasAnimationResolutionScheduled = std::exchange(m_animationResolutionScheduled, false);
+ 
+-    if (!wasAnimationResolutionScheduled || animationsAreSuspended() || !shouldRunUpdateAnimationsAndSendEventsIgnoringSuspensionState())
++    if (animationsAreSuspended() || !shouldRunUpdateAnimationsAndSendEventsIgnoringSuspensionState())
+         return AnimationTimeline::ShouldUpdateAnimationsAndSendEvents::No;
++
++    // A scroll or layout update can bring an offscreen opacity animation back into view.
++    if (!wasAnimationResolutionScheduled) {
++        bool needsTick = false;
++        for (auto& animation : m_animations) {
++            if (animation->isRelevant() && animation->timeToNextTick() == 0_s) {
++                needsTick = true;
++                break;
++            }
++        }
++        if (!needsTick)
++            return AnimationTimeline::ShouldUpdateAnimationsAndSendEvents::No;
++    }
+ 
+     m_numberOfAnimationTimelineInvalidationsForTesting++;
