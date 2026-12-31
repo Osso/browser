@@ -187,7 +187,9 @@ report of the engine and sends `Event::Opened`, as for a WebKit pop-up; the
 answer `Command::Attach` gives the window its surface. The tabs share one
 process, which ends with the last of them. The engine paints one window at a
 time, so `Output` keeps the number of the window that its surface belongs to,
-and drops pictures of another one.
+and drops pictures of another one. The engine starts visible. For a hidden surface, `Output` sends
+`{"visible": false}` before opening the URL. It then sends each visibility change. Detach and
+retarget hide the output until the next surface is shown.
 
 After an uncancelled DOM secondary press, the engine sends
 `{"context_menu": WINDOW_NUMBER}`. `osso/process.rs` maps the reported number
@@ -518,7 +520,7 @@ ITP is not hard-coded in session creation.
 Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit test stops at the surface. So:
 
 - pointer input comes from `WindowComposition::on_input` (window-content logical pixels) through a channel into `Page::pointer`; a press captures the pointer until release, so drags keep reporting outside the page;
-- the page sets the window cursor (`set_window_cursor_style`) while the pointer is over its surface, from WebKit's `mouse-target-changed`;
+- the page sets the window cursor (`set_window_cursor_style`) from the active tab. WPE's `set_cursor_from_name` and Osso's `PageState.pointer_shape` use `wpe_display::named_cursor` and send `Event::Cursor` for that tab;
 - keys and focus stay on the page element's `FocusHandle`.
 
 ## Scale
