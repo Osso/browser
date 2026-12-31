@@ -300,6 +300,9 @@ mod tests {
 
     #[test]
     fn a_closed_tab_leaves_only_a_container_that_is_gone() {
+        #[cfg(not(feature = "containers"))]
+        let containers = Containers::default();
+        #[cfg(feature = "containers")]
         let containers = Containers::parse(
             "[[container]]\nid = 'work'\nname = 'Work'\ncolor = 'blue'\nicon = 'briefcase'",
         )
@@ -313,6 +316,7 @@ mod tests {
             tab.leave_missing_container(&containers);
             (tab.container, tab.history)
         };
+        #[cfg(feature = "containers")]
         assert_eq!(
             reopened("work"),
             (Some("work".into()), Some("history-1".into()))
