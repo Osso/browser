@@ -310,6 +310,13 @@ test("desktop code picker binds a trusted click to the code field, not the login
 test("backup and recovery code controls are not authenticator fields", () => {
   const env = setup();
   env.context.__enpassDesktop = true;
+  const labelled = new Input("tel", { autocomplete: "one-time-code" });
+  labelled.setAttribute("aria-labelledby", "kind field");
+  const names = { kind: "Recovery", field: "code" };
+  labelled.getRootNode = () => ({ getElementById: (id) => ({ textContent: names[id] }) });
+  assert.equal(env.context.__enpassIsCodeField(labelled), false);
+  names.kind = "Authenticator";
+  assert.equal(env.context.__enpassIsCodeField(labelled), true);
   for (const hint of [{ name: "backup_code" }, { id: "recoveryCode" }, { labels: [{ textContent: "Backup code" }] }]) {
     const input = new Input("text", { autocomplete: "one-time-code", ...hint });
     assert.equal(env.context.__enpassIsCodeField(input), false);

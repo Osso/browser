@@ -29,7 +29,9 @@
         if (!(input instanceof HTMLInputElement) || !["text", "tel", "number", "password"].includes(input.type)
             || !autocompleteTokens(input).includes("one-time-code")) return false;
         const labels = Array.from(input.labels ?? [], (label) => label.textContent);
-        const hints = [input.name, input.id, input.placeholder, input.getAttribute("aria-label"), ...labels];
+        const references = input.getAttribute("aria-labelledby")?.trim().split(/\s+/);
+        const name = references?.map((id) => input.getRootNode().getElementById(id)?.textContent).join(" ");
+        const hints = [input.name, input.id, input.placeholder, input.getAttribute("aria-label"), name, ...labels];
         return !hints.some((hint) => /(?:backup|recovery)[\s_-]*code/i.test(hint));
       }
       globalThis.__enpassIsCodeField = isCodeField;

@@ -72,8 +72,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### One-time code picker
 
-- [ ] On an eligible desktop field marked `autocomplete="one-time-code"`, list only accounts with `has_code: true`. A trusted selection consumes the document-bound picker ticket once for that account via `picker_code`. Fill only the original eligible field in the same document. Do not use a password as a code, fill adjacent fields, or submit the form.
-- [ ] Exclude fields identified as backup-code or recovery-code fields from both the picker and delegated authenticator-code fill, even if the site marks them `autocomplete="one-time-code"`.
+- [x] On an eligible desktop field marked `autocomplete="one-time-code"`, list only accounts with `has_code: true`. A trusted selection consumes the document-bound picker ticket once for that account via `picker_code`. Fill only the original eligible field in the same document. Do not use a password as a code, fill adjacent fields, or submit the form.
+- [ ] Exclude fields identified as backup-code or recovery-code fields (including labels referenced by `aria-labelledby`) from both the picker and delegated authenticator-code fill, even if the site marks them `autocomplete="one-time-code"`.
 
 ### Agent-requested exact-account autofill
 
