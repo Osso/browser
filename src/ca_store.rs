@@ -17,7 +17,7 @@ use x509_cert::{
 
 const SYSTEM_ANCHORS: &str = "/etc/ca-certificates/trust-source/anchors";
 const SYSTEM_TLS_MODULE: &str = "/usr/lib/gio/modules/libgiognutls.so";
-const ENTERED: &str = "--browser-trust-namespace";
+pub(crate) const ENTERED: &str = "--browser-trust-namespace";
 const MAX_PEM_SIZE: usize = 128 * 1024;
 
 #[derive(Clone, Debug)]

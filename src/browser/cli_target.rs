@@ -36,6 +36,21 @@ impl Browser {
         !self.private && self.tabs.contains_key(&id) && self.is_agent_tab(id)
     }
 
+    #[cfg(feature = "panels")]
+    pub(crate) fn process_tabs(&self) -> Vec<crate::engine::processes::Tab> {
+        self.tabs
+            .iter()
+            .map(|(&id, tab)| {
+                crate::engine::processes::Tab::new(
+                    id,
+                    self.private,
+                    self.is_agent_tab(id),
+                    tab.cli_owner.as_deref(),
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn cli_rows(&self, session: &str) -> Vec<serde_json::Value> {
         let Some(agent) = self.agent_panel().filter(|_| !self.private) else {
             return Vec::new();

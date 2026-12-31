@@ -67,6 +67,8 @@ impl BrowserWindow {
 
 struct BrowserApp {
     cli_listener: Option<crate::shared_tab::SharedListener>,
+    #[cfg(feature = "panels")]
+    process_listener: Option<crate::shared_tab::SharedListener>,
     profile: Profile,
     #[cfg(feature = "bookmarks")]
     bookmarks: Entity<BookmarkStore>,
@@ -82,6 +84,13 @@ pub(crate) async fn start(profile: Profile, cx: &mut AsyncApp) -> Result<()> {
     let saved = cx.update(|cx| initialize_profile(profile, cx))?;
     open_session(saved, cx).await?;
     if !crate::automation::Profile::is_enabled() {
+        #[cfg(feature = "panels")]
+        if crate::APP_ID == "browser" {
+            cx.update(|cx| match crate::shared_tab::processes::listen(cx) {
+                Ok(listener) => cx.global_mut::<BrowserApp>().process_listener = Some(listener),
+                Err(error) => log::warn!("process diagnostics unavailable: {error:#}"),
+            });
+        }
         cx.update(|cx| match cli_targets::listen(cx) {
             Ok(listener) => cx.global_mut::<BrowserApp>().cli_listener = Some(listener),
             Err(error) => log::warn!("browser-cli listener unavailable: {error:#}"),
@@ -104,6 +113,8 @@ fn initialize_profile(profile: Profile, cx: &mut App) -> Result<Vec<WindowSessio
     let bookmarks = cx.new(|_| BookmarkStore::load(eager_bookmarks));
     cx.set_global(BrowserApp {
         cli_listener: None,
+        #[cfg(feature = "panels")]
+        process_listener: None,
         profile,
         #[cfg(feature = "bookmarks")]
         bookmarks,
@@ -225,6 +236,24 @@ pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
         .values()
         .cloned()
         .collect()
+}
+
+#[cfg(feature = "panels")]
+pub(crate) fn request_processes(
+    cx: &App,
+    reply: std::sync::mpsc::SyncSender<Result<String, String>>,
+) -> Result<(), String> {
+    let engine = cx
+        .global::<BrowserApp>()
+        .engine
+        .as_ref()
+        .ok_or("Browser engine unavailable")?;
+    let tabs = windows(cx)
+        .into_iter()
+        .filter_map(|window| window.entity())
+        .flat_map(|entity| entity.read(cx).process_tabs())
+        .collect();
+    engine.try_send(Command::Processes { tabs, reply })
 }
 
 fn subscribe_lifecycle(cx: &mut App) -> Result<()> {

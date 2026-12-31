@@ -48,8 +48,33 @@ use gio::prelude::SettingsExt as _;
 use gpui_kit::*;
 
 fn main() {
-    let automation =
-        automation::take_flag(std::env::args()).unwrap_or_else(|e| exit(&format!("{e:#}")));
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        println!(
+            "Usage: {APP_ID} [--automation] [URL]\n  --automation  Use a disposable profile\n  -h, --help    Show this help"
+        );
+        #[cfg(feature = "panels")]
+        if APP_ID == "browser" {
+            println!(
+                "  --processes   Print live desktop WPE processes and tabs as JSON, then exit"
+            );
+        }
+        return;
+    }
+    #[cfg(feature = "panels")]
+    if APP_ID == "browser" && args == ["--processes"] {
+        return shared_tab::processes::print_snapshot().unwrap_or_else(|e| exit(&format!("{e:#}")));
+    }
+    if args
+        .iter()
+        .any(|arg| arg.starts_with('-') && arg != "--automation" && arg != ca_store::ENTERED)
+    {
+        exit("unknown option or invalid combination; see --help");
+    }
+    let automation = automation::take_flag(args).unwrap_or_else(|e| exit(&format!("{e:#}")));
     ca_store::enter_browser_trust_namespace(automation).unwrap_or_else(|e| exit(&format!("{e:#}")));
     #[cfg(feature = "panels")]
     let mut desktop = (!automation && APP_ID == "browser")

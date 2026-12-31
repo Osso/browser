@@ -45,6 +45,8 @@ mod redirects;
 pub use find::{Find, MAX_COUNTED};
 pub use page_context_menu::PageContextMenuRow;
 mod print;
+#[cfg(feature = "panels")]
+pub(crate) mod processes;
 pub(crate) mod script_dialog;
 #[cfg(feature = "containers")]
 mod session_cookies;
@@ -94,6 +96,11 @@ impl InlineLogin {
 
 #[derive(Debug)]
 pub enum Command {
+    #[cfg(feature = "panels")]
+    Processes {
+        tabs: Vec<processes::Tab>,
+        reply: mpsc::SyncSender<Result<String, String>>,
+    },
     EnableAgentDialogs(TabId),
     CliPage {
         tab: TabId,
@@ -487,7 +494,7 @@ impl Engine {
         }
     }
 
-    fn try_send(&self, command: Command) -> Result<(), String> {
+    pub(crate) fn try_send(&self, command: Command) -> Result<(), String> {
         let commands = self.commands.borrow();
         let sender = commands.as_ref().ok_or("WebKit engine stopped")?;
         sender
@@ -2197,6 +2204,10 @@ impl EngineState {
 
     fn dispatch_tab_action(&mut self, command: Command) {
         match command {
+            #[cfg(feature = "panels")]
+            Command::Processes { tabs, reply } => {
+                let _ = reply.try_send(self.process_snapshot(tabs));
+            }
             Command::EnableAgentDialogs(tab) => {
                 if let Some(entry) = self.tabs.get_mut(&tab).filter(|t| t.renders_in_background) {
                     entry.dialogs = script_dialog::Dialogs::connect(
