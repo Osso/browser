@@ -44,16 +44,22 @@ const topMarker = document.querySelector('#top');
 const box = document.querySelector('#box');
 const finite = document.querySelector('#finite');
 let iterations = 0;
+let ended = false;
+let startedAt;
+function markReady() {
+    if (ended && startedAt != null && scrollY === 0) topMarker.style.background = 'blue';
+}
 finite.onanimationiteration = () => iterations++;
 finite.onanimationend = () => {
-    if (iterations === 1 && scrollY === 0) topMarker.style.background = 'blue';
+    ended = iterations === 1;
+    markReady();
 };
-let startedAt;
 box.onanimationiteration = event => {
     if (event.elapsedTime < 3 || scrollY !== 0) return;
     startedAt = box.getAnimations()[0].startTime;
     // Stop running JS each second before measuring the otherwise idle page.
     box.onanimationiteration = null;
+    markReady();
 };
 const observer = new IntersectionObserver(() => {});
 document.querySelectorAll('p').forEach(row => observer.observe(row));
