@@ -162,7 +162,8 @@ def exercise(seat, url):
             seat.click(*SCROLL_BUTTON)
             seat.move(PAGE_X + 120, PAGE_Y + 120)
         wait_for_marker(seat, label, visible)
-        time.sleep(1)  # Exclude scroll, observer delivery, and startup work.
+        # Even the static control stays busy for several seconds after scrolling.
+        time.sleep(7)
         processes = web_processes(seat)
         if len(processes) != 1 or (pid is not None and processes != {pid}):
             raise AssertionError(
