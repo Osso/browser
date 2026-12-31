@@ -325,6 +325,8 @@ pub struct LoginAccount {
     /// Only `picker_logins` accounts carry this, and only from newer Enpass releases.
     #[serde(default = "listed_with_password")]
     pub has_password: bool,
+    #[serde(default)]
+    pub has_code: bool,
 }
 
 fn listed_with_password() -> bool {
@@ -396,12 +398,8 @@ enum LoginRequest<'a> {
         document: &'a str,
         code: &'a str,
     },
-    PickerFill {
-        origin: &'a str,
-        document: &'a str,
-        ticket: &'a str,
-        id: &'a str,
-    },
+    PickerFill(PickerFillRequest<'a>),
+    PickerCode(PickerFillRequest<'a>),
     AutoFill {
         origin: &'a str,
         document: &'a str,
@@ -409,14 +407,46 @@ enum LoginRequest<'a> {
     VerifyCli {
         caller: CliIdentity,
     },
-    AgentFillV2 {
-        caller: CliIdentity,
-        origin: &'a str,
-        document: &'a str,
-        tab: u64,
-        username: &'a str,
-        request_id: &'a str,
-    },
+    AgentFillV2(AgentFillRequest<'a>),
+    AgentCode(AgentFillRequest<'a>),
+}
+
+#[derive(Serialize)]
+struct PickerFillRequest<'a> {
+    origin: &'a str,
+    document: &'a str,
+    ticket: &'a str,
+    id: &'a str,
+}
+
+impl<'a> PickerFillRequest<'a> {
+    fn into_request(self, second_step: bool) -> LoginRequest<'a> {
+        if second_step {
+            LoginRequest::PickerCode(self)
+        } else {
+            LoginRequest::PickerFill(self)
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct AgentFillRequest<'a> {
+    caller: CliIdentity,
+    origin: &'a str,
+    document: &'a str,
+    tab: u64,
+    username: &'a str,
+    request_id: &'a str,
+}
+
+impl<'a> AgentFillRequest<'a> {
+    fn into_request(self, second_step: bool) -> LoginRequest<'a> {
+        if second_step {
+            LoginRequest::AgentCode(self)
+        } else {
+            LoginRequest::AgentFillV2(self)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -467,6 +497,16 @@ impl SecretString {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn into_code_argument(self) -> Option<SecretString> {
+        let code = self.as_str();
+        if code.is_empty() || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let argument = serde_json::to_string(&(Option::<&str>::None, code))
+            .expect("serializing a code cannot fail");
+        Some(SecretString(argument))
+    }
 }
 
 impl Drop for SecretString {
@@ -480,6 +520,7 @@ impl Drop for SecretString {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PasswordReply {
     Password(LoginPassword),
+    Code { code: SecretString },
     Denied(Denial),
     Error,
 }
@@ -572,14 +613,15 @@ pub async fn request_picker_fill(
     document: &str,
     ticket: SecretString,
     id: &str,
+    second_step: bool,
 ) -> Result<Option<PasswordReply>> {
-    request(&LoginRequest::PickerFill {
+    let fill = PickerFillRequest {
         origin,
         document,
         ticket: ticket.as_str(),
         id,
-    })
-    .await
+    };
+    request(&fill.into_request(second_step)).await
 }
 
 pub async fn request_automatic_fill(origin: &str, document: &str) -> Result<Option<PasswordReply>> {
@@ -630,16 +672,17 @@ pub async fn request_agent_fill(
     username: &str,
     request_id: &str,
     caller: CliIdentity,
+    second_step: bool,
 ) -> Result<Option<PasswordReply>> {
-    request(&LoginRequest::AgentFillV2 {
+    let fill = AgentFillRequest {
         caller,
         origin,
         document,
         tab,
         username,
         request_id,
-    })
-    .await
+    };
+    request(&fill.into_request(second_step)).await
 }
 
 fn encode_frame(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -1313,38 +1356,74 @@ mod tests {
                 serde_json::json!({"type":"picker_logins", "origin":origin, "document":"document-a", "code":"1234abcd"}),
             ),
             (
-                LoginRequest::PickerFill {
-                    origin,
-                    document: "document-a",
-                    ticket: "synthetic-ticket",
-                    id: "account-2",
-                },
-                serde_json::json!({"type":"picker_fill", "origin":origin, "document":"document-a", "ticket":"synthetic-ticket", "id":"account-2"}),
-            ),
-            (
                 LoginRequest::VerifyCli { caller },
                 serde_json::json!({"type":"verify_cli","caller":{"pid":17,"dev":4,"ino":77}}),
             ),
-            (
-                LoginRequest::AgentFillV2 {
-                    caller,
-                    origin,
-                    document: "document-a",
-                    tab: 42,
-                    username: "account@example.test",
-                    request_id: "request-a",
-                },
-                serde_json::json!({"type":"agent_fill_v2", "caller":{"pid":17,"dev":4,"ino":77}, "origin":origin, "document":"document-a", "tab":42, "username":"account@example.test", "request_id":"request-a"}),
-            ),
         ] {
-            let frame = encode_frame(&request).unwrap();
-            assert_eq!(
-                frame_length(frame[..4].try_into().unwrap()).unwrap(),
-                frame.len() - 4
+            assert_login_request_frame(request, expected);
+        }
+    }
+
+    fn assert_login_request_frame(request: LoginRequest<'_>, expected: serde_json::Value) {
+        let frame = encode_frame(&request).unwrap();
+        assert_eq!(
+            frame_length(frame[..4].try_into().unwrap()).unwrap(),
+            frame.len() - 4
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn picker_fill_wire_type_depends_on_second_step() {
+        for (second_step, kind) in [(false, "picker_fill"), (true, "picker_code")] {
+            let fill = PickerFillRequest {
+                origin: "https://example.test",
+                document: "document-a",
+                ticket: "synthetic-ticket",
+                id: "account-2",
+            };
+            assert_login_request_frame(
+                fill.into_request(second_step),
+                serde_json::json!({
+                    "type": kind,
+                    "origin": "https://example.test",
+                    "document": "document-a",
+                    "ticket": "synthetic-ticket",
+                    "id": "account-2"
+                }),
             );
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(),
-                expected
+        }
+    }
+
+    #[test]
+    fn agent_fill_wire_type_depends_on_second_step() {
+        for (second_step, kind) in [(false, "agent_fill_v2"), (true, "agent_code")] {
+            let fill = AgentFillRequest {
+                caller: CliIdentity {
+                    pid: 17,
+                    dev: 4,
+                    ino: 77,
+                },
+                origin: "https://example.test",
+                document: "document-a",
+                tab: 42,
+                username: "account@example.test",
+                request_id: "request-a",
+            };
+            assert_login_request_frame(
+                fill.into_request(second_step),
+                serde_json::json!({
+                    "type": kind,
+                    "caller": {"pid": 17, "dev": 4, "ino": 77},
+                    "origin": "https://example.test",
+                    "document": "document-a",
+                    "tab": 42,
+                    "username": "account@example.test",
+                    "request_id": "request-a"
+                }),
             );
         }
     }
@@ -1388,6 +1467,7 @@ mod tests {
             title: "Fixture title".into(),
             username: "fixture\"user".into(),
             has_password: true,
+            has_code: false,
         };
         assert_eq!(format!("{account:?}"), "LoginAccount(<redacted>)");
         let argument = account.username_argument();
@@ -1405,6 +1485,18 @@ mod tests {
         assert!(has_password(r#"{"id":"a","title":"t","username":"u"}"#));
         assert!(!has_password(
             r#"{"id":"a","title":"t","username":"u","has_password":false}"#
+        ));
+    }
+
+    #[test]
+    fn an_account_has_a_code_only_when_enpass_says_so() {
+        let has_code = |json| serde_json::from_str::<LoginAccount>(json).unwrap().has_code;
+        assert!(!has_code(r#"{"id":"a","title":"t","username":"u"}"#));
+        assert!(!has_code(
+            r#"{"id":"a","title":"t","username":"u","has_code":false}"#
+        ));
+        assert!(has_code(
+            r#"{"id":"a","title":"t","username":"u","has_code":true}"#
         ));
     }
 
@@ -1477,6 +1569,24 @@ mod tests {
     }
 
     #[test]
+    fn code_reply_encodes_an_argument_with_no_username() {
+        let reply =
+            serde_json::from_str::<PasswordReply>(r#"{"type":"code","code":"012345"}"#).unwrap();
+        let PasswordReply::Code { code } = reply else {
+            panic!("expected a code reply");
+        };
+        let argument = code.into_code_argument().unwrap();
+        assert_eq!(argument.as_str(), r#"[null,"012345"]"#);
+    }
+
+    #[test]
+    fn code_argument_rejects_empty_and_non_ascii_digit_strings() {
+        for invalid in ["", " 123", "123\n", "-123", "12a3", "１２３", "12\0"] {
+            assert!(SecretString(invalid.into()).into_code_argument().is_none());
+        }
+    }
+
+    #[test]
     fn login_password_matches_only_the_exact_username() {
         let credentials: LoginPassword =
             serde_json::from_str(r#"{"username":"Test-user","password":"fixture"}"#).unwrap();
@@ -1523,7 +1633,7 @@ mod tests {
             assert_eq!(stream.read(&mut [0]).unwrap(), 0);
         });
         glib::MainContext::new().block_on(async {
-            let request = LoginRequest::AgentFillV2 {
+            let fill = AgentFillRequest {
                 caller: CliIdentity {
                     pid: 17,
                     dev: 4,
@@ -1535,6 +1645,7 @@ mod tests {
                 username: "test-user",
                 request_id: "req-a",
             };
+            let request = fill.into_request(false);
             let pending = Box::pin(request_at::<PasswordReply>(&path, &request));
             match futures::future::select(pending, Box::pin(wait)).await {
                 futures::future::Either::Left(_) => {
