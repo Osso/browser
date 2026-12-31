@@ -157,7 +157,7 @@ Treat all page-reported runtime diagnostics as untrusted.
 - [x] Without a readable pin, every request returns `unavailable`. The desktop pin is set in native Certificates settings: paste both lines of `pi server key fingerprint`, review the host and computed fingerprint, then save or replace it. The pin is stored as `signed-picker-pin.txt` beside `prefs.toml` and is not in configuration backups.
 - [ ] The systemd pre-start step refreshes the Agent profile pin from the Agent host's key before Browser starts.
 
-- [ ] For `enpass_fill` and `enpass_second_step`, sign the specific command, the selected Agent tab ID, the current Browser `instance` and the exact origin/username argument. A signature for one command does not authorize the other. Reject a stale instance or a tab that the signing session cannot target. Do not switch to the foreground tab or another tab on the same site. See [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill) for document checks and fill results.
+- [ ] For `enpass_fill` and `enpass_second_step`, sign the specific command, the selected Agent tab ID, the current Browser `instance` and the exact account argument (`origin`, `username`, and `item` when present). Do not accept an item UUID added, changed, or removed after signing. A signature for one command does not authorize the other. Reject a stale instance or a tab that the signing session cannot target. Do not switch to the foreground tab or another tab on the same site. See [exact-account Enpass fill](enpass.md#agent-requested-exact-account-autofill) for document checks and fill results.
 
 ### Shared-tab capabilities and request failures
 
