@@ -127,13 +127,13 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ### Shared-tab screenshots
 
-- [ ] Both commands appear in `capabilities` and use the shared-tab target rules above. Both return base64 PNG on the socket, regardless of the CLI output format.
+- [ ] `screenshot_element`, `screenshot_annotated` and `screenshot_full` appear in `capabilities` and use the shared-tab target rules above. All return base64 PNG on the socket, regardless of the CLI output format.
 - [ ] `screenshot_element` takes a CSS selector, role target or `@` reference as its `argument`. Require exactly one match before checking visibility. Reject stale references and targets that are hidden or whose bounding rectangle is not fully inside the viewport. Return the crop in screenshot pixels without scrolling.
 - [ ] `screenshot_annotated` takes an empty `argument`. On a copy of the full viewport image, outline visible interactive controls whose bounding rectangles are fully inside the viewport. Label them with the same `@` references as `snapshot`, without requiring an earlier snapshot. Do not change the DOM, scroll position or snapshot diff baseline.
-- [x] `screenshot_full` takes an empty `argument` and returns the whole document at the scale of `screenshot`. Allow for the document rounding up to a CSS pixel and WebKit truncating the bitmap to whole device pixels. Do not change the scroll position, viewport or DOM. Refuse a document above 64 million image pixels before the capture. Return an error, never a cropped image.
+- [x] `screenshot_full` takes an empty `argument` and returns the whole document at the scale of `screenshot`. Allow for the document rounding up to a CSS pixel and WebKit truncating the bitmap to whole device pixels. Do not change the scroll position, viewport or DOM. Before capture, refuse a document if its scroll dimensions, zoom and display scale predict more than 64 million image pixels. Return an error, never a cropped image.
 - [ ] Successful socket replies to `screenshot`, `screenshot_element`, `screenshot_annotated` and `screenshot_full` have a 32 MiB limit. Other successful replies and all error replies have a 1 MiB limit. Measure the serialized JSON reply, including the base64 text and JSON envelope, before the trailing newline. An oversized success returns `reply exceeds size limit`.
 
-The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop dimensions for one `@` target, a change in the annotated image, an unchanged plain screenshot after annotation, and an empty snapshot diff. It calls the view directly and does not exercise the socket or its screenshot reply limit.
+The ignored WPE fixture in `src/engine/shared_view/fixture.rs` asserts the crop dimensions for one `@` target, a change in the annotated image, an unchanged plain screenshot after annotation, and an empty snapshot diff. The full-document fixtures check the PNG dimensions, bottom pixels, scroll position, viewport and oversized page refusal. These fixtures call the view directly and do not exercise the socket or its screenshot reply limit.
 
 ### Agent JavaScript dialogs
 
