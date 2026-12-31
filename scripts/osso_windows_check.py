@@ -93,10 +93,46 @@ def outlive_the_first_window(probe):
     expect_engines(probe, 0)
 
 
+def move_background_child(probe):
+    from windows_check import WINDOW_PICKER_REGION, find_text, focus, window_menu_entry
+
+    private = probe.seat
+    probe.activate("Delta")
+    original, = private.window_ids("browser")
+    private.key("n", ("ctrl",))
+    private.wait_for_window("browser", timeout=45)
+    from session_check import wait_until
+
+    wait_until(lambda: len(private.window_ids("browser")) == 2, "no destination")
+    probe.navigate("Birch")
+    focus(private, original)
+    probe.page("Delta document")
+    probe.context(probe.row("Amber"))
+    probe.submenu("Move to")
+    private.click(*window_menu_entry(probe))
+    probe.wait("destination", lambda image: find_text(image, "Birch", WINDOW_PICKER_REGION))
+    private.key("Down")
+    private.key("Return")
+    focus(private, original)
+    probe.rows("Delta")
+    probe.page("Delta document")
+    private.click(*FIELD)
+    private.type("Cedar")
+    probe.page("Cedar document")
+    other, = set(private.window_ids("browser")) - {original}
+    focus(private, other)
+    probe.page("Birch document")
+    probe.activate("Amber")
+    expect_engines(probe, 1)
+    private.key("q", ("ctrl", "shift"))
+    private.wait_for_app_exit()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=seat.executable_path, default=ROOT / "target/debug/browser")
+    parser.add_argument("--move", action="store_true", help="move a background child to another window")
     args = parser.parse_args()
     server = DocumentServer()
     Thread(target=server.serve_forever, daemon=True).start()
@@ -104,6 +140,11 @@ def main():
     with seat.Seat([str(args.binary)], args.out, scale=1, env=env) as private:
         private.wait_for_window("browser", timeout=45)
         probe = PatientProbe(private, server)
+        if args.move:
+            give_each_window_a_tab(probe)
+            move_background_child(probe)
+            print("ok move_background_child")
+            return
         for step in (give_each_window_a_tab, answer_a_dialog, use_the_clipboard, close_windows,
                      outlive_the_first_window):
             step(probe)
