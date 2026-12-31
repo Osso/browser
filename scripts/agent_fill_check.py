@@ -173,11 +173,37 @@ def wait_verified(cli, log, count):
     assert "VERIFIED" in cli.call("get", "text", "body")
 
 
+def check_code(cli):
+    cli.call("open", cli.origin + "/code.html")
+    cli.call("wait", "--ready", "#code")
+    cli.check_refused(
+        "masked code is not a password",
+        "unavailable: the page shows no username or password field",
+    )
+    command = ["enpass-second-step", "--origin", cli.origin, "--username"]
+    denied = cli.run(*command, "nobody")
+    assert denied.returncode == 1 and not denied.stdout
+    assert denied.stderr.startswith("Error: Enpass second step denied:")
+    cli.check_status("Waiting")
+    filled = cli.run(*command, "agent-test-user")
+    assert filled.returncode == 0 and not filled.stderr, "code fill failed"
+    assert filled.stdout.strip() == "✓ One-time code filled. The form is not submitted"
+    cli.call("wait", "#status[data-checked]")
+    cli.check_status("Accepted")
+    print("PASS one-time code: exact synthetic value, no password or submit")
+
+
 def check_two_step_passkey(cli, url, log):
     paired, repeated = rp_ids(log, "VERIFIED")
     cli.call("open", url + "agent-passkey.html")
     cli.call("wait", "--ready", "#use-passkey")
     cli.call("wait", "--ready", '#backup-code[autocomplete="one-time-code"]')
+    cli.check_status("Step 2 of test-rp-user")
+    refused = cli.run(
+        "enpass-second-step", "--origin", url.rstrip("/"), "--username", "test-rp-user"
+    )
+    assert refused.returncode == 1 and not refused.stdout
+    assert "Backup codes are not supported" in refused.stderr
     cli.check_status("Step 2 of test-rp-user")
     cli.call("click", "#use-passkey")
     cli.call("wait", "#accepted:not([hidden])")
@@ -227,6 +253,7 @@ def check_fills(seat, cli, enpass):
     cli.check_filled()
     check_two_steps(cli)
     check_behind_notice(cli)
+    check_code(cli)
     cli.call("open", cli.origin + "/empty.html")
     cli.call("wait", "--ready", "#status")
     cli.check_refused(
@@ -243,6 +270,8 @@ def check(out, binary, enpass):
     web = out / "web"
     web.mkdir(parents=True)
     (web / "index.html").write_text(PAGE)
+    fixture = Path(__file__).parent / "fixtures/agent-code.html"
+    (web / "code.html").write_bytes(fixture.read_bytes())
     (web / "steps.html").write_text(TWO_STEPS)
     (web / "notice.html").write_text(BEHIND_NOTICE)
     (web / "empty.html").write_text("<!doctype html><p id=status>Waiting</p>")

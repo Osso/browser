@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Authenticator verification</title>
+<form>
+  <label>Authenticator code <input id="code" type="password" autocomplete="one-time-code"></label>
+  <button>Verify</button>
+</form>
+<p id="status">Waiting</p>
+<script>
+  // The disposable vault uses the public RFC 6238 SHA-1 test key.
+  const key = crypto.subtle.importKey('raw', new TextEncoder().encode('12345678901234567890'),
+    { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  async function expected(counter) {
+    const block = new DataView(new ArrayBuffer(8));
+    block.setBigUint64(0, BigInt(counter));
+    const mac = new DataView(await crypto.subtle.sign('HMAC', await key, block));
+    const digits = (mac.getUint32(mac.getUint8(19) & 15) & 0x7fffffff) % 1000000;
+    return String(digits).padStart(6, '0');
+  }
+  const statusLine = document.querySelector('#status');
+  const code = document.querySelector('#code');
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    statusLine.textContent = 'Unexpected submit';
+  };
+  code.onchange = async () => {
+    const now = Math.floor(Date.now() / 30000);
+    const matches = code.value === await expected(now) || code.value === await expected(now - 1);
+    if (statusLine.textContent === 'Waiting') statusLine.textContent = matches ? 'Accepted' : 'Wrong code';
+    statusLine.dataset.checked = 'true';
+  };
+</script>
