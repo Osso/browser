@@ -41,6 +41,8 @@ python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
 python prototypes/wpe-webgpu/probe_halcyon.py "$T"
 ```
 
+`offscreen-opacity.patch` is intended to stop opacity-only animations outside the viewport from scheduling continuous rendering on an otherwise unchanged page. It keeps iteration and end deadlines and lets a scroll or layout update resume rendering when the target comes into view. Remove the patch and its build step when the upstream WPE WebKit version used for this build provides the same behavior, including animation event delivery and resumption on scroll into view.
+
 The combined `--canvas --device` probe also checks JavaScript texture identity. Calling `destroy()` does not replace the current canvas texture within the same task. Unconfiguring and reconfiguring the canvas gives it a new texture.
 
 For optional page-console diagnostics, apply `patch -d "$S" -p1 < "$P/probe-console.patch"` before building and set `WPE_WEBGPU_PROBE_CONSOLE=1` when launching the probe browser.
