@@ -17,6 +17,7 @@ from enpass_check import (
     focus,
     prepare_vault,
     relying_party,
+    require_verified,
     rp_ids,
     text_positions,
     wait_prompt,
@@ -172,9 +173,21 @@ def wait_verified(cli, log, count):
     assert "VERIFIED" in cli.call("get", "text", "body")
 
 
+def check_two_step_passkey(cli, url, log):
+    paired, repeated = rp_ids(log, "VERIFIED")
+    cli.call("open", url + "agent-passkey.html")
+    cli.call("wait", "--ready", "#use-passkey")
+    cli.call("wait", "--ready", '#backup-code[autocomplete="one-time-code"]')
+    cli.check_status("Step 2 of test-rp-user")
+    cli.call("click", "#use-passkey")
+    cli.call("wait", "#accepted:not([hidden])")
+    require_verified(log, [paired, repeated, paired])
+
+
 def check_passkey(seat, cli, url, log):
     """The user works in another tab. Only the first request, which pairs, needs the user."""
-    cli.call("open", url)
+    sign_in = url + "rp-sign-in.html"
+    cli.call("open", sign_in)
     cli.call("wait", "--ready", "#sign-in")
     cli.call("click", "#sign-in")
     prompt = wait_prompt(seat, "agent-pair", url, "PAIR BROWSER", app_id=PASSKEY_APP)
@@ -183,12 +196,18 @@ def check_passkey(seat, cli, url, log):
     seat.click(x, y - 51)
     wait_verified(cli, log, 1)
 
-    cli.call("open", url)
+    cli.call("open", sign_in)
     cli.call("wait", "--ready", "#sign-in")
     cli.call("click", "#sign-in")
     wait_verified(cli, log, 2)
     assert not windows_of(seat, PASSKEY_APP), "Enpass asked again"
-    print("PASS passkey in a background tab: a paired Browser signs in without a dialog")
+    print(
+        "PASS passkey in a background tab: a paired Browser signs in without a dialog"
+    )
+
+    check_two_step_passkey(cli, url, log)
+    assert not windows_of(seat, PASSKEY_APP), "Enpass asked again on the two-step page"
+    print("PASS two-step verification: the site accepted the existing passkey")
 
 
 def check_fills(seat, cli, enpass):
@@ -230,7 +249,10 @@ def check(out, binary, enpass):
     with (
         serve_fixtures(web) as server,
         tempfile.TemporaryDirectory(prefix="browser-agent-fill-") as directory,
-        relying_party(out / "passkey-rp.log") as (passkey_url, passkey_log),
+        relying_party(out / "passkey-rp.log", platform=True) as (
+            passkey_url,
+            passkey_log,
+        ),
     ):
         origin = f"http://localhost:{server.server_port}"
         home = Path(directory) / "home"

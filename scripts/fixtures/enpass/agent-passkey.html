@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Two-step verification</title>
+  <h1>Two-step verification</h1>
+  <section id="methods">
+    <button id="use-passkey" type="button">Use passkey</button>
+    <label for="backup-code">Or enter a backup code</label>
+    <input id="backup-code" name="backup-code" type="text" autocomplete="one-time-code" />
+  </section>
+  <p id="status" role="status">Step 2 of test-rp-user</p>
+  <p id="accepted" hidden>Passkey accepted for test-rp-user</p>
+  <script>
+    'use strict';
+    const button = document.getElementById('use-passkey');
+    const statusLine = document.getElementById('status');
+
+    async function signIn() {
+      const response = await fetch('/options');
+      if (!response.ok) throw new Error(`Passkey options: HTTP ${response.status}`);
+      const options = await response.json();
+      const allowCredentials = options.allowCredentials.map(id => ({ type: 'public-key', id }));
+      const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON({
+        ...options,
+        allowCredentials,
+      });
+      const credential = await navigator.credentials.get({ publicKey });
+      const verification = await fetch('/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge: options.challenge, credential: credential.toJSON() }),
+      });
+      const verdict = await verification.json();
+      const accepted = verification.ok && verdict.ok;
+      if (!accepted) {
+        const reason = verdict.failures?.join(', ') || `HTTP ${verification.status}`;
+        throw new Error(`Passkey rejected: ${reason}`);
+      }
+    }
+
+    button.onclick = async () => {
+      button.disabled = true;
+      statusLine.textContent = 'Waiting for passkey';
+      try {
+        await signIn();
+        document.getElementById('methods').hidden = true;
+        statusLine.hidden = true;
+        document.getElementById('accepted').hidden = false;
+      } catch (error) {
+        statusLine.textContent = `${error.name}: ${error.message}`;
+        button.disabled = false;
+      }
+    };
+  </script>
+</html>
