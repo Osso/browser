@@ -116,6 +116,7 @@ pub enum SharedCommand {
     EnpassFill {
         origin: String,
         username: String,
+        second_step: bool,
         caller: Option<CliCaller>,
     },
 }
@@ -572,7 +573,7 @@ fn capabilities(stream: &UnixStream) -> Value {
         "attach",
     ];
     if CliCaller::authenticate(stream).is_ok() {
-        commands.push("enpass_fill");
+        commands.extend(["enpass_fill", "enpass_second_step"]);
     }
     json!(commands)
 }
@@ -607,12 +608,12 @@ fn parse_request(request: &Value, session: String) -> Result<SharedRequest, Stri
         "runtime_console" if argument()?.is_empty() => SharedCommand::RuntimeConsole,
         "runtime_exceptions" if argument()?.is_empty() => SharedCommand::RuntimeExceptions,
         "attach" => SharedCommand::Attach(upload::parse(&argument()?)?),
-        "enpass_fill" => {
+        "enpass_fill" | "enpass_second_step" => {
             let argument = argument()?;
             if instance.as_deref().is_none_or(str::is_empty) {
-                return Err("enpass_fill requires a Browser instance".into());
+                return Err(format!("{name} requires a Browser instance"));
             }
-            parse_enpass_fill(&argument)?
+            parse_enpass_fill(&argument, name == "enpass_second_step")?
         }
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
@@ -767,7 +768,7 @@ fn parse_wait(argument: &str) -> Result<SharedCommand, String> {
     Ok(SharedCommand::WaitState(target, kind))
 }
 
-fn parse_enpass_fill(argument: &str) -> Result<SharedCommand, String> {
+fn parse_enpass_fill(argument: &str, second_step: bool) -> Result<SharedCommand, String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Account {
@@ -786,6 +787,7 @@ fn parse_enpass_fill(argument: &str) -> Result<SharedCommand, String> {
     Ok(SharedCommand::EnpassFill {
         origin,
         username,
+        second_step,
         caller: None,
     })
 }
@@ -1313,10 +1315,34 @@ mod tests {
         let (_, _, command) = parse_request(&account_request(origin, &username)).unwrap();
         assert!(matches!(
             &command,
-            SharedCommand::EnpassFill { origin: actual_origin, username: actual_username, caller: None }
-                if actual_origin == origin && actual_username == &username
+            SharedCommand::EnpassFill {
+                origin: actual_origin,
+                username: actual_username,
+                second_step: false,
+                caller: None,
+            } if actual_origin == origin && actual_username == &username
         ));
         assert_eq!(format!("{command:?}"), "EnpassFill(<redacted>)");
+    }
+
+    #[test]
+    fn accepts_signed_enpass_second_step() {
+        let signer = Signer::new();
+        let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+        request["command"] = json!("enpass_second_step");
+        request["capability"] = json!(signer.token(&request));
+        let session = authorize(&request, Some(&signer.pin)).unwrap();
+        let request = super::parse_request(&request, session).unwrap();
+        assert_eq!(request.session, "s1");
+        assert!(matches!(
+            request.command,
+            SharedCommand::EnpassFill {
+                origin,
+                username,
+                second_step: true,
+                caller: None,
+            } if origin == ACCOUNT_ORIGIN && username == ACCOUNT_USERNAME
+        ));
     }
 
     fn rejected_request_response(request: &[u8]) -> Value {
@@ -1582,6 +1608,11 @@ mod tests {
     }
 
     #[test]
+    fn rejects_enpass_fill_capability_for_enpass_second_step() {
+        assert_account_capability_mismatch("command", json!("enpass_second_step"));
+    }
+
+    #[test]
     fn rejects_enpass_fill_capability_with_mutated_tab() {
         assert_account_capability_mismatch("tab", json!(4));
     }
@@ -1619,11 +1650,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _state = EnvVar::set("XDG_STATE_HOME", dir.path());
         let signer = Signer::new();
-        let request = signer.line(account_request("https://example.test", "alice"));
-        assert_eq!(
-            response_with_pin(&request, Some(signer.pin.clone())),
-            json!({"ok": false, "error": "unavailable: no_connection"})
-        );
+        for command in ["enpass_fill", "enpass_second_step"] {
+            let mut request = account_request(ACCOUNT_ORIGIN, ACCOUNT_USERNAME);
+            request["command"] = json!(command);
+            assert_eq!(
+                response_with_pin(&signer.line(request), Some(signer.pin.clone())),
+                json!({"ok": false, "error": "unavailable: no_connection"})
+            );
+        }
     }
 
     #[test]
