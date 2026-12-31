@@ -26,8 +26,11 @@
       }
 
       function isCodeField(input) {
-        return input instanceof HTMLInputElement && ["text", "tel", "number", "password"].includes(input.type)
-          && autocompleteTokens(input).includes("one-time-code");
+        if (!(input instanceof HTMLInputElement) || !["text", "tel", "number", "password"].includes(input.type)
+            || !autocompleteTokens(input).includes("one-time-code")) return false;
+        const labels = Array.from(input.labels ?? [], (label) => label.textContent);
+        const hints = [input.name, input.id, input.placeholder, input.getAttribute("aria-label"), ...labels];
+        return !hints.some((hint) => /(?:backup|recovery)[\s_-]*code/i.test(hint));
       }
       globalThis.__enpassIsCodeField = isCodeField;
 

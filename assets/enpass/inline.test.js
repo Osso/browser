@@ -307,6 +307,16 @@ test("desktop code picker binds a trusted click to the code field, not the login
   }
 });
 
+test("backup and recovery code controls are not authenticator fields", () => {
+  const env = setup();
+  env.context.__enpassDesktop = true;
+  for (const hint of [{ name: "backup_code" }, { id: "recoveryCode" }, { labels: [{ textContent: "Backup code" }] }]) {
+    const input = new Input("text", { autocomplete: "one-time-code", ...hint });
+    assert.equal(env.context.__enpassIsCodeField(input), false);
+    assert.equal(env.context.__enpassIsLoginField(input), false);
+  }
+});
+
 test("ordinary search, non-desktop OTP, disabled, and hidden fields do not show a button", () => {
   for (const input of [
     new Input("search"),
