@@ -53,6 +53,7 @@ pub(super) struct TabMenu {
 #[derive(Clone)]
 pub(super) enum Target {
     Page(page::PageTarget),
+    OssoPage(TabId),
     Tab(TabId),
     #[cfg(feature = "panels")]
     Panel(PanelId),
@@ -100,6 +101,8 @@ pub(super) enum Action {
         id: u32,
         paste: bool,
     },
+    PageBack,
+    PageForward,
     Undo,
     Mute(bool),
     Reload,
@@ -619,6 +622,7 @@ impl Browser {
         };
         match menu.target {
             Target::Page(target) => self.activate_page_menu_item(target, action, window, cx),
+            Target::OssoPage(tab) => self.activate_osso_page_menu_item(tab, action, window, cx),
             Target::Tab(tab) => {
                 let ids = self.selection.menu_targets(&self.tree, tab);
                 self.finish_search_menu_action(super::SidebarView::Tabs, window, cx);

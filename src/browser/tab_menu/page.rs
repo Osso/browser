@@ -1,8 +1,9 @@
-//! Render WebKit's page actions in the same overlay as the sidebar menus.
+//! Render page actions in the same overlay as the sidebar menus.
 
 use std::rc::Rc;
 
 use super::{Action, Browser, Menu, Row, Target, reopen_engine_row};
+use crate::browser::TabState;
 use crate::engine::{Command, PageContextMenuRow, TabId, osso};
 use gpui_kit::*;
 
@@ -22,6 +23,21 @@ impl PageTarget {
         Menu {
             tools: vec![],
             rows,
+        }
+    }
+}
+
+impl TabState {
+    pub(super) fn osso_page_menu(&self) -> Menu {
+        Menu {
+            tools: vec![],
+            rows: vec![
+                Row::conditional("Back", self.can_back, Action::PageBack),
+                Row::conditional("Forward", self.can_forward, Action::PageForward),
+                Row::action("Reload", Action::Reload),
+                Row::Separator,
+                reopen_engine_row(false),
+            ],
         }
     }
 }
@@ -58,7 +74,50 @@ fn page_row(row: &PageContextMenuRow) -> Row {
 
 impl Browser {
     pub(in crate::browser) fn page_menu_is_for(&self, tab: TabId) -> bool {
-        matches!(self.tab_menu.as_ref().map(|menu| &menu.target), Some(Target::Page(target)) if target.tab == tab)
+        match self.tab_menu.as_ref().map(|menu| &menu.target) {
+            Some(Target::Page(target)) => target.tab == tab,
+            Some(Target::OssoPage(target)) => *target == tab,
+            _ => false,
+        }
+    }
+
+    pub(super) fn active_osso_page(&self, tab: TabId) -> Option<&TabState> {
+        if self.active_web_tab() != Some(tab) {
+            return None;
+        }
+        self.tabs.get(&tab).filter(|state| state.is_osso())
+    }
+
+    pub(in crate::browser) fn open_osso_page_menu(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_osso_page(tab).is_some() {
+            self.open_tab_menu(Target::OssoPage(tab), window.mouse_position(), window, cx);
+        }
+    }
+
+    pub(super) fn activate_osso_page_menu_item(
+        &mut self,
+        tab: TabId,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.active_osso_page(tab) else {
+            return;
+        };
+        let (can_back, can_forward) = (state.can_back, state.can_forward);
+        self.focus_content(window, cx);
+        match action {
+            Action::PageBack if can_back => self.go_back(),
+            Action::PageForward if can_forward => self.go_forward(),
+            Action::Reload => self.reload(),
+            Action::ReopenWithEngine { osso } => self.reopen_with_engine(&[tab], osso, window, cx),
+            _ => {}
+        }
     }
 
     pub(in crate::browser) fn open_page_context_menu(
@@ -126,7 +185,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{PageContextMenuRow, page_row};
+    use super::{PageContextMenuRow, TabState, page_row};
     use crate::browser::tab_menu::{Entry, Row};
 
     fn item(
@@ -159,6 +218,31 @@ mod tests {
             Entry::Run(None) => "disabled",
         };
         (item.label.to_string(), kind)
+    }
+
+    #[test]
+    fn osso_page_menu_disables_unavailable_history_actions() {
+        for (can_back, can_forward) in [(false, true), (true, false)] {
+            let tab = TabState {
+                can_back,
+                can_forward,
+                ..TabState::default()
+            };
+            let describe_history = |label: &str, available| {
+                (label.to_owned(), if available { "run" } else { "disabled" })
+            };
+            let described: Vec<_> = tab.osso_page_menu().rows.iter().map(describe).collect();
+            assert_eq!(
+                described,
+                [
+                    describe_history("Back", can_back),
+                    describe_history("Forward", can_forward),
+                    ("Reload".into(), "run"),
+                    ("-".into(), "separator"),
+                    ("Reopen with WebKit".into(), "run"),
+                ]
+            );
+        }
     }
 
     #[test]

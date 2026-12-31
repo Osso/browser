@@ -402,6 +402,9 @@ pub enum Event {
         position: Option<(i32, i32)>,
         rows: Vec<PageContextMenuRow>,
     },
+    OssoContextMenu {
+        tab: TabId,
+    },
     OpenInlineLogins {
         tab: TabId,
         target: InlineLogin,

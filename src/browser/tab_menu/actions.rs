@@ -122,7 +122,9 @@ impl Browser {
             }
             #[cfg(feature = "panels")]
             Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
-            Action::PageItem { .. } => unreachable!("not a tab menu action"),
+            Action::PageItem { .. } | Action::PageBack | Action::PageForward => {
+                unreachable!("not a tab menu action")
+            }
             #[cfg(feature = "panels")]
             Action::ManageShortcuts
             | Action::CreateAuxiliary(_)

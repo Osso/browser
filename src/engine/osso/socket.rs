@@ -20,6 +20,8 @@ pub(super) enum Report {
     /// The numbers of the memory and of the picture in it.
     Picture(u32, usize),
     State(State),
+    /// The window whose page did not cancel the secondary press menu.
+    ContextMenu(u32),
     /// A part of a text for the clipboard, and if more parts come.
     Copy(String, bool),
     /// The user wants to paste into the page.

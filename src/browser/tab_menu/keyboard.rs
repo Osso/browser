@@ -7,6 +7,7 @@ impl Browser {
     pub(super) fn entries_for_target(&self, target: Target, cx: &App) -> Option<Menu> {
         let menu = match target {
             Target::Page(target) => target.menu(),
+            Target::OssoPage(tab) => self.active_osso_page(tab)?.osso_page_menu(),
             Target::Tab(tab) => {
                 self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
             }

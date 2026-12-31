@@ -322,6 +322,7 @@ impl Browser {
             | Event::SessionHistory { tab, .. }
             | Event::SessionStorage { tab, .. }
             | Event::PageContextMenu { tab, .. }
+            | Event::OssoContextMenu { tab }
             | Event::ScriptDialog { tab, .. }
             | Event::MediaPermission { tab, .. }
             | Event::PasskeyChooser { tab, .. }

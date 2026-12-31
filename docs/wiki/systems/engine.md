@@ -189,6 +189,12 @@ process, which ends with the last of them. The engine paints one window at a
 time, so `Output` keeps the number of the window that its surface belongs to,
 and drops pictures of another one.
 
+After an uncancelled DOM secondary press, the engine sends
+`{"context_menu": WINDOW_NUMBER}`. `osso/process.rs` maps the reported number
+to a tab. If that Osso tab is active, Browser opens its existing overlay at the
+pointer. The menu uses Browser's navigation, reload, and engine-switch actions;
+no WebKit context-menu invocation is created.
+
 The tab also stays in the list of unloaded tabs, so waking it returns to
 WebKit with its old history. If the Osso engine went to another address, WebKit
 loads that address after it restores the history.

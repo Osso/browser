@@ -624,6 +624,7 @@ impl Browser {
             } => {
                 self.open_page_context_menu(tab, invocation, position, rows, window, cx);
             }
+            Event::OssoContextMenu { tab } => self.open_osso_page_menu(tab, window, cx),
             Event::ScriptDialog { tab, request } => {
                 self.update_script_dialog(tab, request, window, cx);
             }

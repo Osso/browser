@@ -193,6 +193,11 @@ impl Listener {
                 output.set_painted(state.window);
                 self.report_state(&mut shared, state);
             }
+            Report::ContextMenu(window) => {
+                if let Some(WindowTab { tab, .. }) = shared.windows.get(&window) {
+                    self.emit(Event::OssoContextMenu { tab: *tab });
+                }
+            }
             Report::Copy(part, has_more) => self.copy(&shared, &part, has_more),
             Report::AskPaste => self.paste(shared.paste.take()),
             Report::Failed(reason) => log::info!("osso engine: page not shown: {reason}"),

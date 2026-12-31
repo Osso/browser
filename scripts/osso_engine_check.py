@@ -91,8 +91,13 @@ def switch_tabs(probe):
     probe.activate("Birch")
 
 
-def return_to_webkit(probe):
-    reopen(probe, "Birch", WEBKIT)
+def return_to_webkit_from_page_menu(probe):
+    before = probe.server.count("Birch")
+    probe.anchor = PAGE_MIDDLE
+    probe.seat.click(*PAGE_MIDDLE, button="right")
+    probe.choose(WEBKIT)
+    probe.expect_load("Birch", before)
+    probe.page("Birch document")
     expect_engines(probe, 0)
     probe.session("present")
     poke(probe)
@@ -149,8 +154,14 @@ def main():
     with seat.Seat([str(args.binary)], args.out, scale=1, env=env, renderer=args.renderer) as private:
         private.wait_for_window("browser", timeout=45)
         probe = PatientProbe(private, server)
-        for step in (use_osso, switch_tabs, return_to_webkit, use_page_menu, survive_a_crash,
-                     move_to_a_new_window):
+        for step in (
+            use_osso,
+            switch_tabs,
+            return_to_webkit_from_page_menu,
+            use_page_menu,
+            survive_a_crash,
+            move_to_a_new_window,
+        ):
             step(probe)
             print("ok", step.__name__, flush=True)
         close_window(private)
