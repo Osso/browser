@@ -207,7 +207,7 @@ def check(out, binary):
 
 
 def check_osso(out, binary):
-    from osso_engine_check import engines
+    from osso_engine_check import reopen_first_in_osso
 
     out.mkdir(parents=True)
     fixtures = out / "fixtures"
@@ -222,10 +222,7 @@ def check_osso(out, binary):
         default = round(DEFAULT * TEXT_SCALE)
         zoomed = round(ZOOMED * TEXT_SCALE)
         probe.width(seat, "webkit-default", "first", default)
-        seat.click(*tab_row(0), button="right")
-        point = wait_for("Osso menu", lambda: seat.find_text(seat.screenshot("menu"), "Osso"))
-        seat.click(*point)
-        wait_for("Osso process", lambda: engines(seat) or None)
+        reopen_first_in_osso(seat)
         probe.go(seat, "second")
         point = probe.width(seat, "osso-default", "second", default)
         seat.click(*point)

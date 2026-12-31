@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Thread
 
 import seat
-from layout import PAGE_MIDDLE
+from layout import FIRST_TAB_ROW, PAGE_MIDDLE
 from session_check import SessionProbe, close_window, profile_env, wait_until
 from sidebar_check import require, words
 from tab_menu_check import DocumentServer
@@ -44,6 +44,13 @@ def engines(private):
 
 def expect_engines(probe, count):
     wait_until(lambda: len(engines(probe.seat)) == count, f"expected {count} Osso engine processes")
+
+
+def reopen_first_in_osso(private):
+    private.click(*FIRST_TAB_ROW, button="right")
+    point = wait_until(lambda: private.find_text(private.screenshot("menu"), "Osso"), "Osso menu")
+    private.click(*point)
+    wait_until(lambda: engines(private), "Osso process")
 
 
 def reopen(probe, title, label):

@@ -101,8 +101,13 @@ def check_hidden(start, end):
     print(f"hidden: {ticks} ticks and {frames} frames in {seconds:.2f} s")
 
 
-def exercise(seat, origin, reports):
+def exercise(seat, origin, reports, osso):
     seat.wait_for_window("browser")
+    if osso:
+        from osso_engine_check import reopen_first_in_osso
+
+        seat.navigate(f"{origin}/start.html")
+        reopen_first_in_osso(seat)
     seat.navigate(f"{origin}/probe.html")
     initial = expect_report(reports, "initial", "visible")
     document = initial["document"]
@@ -127,6 +132,7 @@ def main():
     parser.add_argument(
         "--binary", type=executable_path, default=str(TARGET / "release/browser")
     )
+    parser.add_argument("--osso", action="store_true", help="run in an Osso tab")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -136,6 +142,8 @@ def main():
     web = out / "web"
     web.mkdir()
     (web / "probe.html").write_text(PAGE, encoding="utf-8")
+    if args.osso:
+        (web / "start.html").write_text("<!doctype html><title>Start</title>Start")
     reports = Queue()
     seat_out = out / "seat"
     with (
@@ -144,7 +152,7 @@ def main():
             [str(args.binary)], seat_out, scale=1, env={"HOME": str(seat_out)}
         ) as seat,
     ):
-        exercise(seat, f"http://localhost:{server.server_port}", reports)
+        exercise(seat, f"http://localhost:{server.server_port}", reports, args.osso)
     print(
         "PASS hidden tab throttled timers and paused rAF without replacing the document"
     )
