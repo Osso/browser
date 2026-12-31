@@ -174,13 +174,18 @@ def wait_verified(cli, log, count):
 
 
 def check_code(cli):
+    command = ["enpass-second-step", "--origin", cli.origin, "--username"]
+    cli.call("open", cli.origin + "/several.html")
+    cli.call("wait", "--ready", "#second")
+    ambiguous = cli.run(*command, "agent-test-user")
+    assert ambiguous.returncode == 1 and not ambiguous.stdout
+    assert "more than one possible code field" in ambiguous.stderr
     cli.call("open", cli.origin + "/code.html")
     cli.call("wait", "--ready", "#code")
     cli.check_refused(
         "masked code is not a password",
         "unavailable: the page shows no username or password field",
     )
-    command = ["enpass-second-step", "--origin", cli.origin, "--username"]
     denied = cli.run(*command, "nobody")
     assert denied.returncode == 1 and not denied.stdout
     assert denied.stderr.startswith("Error: Enpass second step denied:")
@@ -272,6 +277,10 @@ def check(out, binary, enpass):
     (web / "index.html").write_text(PAGE)
     fixture = Path(__file__).parent / "fixtures/agent-code.html"
     (web / "code.html").write_bytes(fixture.read_bytes())
+    (web / "several.html").write_text(
+        '<!doctype html><input autocomplete="one-time-code">'
+        '<input id="second" autocomplete="one-time-code">'
+    )
     (web / "steps.html").write_text(TWO_STEPS)
     (web / "notice.html").write_text(BEHIND_NOTICE)
     (web / "empty.html").write_text("<!doctype html><p id=status>Waiting</p>")
