@@ -11,7 +11,7 @@ from threading import Thread
 import seat
 from layout import PAGE_MIDDLE
 from osso_engine_check import OSSO, ROOT, PatientProbe, expect_engines
-from session_check import close_window, profile_env
+from session_check import close_window, profile_env, wait_until
 from sidebar_check import words
 from tab_menu_check import DocumentServer
 
@@ -100,9 +100,6 @@ def move_background_child(probe):
     probe.activate("Delta")
     original, = private.window_ids("browser")
     private.key("n", ("ctrl",))
-    private.wait_for_window("browser", timeout=45)
-    from session_check import wait_until
-
     wait_until(lambda: len(private.window_ids("browser")) == 2, "no destination")
     probe.navigate("Birch")
     focus(private, original)

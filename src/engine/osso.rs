@@ -327,8 +327,22 @@ impl EngineState {
         self.osso.tabs[&tab].set_visible(visible);
     }
 
+    pub(super) fn move_osso_surface(
+        &mut self,
+        tab: TabId,
+        window: WindowId,
+        surface: WaylandObject,
+    ) {
+        // A background sibling gets its new surface when it is shown.
+        if let Some(osso) = self.osso.tabs.get(&tab)
+            && osso.shown_window() == Some(osso.window)
+        {
+            self.retarget_osso(tab, window, surface);
+        }
+    }
+
     /// The tab gets the pictures of its engine, on this surface.
-    pub(super) fn retarget_osso(&mut self, tab: TabId, window: WindowId, surface: WaylandObject) {
+    fn retarget_osso(&mut self, tab: TabId, window: WindowId, surface: WaylandObject) {
         let (Some(osso), Some(screen)) = (self.osso.tabs.get(&tab), &self.osso.screen) else {
             return;
         };

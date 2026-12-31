@@ -239,7 +239,7 @@ impl EngineState {
         let source = std::mem::replace(&mut saved.window, window);
         saved.surface = surface;
         self.clear_active_tab(Some(source), tab);
-        self.retarget_osso(tab, window, surface);
+        self.move_osso_surface(tab, window, surface);
     }
 
     fn retarget_tab(
