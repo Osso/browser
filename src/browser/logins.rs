@@ -112,6 +112,12 @@ impl Popup {
             .is_some_and(|target| target.address_request.is_some())
     }
 
+    fn code_picker(&self) -> bool {
+        self.inline
+            .as_ref()
+            .is_some_and(|field| field.one_time_code)
+    }
+
     fn password_picker(&self) -> bool {
         !self
             .inline
@@ -130,6 +136,9 @@ impl Popup {
             return;
         }
         self.content = match result {
+            LoginList::Accounts(accounts) if accounts.is_empty() && self.code_picker() => {
+                Content::Message("No saved one-time codes for this site")
+            }
             LoginList::Accounts(accounts) if accounts.is_empty() => {
                 Content::Message("No saved logins for this site")
             }
@@ -336,6 +345,8 @@ fn render_header(popup: &Popup) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .child(if popup.address_picker() {
             "Enpass address"
+        } else if popup.code_picker() {
+            "Enpass one-time codes"
         } else {
             "Enpass logins"
         });
@@ -350,6 +361,7 @@ fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
     let message = match &popup.content {
         Content::Loading if popup.address_picker() => "Waiting for Enpass…",
         Content::Loading => "Looking up saved logins…",
+        Content::Filling if popup.code_picker() => "Filling one-time code…",
         Content::Filling => "Filling login…",
         Content::Locked => "Unlock Enpass to see logins",
         Content::Message(message) => message,
@@ -489,6 +501,7 @@ mod tests {
             title: "Example".into(),
             username: "user".into(),
             has_password: true,
+            has_code: false,
         }
     }
 

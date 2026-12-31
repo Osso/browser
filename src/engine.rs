@@ -81,6 +81,7 @@ pub type TabId = u64;
 pub struct InlineLogin {
     document: String,
     pub username_only: bool,
+    pub one_time_code: bool,
     pub address_request: Option<String>,
     conditional_id: Option<String>,
 }
@@ -797,6 +798,8 @@ enum PasskeyMessage {
         address_request: Option<String>,
         username_only: bool,
         #[serde(default)]
+        one_time_code: bool,
+        #[serde(default)]
         webauthn: bool,
     },
     /// The frame that opened the inline picker was removed or navigates.
@@ -1139,11 +1142,13 @@ fn route_passkey_message(
             document_origin,
             field_bounds,
             username_only,
+            one_time_code,
             address_request,
             webauthn,
         } => {
             if !matches_document(&state, &view, &document_origin)
-                || (address_request.is_some() && crate::APP_ID != "browser")
+                || ((address_request.is_some() || one_time_code) && crate::APP_ID != "browser")
+                || (one_time_code && (username_only || address_request.is_some() || webauthn))
             {
                 respond(serde_json::json!({"type":"not_allowed"}));
                 return;
@@ -1164,6 +1169,7 @@ fn route_passkey_message(
                 document: message.document_id,
                 address_request,
                 username_only,
+                one_time_code,
                 conditional_id,
             };
             send_event(
@@ -1488,29 +1494,38 @@ fn start_automatic_fill(state: &ViewPasskeyState, view: &WebView, origin: &str) 
     }));
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum FillTarget {
     Toolbar,
     Inline,
+    Username,
+    Code,
     Automatic,
 }
 
 impl FillTarget {
-    fn selected(inline: bool) -> Self {
-        if inline { Self::Inline } else { Self::Toolbar }
+    fn selected(inline: Option<&InlineLogin>) -> Self {
+        match inline {
+            None => Self::Toolbar,
+            Some(field) if field.one_time_code => Self::Code,
+            Some(field) if field.username_only => Self::Username,
+            Some(_) => Self::Inline,
+        }
     }
 }
 
 // An inline fill runs in the frame whose field opened the picker.
 const LOGIN_FILL_BODY: &str = r#"
-    const fill = inline === "inline" ? globalThis.__enpassInlineFill : globalThis.__enpassFill;
-    return fill?.(origin, documentId, ...JSON.parse(login), inline) ?? false;
+    const code = inline === "code";
+    const fill = code || inline === "inline" ? globalThis.__enpassInlineFill : globalThis.__enpassFill;
+    return fill?.(origin, documentId, ...JSON.parse(login), inline, null, false, code) ?? false;
 "#;
 
 async fn query_login_choices(
     binding: &LoginBinding,
-    username_only: bool,
+    target: FillTarget,
 ) -> Result<LoginChoices, enpass::LoginList> {
-    if username_only {
+    if target == FillTarget::Username {
         return match enpass::query_logins(&binding.origin).await {
             enpass::LoginList::Accounts(accounts) => Ok(LoginChoices {
                 accounts,
@@ -1520,7 +1535,13 @@ async fn query_login_choices(
         };
     }
     match enpass::query_picker_logins(&binding.origin, &binding.document).await {
-        Ok(Some(enpass::PickerLoginsReply::PickerLogins { accounts, ticket })) => {
+        Ok(Some(enpass::PickerLoginsReply::PickerLogins {
+            mut accounts,
+            ticket,
+        })) => {
+            if target == FillTarget::Code {
+                accounts.retain(|account| account.has_code);
+            }
             Ok(LoginChoices {
                 accounts,
                 ticket: Some(ticket),
@@ -1541,12 +1562,12 @@ fn spawn_login_query(
     binding: LoginBinding,
     tab: TabId,
     query: u64,
-    username_only: bool,
+    target: FillTarget,
     events: UnboundedSender<Event>,
 ) -> glib::JoinHandle<()> {
     let state = Rc::downgrade(state);
     glib::MainContext::ref_thread_default().spawn_local(async move {
-        let result = query_login_choices(&binding, username_only).await;
+        let result = query_login_choices(&binding, target).await;
         let Some(state) = state.upgrade() else { return };
         let mut state = state.borrow_mut();
         let Some(operation) = state
@@ -1573,10 +1594,9 @@ async fn fill_selected_login(
     binding: LoginBinding,
     account: enpass::LoginAccount,
     ticket: Option<enpass::SecretString>,
-    inline: bool,
-    username_only: bool,
+    target: FillTarget,
 ) -> LoginFillOutcome {
-    if username_only || !account.has_password {
+    if target == FillTarget::Username || (target != FillTarget::Code && !account.has_password) {
         let Some(view) = view.upgrade() else {
             return LoginFillOutcome::Unavailable;
         };
@@ -1585,14 +1605,14 @@ async fn fill_selected_login(
             &binding.origin,
             &binding.document,
             account.username_argument(),
-            FillTarget::selected(inline),
+            target,
         )
         .await;
     }
     let Some(ticket) = ticket else {
         return LoginFillOutcome::Unavailable;
     };
-    request_login_fill(view, binding, ticket, account.id, inline).await
+    request_login_fill(view, binding, ticket, account.id, target).await
 }
 
 async fn request_login_fill(
@@ -1600,18 +1620,28 @@ async fn request_login_fill(
     binding: LoginBinding,
     ticket: enpass::SecretString,
     id: String,
-    inline: bool,
+    target: FillTarget,
 ) -> LoginFillOutcome {
     let LoginBinding {
         origin,
         document: document_id,
     } = binding;
-    let credentials = match enpass::request_picker_fill(&origin, &document_id, ticket, &id).await {
-        Ok(Some(enpass::PasswordReply::Password(credentials))) => credentials,
+    let code = target == FillTarget::Code;
+    let reply = enpass::request_picker_fill(&origin, &document_id, ticket, &id, code).await;
+    let argument = match reply {
+        Ok(Some(enpass::PasswordReply::Password(credentials))) if !code => {
+            credentials.into_json_argument()
+        }
+        Ok(Some(enpass::PasswordReply::Code { code: digits })) if code => {
+            let Some(argument) = digits.into_code_argument() else {
+                return LoginFillOutcome::Unavailable;
+            };
+            argument
+        }
         Ok(Some(enpass::PasswordReply::Denied(_))) => return LoginFillOutcome::Denied,
-        Ok(Some(enpass::PasswordReply::Error) | None) => return LoginFillOutcome::Unavailable,
-        Err(error) => {
-            log::warn!("Enpass password request: {error:#}");
+        Ok(_) => return LoginFillOutcome::Unavailable,
+        Err(_) => {
+            log::warn!("Enpass picker fill failed");
             return LoginFillOutcome::Unavailable;
         }
     };
@@ -1622,14 +1652,7 @@ async fn request_login_fill(
     if current_origin.as_ref() != Some(&origin) {
         return LoginFillOutcome::Unavailable;
     }
-    evaluate_login_fill(
-        &view,
-        &origin,
-        &document_id,
-        credentials.into_json_argument(),
-        FillTarget::selected(inline),
-    )
-    .await
+    evaluate_login_fill(&view, &origin, &document_id, argument, target).await
 }
 
 async fn evaluate_login_fill(
@@ -1645,7 +1668,8 @@ async fn evaluate_login_fill(
         args.insert("documentId", document_id);
         let mode = match target {
             FillTarget::Toolbar => "",
-            FillTarget::Inline => "inline",
+            FillTarget::Inline | FillTarget::Username => "inline",
+            FillTarget::Code => "code",
             FillTarget::Automatic => "automatic",
         };
         args.insert("inline", mode);
@@ -1722,7 +1746,7 @@ impl EngineTab {
             );
             return;
         };
-        let username_only = inline.as_ref().is_some_and(|target| target.username_only);
+        let target = FillTarget::selected(inline.as_ref());
         let task = if let Some(request) = inline
             .as_ref()
             .and_then(|target| target.address_request.clone())
@@ -1740,14 +1764,7 @@ impl EngineTab {
                 );
             })
         } else {
-            spawn_login_query(
-                &self.passkeys,
-                binding.clone(),
-                tab,
-                query,
-                username_only,
-                events,
-            )
+            spawn_login_query(&self.passkeys, binding.clone(), tab, query, target, events)
         };
         state.logins = Some(LoginOperation {
             query,
@@ -1779,14 +1796,9 @@ impl EngineTab {
         };
         operation.task.abort();
         let view = self.web_view.downgrade();
-        let inline = operation.inline.is_some();
-        let username_only = operation
-            .inline
-            .as_ref()
-            .is_some_and(|target| target.username_only);
+        let target = FillTarget::selected(operation.inline.as_ref());
         operation.task = glib::MainContext::ref_thread_default().spawn_local(async move {
-            let outcome =
-                fill_selected_login(view, binding, account, ticket, inline, username_only).await;
+            let outcome = fill_selected_login(view, binding, account, ticket, target).await;
             send_event(
                 &events,
                 Event::LoginFillFinished {
@@ -3840,6 +3852,7 @@ mod tests {
         operation.inline = Some(InlineLogin {
             document: binding.document.clone(),
             username_only: true,
+            one_time_code: false,
             conditional_id: Some("first".into()),
             address_request: None,
         });
@@ -3900,6 +3913,7 @@ mod tests {
                     title: "Fixture".into(),
                     username: "fixture-user".into(),
                     has_password: true,
+                    has_code: false,
                 }],
                 ticket,
             }),
