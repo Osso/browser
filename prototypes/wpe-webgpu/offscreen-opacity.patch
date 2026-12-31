@@ -2,7 +2,7 @@
 +++ b/Source/WebCore/animation/KeyframeEffect.cpp
 @@ -2771,4 +2771,11 @@
          return false;
- 
+
 +    // Opacity alone cannot move the target into the viewport. Keep iteration and end deadlines.
 +    auto& properties = m_blendingKeyframes.properties();
 +    if (properties.size() == 1 && properties.contains(CSSPropertyOpacity)) {
@@ -16,7 +16,7 @@
 +++ b/Source/WebCore/animation/DocumentTimeline.cpp
 @@ -194,6 +194,19 @@
      bool wasAnimationResolutionScheduled = std::exchange(m_animationResolutionScheduled, false);
- 
+
 -    if (!wasAnimationResolutionScheduled || animationsAreSuspended() || !shouldRunUpdateAnimationsAndSendEventsIgnoringSuspensionState())
 +    if (animationsAreSuspended() || !shouldRunUpdateAnimationsAndSendEventsIgnoringSuspensionState())
          return AnimationTimeline::ShouldUpdateAnimationsAndSendEvents::No;
@@ -33,5 +33,5 @@
 +        if (!needsTick)
 +            return AnimationTimeline::ShouldUpdateAnimationsAndSendEvents::No;
 +    }
- 
+
      m_numberOfAnimationTimelineInvalidationsForTesting++;
