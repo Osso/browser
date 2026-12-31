@@ -92,6 +92,22 @@ def check_tab_cursors(seat, url, observed):
     )
 
 
+def check_moved_cursor(seat, hand):
+    from layout import FIRST_TAB_ROW, PAGE_MIDDLE
+
+    # The first tab last reported a hand. Moving it must not require a new shape change.
+    seat.drag(FIRST_TAB_ROW, PAGE_MIDDLE, steps=40)
+    wait_for(lambda: len(seat.window_ids("browser")) == 2, "second window")
+    wait_for(
+        lambda: "POINTER" in seat.text(seat.screenshot("moved-page")).upper(),
+        "moved cursor fixture",
+    )
+    wait_for(
+        lambda: capture_cursor(seat, "moved-hand", TARGETS["hand"]) == hand,
+        "hand on the moved tab",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -123,6 +139,9 @@ def main():
             )
         observed = check_cursors(seat)
         check_tab_cursors(seat, url, observed)
+        if args.osso:
+            check_moved_cursor(seat, observed["hand"])
+            print("PASS: moved Osso tab hand")
     print(
         "PASS: four distinct CSS cursor shapes, restored default cursor and tab switching"
     )
