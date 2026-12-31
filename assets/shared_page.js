@@ -220,38 +220,40 @@ const editableTarget = (selector) => {
   return { element };
 };
 
-const isPassword = (element) =>
-  element.localName === "input" && element.type === "password";
+const isSecretInput = (element) =>
+  element.localName === "input" &&
+  (element.type === "password" ||
+    element.matches('[autocomplete~="one-time-code" i]'));
 
 // Copies go to a document without a window: images do not load there and the
 // page's custom elements do not run.
 const inertCopy = (element) =>
   document.implementation.createHTMLDocument("").importNode(element, true);
 
-const passwordInputs = (root) =>
+const secretInputs = (root) =>
   [...root.querySelectorAll("input, template")].flatMap((element) => {
     if (element.localName === "template")
-      return passwordInputs(element.content);
-    return isPassword(element) ? [element] : [];
+      return secretInputs(element.content);
+    return isSecretInput(element) ? [element] : [];
   });
 
-const htmlWithoutPasswords = (element) => {
+const htmlWithoutSecrets = (element) => {
   const copy = inertCopy(element);
-  const passwords = passwordInputs(copy.content ?? copy);
+  const secrets = secretInputs(copy.content ?? copy);
   // The copy's document has no scripting, which changes how <noscript> reads.
-  if (passwords.length === 0) return element.innerHTML;
-  for (const input of passwords) input.removeAttribute("value");
+  if (secrets.length === 0) return element.innerHTML;
+  for (const input of secrets) input.removeAttribute("value");
   return copy.innerHTML;
 };
 
 const readValue = (element) => {
   if (!element.matches("input, textarea, select"))
     return fail("invalid argument");
-  return isPassword(element) ? fail("denied") : element.value;
+  return isSecretInput(element) ? fail("denied") : element.value;
 };
 
 const readAttribute = (element, name) => {
-  if (isPassword(element) && name.toLowerCase() === "value")
+  if (isSecretInput(element) && name.toLowerCase() === "value")
     return fail("denied");
   return JSON.stringify(element.getAttribute(name));
 };
@@ -281,7 +283,7 @@ switch (operation) {
     if (resolved.error) return resolved;
     if (operation === "value") return readValue(resolved.element);
     if (operation === "attr") return readAttribute(resolved.element, value);
-    return htmlWithoutPasswords(resolved.element);
+    return htmlWithoutSecrets(resolved.element);
   }
   case "url":
     return location.href;

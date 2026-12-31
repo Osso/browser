@@ -331,6 +331,7 @@ async fn check_fields(view: &WebView, origin: &str) {
         document.body.innerHTML = `<input id=name value=initial data-empty>
             <input id=secret type=password value=synthetic>
             <div id=form><noscript><b>x</b></noscript><input type=password value=synthetic>
+                <input id=otp type=tel autocomplete="section-login ONE-TIME-CODE" value=synthetic>
                 <template><input type=password value=synthetic></template></div>
             <input id=range type=range min=0 max=1 step=0.1 value=0.4>`;
         document.querySelector('#name').value = 'live';
@@ -354,6 +355,8 @@ async fn check_fields(view: &WebView, origin: &str) {
         (Html(target("input")), Err("ambiguous target")),
         (FieldValue(target("#secret")), Err("denied")),
         (attr("#secret", "VALUE"), Err("denied")),
+        (FieldValue(target("#otp")), Err("denied")),
+        (attr("#otp", "value"), Err("denied")),
         (range("0.35"), Err("invalid argument")),
         (range("2"), Err("invalid argument")),
         (range("high"), Err("invalid argument")),
