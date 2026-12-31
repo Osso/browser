@@ -1,6 +1,6 @@
 """Check offscreen opacity or opacity-plus-brightness animation on a private seat.
 
-Build the browser and the vpointer example before running this check.
+Use the installed Halcyon engine. Build the browser and the vpointer example first.
 """
 
 import argparse
@@ -14,6 +14,7 @@ from layout import PAGE_X, PAGE_Y
 from seat import TARGET, Seat, executable_path, serve_fixtures
 from test_page_process_exit import web_processes
 
+HALCYON = Path.home() / ".local/libexec/browser/halcyon"
 SAMPLE_SECONDS = 5
 POLL_SECONDS = 0.1
 # The unthrottled offscreen baseline is about 330 voluntary switches/s.
@@ -209,6 +210,12 @@ def exercise(seat, url, brightness):
                 f"{label}: expected one unchanged private web process; found {processes}"
             )
         (pid,) = processes
+        if not Path(f"/proc/{pid}/exe").samefile(
+            HALCYON / "libexec/wpe-webkit-2.0/WPEWebProcess"
+        ):
+            raise AssertionError(
+                f"{label}: PID {pid} is not the installed Halcyon web process"
+            )
         page, passed = measure_phase(seat, pid, label, visible, brightness)
         pages.append(page)
         if not passed:
@@ -257,7 +264,10 @@ def main():
     with (
         serve_fixtures(web) as server,
         Seat(
-            [str(args.binary)], seat_out, scale=1, env={"HOME": str(seat_out)}
+            [str(args.binary)],
+            seat_out,
+            scale=1,
+            env={"HOME": str(seat_out), "LD_LIBRARY_PATH": str(HALCYON / "lib")},
         ) as seat,
     ):
         exercise(
