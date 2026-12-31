@@ -467,15 +467,16 @@ fn full_screenshot_at_fractional_display_scale() {
         let state = || SharedCommand::Eval("[innerWidth,innerHeight,devicePixelRatio,document.documentElement.scrollWidth,document.documentElement.scrollHeight,scrollY]".into());
         issue(&view, origin, SharedCommand::Eval("scrollTo(0,80); true".into())).await.unwrap();
         let before = issue(&view, origin, state()).await.unwrap();
-        let image = view.snapshot_future(SnapshotRegion::FullDocument, SnapshotOptions::NONE).await.unwrap();
-        let encoded = issue(&view, origin, SharedCommand::ScreenshotFull).await.unwrap_or_else(|error| panic!("{error}: {before}, snapshot {}x{}",image.width(),image.height()));
+        let encoded = issue(&view, origin, SharedCommand::ScreenshotFull)
+            .await
+            .unwrap_or_else(|error| panic!("{error}: {before}"));
         let png = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
-        assert!(info.height >= 7362, "{before}: {info:?}");
+        assert_eq!((info.width, info.height), (956, 7363), "{before}");
         let bottom = (info.height as usize - 3) * info.line_size + info.line_size / 2;
-        assert!(pixels[bottom] > 245 && pixels[bottom+1] < 10 && pixels[bottom+2] < 10);
+        assert!(pixels[bottom] > 245 && pixels[bottom + 1] < 10 && pixels[bottom + 2] < 10);
         assert_eq!(issue(&view, origin, state()).await.unwrap(), before);
     });
 }

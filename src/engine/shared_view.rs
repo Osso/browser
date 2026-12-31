@@ -500,9 +500,10 @@ fn capture_document(view: &WebView, origin: &str, reply: SyncSender<Result<Strin
     });
 }
 
-/// Whether an image side holds a document side, which the page rounds to a CSS pixel.
+/// Scroll dimensions can round up by a CSS pixel. WebKit then truncates the
+/// scaled bitmap to whole device pixels (WebPage::preSnapshotSetup).
 fn covers(image: i32, document: f64, scale: f64) -> bool {
-    f64::from(image) + scale.max(1.) >= document
+    f64::from(image) >= (document - scale).floor()
 }
 
 #[cfg(test)]
@@ -623,6 +624,11 @@ mod tests {
         assert!(covers(3000, 3000., 1.));
         assert!(covers(2400, 2999. * 0.8, 0.8));
         assert!(covers(4500, 3001. * 1.5, 1.5));
+        let scale = 1.35 * 1.15;
+        assert!(covers(956, 617. * scale, scale));
+        assert!(!covers(955, 617. * scale, scale));
+        assert!(covers(1585, 1022. * scale, scale));
+        assert!(!covers(1584, 1022. * scale, scale));
         assert!(!covers(2900, 3000., 1.));
     }
 
