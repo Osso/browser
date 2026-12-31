@@ -106,7 +106,10 @@ def exercise(seat, origin, reports, osso):
     if osso:
         from osso_engine_check import reopen_first_in_osso
 
+        from web_edit_check import wait_for
+
         seat.navigate(f"{origin}/start.html")
+        wait_for(lambda: "BEGIN" in seat.text(seat.screenshot("begin")).upper(), "start page")
         reopen_first_in_osso(seat)
     seat.navigate(f"{origin}/probe.html")
     initial = expect_report(reports, "initial", "visible")
@@ -143,7 +146,7 @@ def main():
     web.mkdir()
     (web / "probe.html").write_text(PAGE, encoding="utf-8")
     if args.osso:
-        (web / "start.html").write_text("<!doctype html><title>Start</title>Start")
+        (web / "start.html").write_text("<!doctype html><title>Start</title><h1>BEGIN</h1>")
     reports = Queue()
     seat_out = out / "seat"
     with (

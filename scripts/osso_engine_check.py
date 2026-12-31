@@ -47,9 +47,9 @@ def expect_engines(probe, count):
 
 
 def reopen_first_in_osso(private):
-    private.click(*FIRST_TAB_ROW, button="right")
-    point = wait_until(lambda: private.find_text(private.screenshot("menu"), "Osso"), "Osso menu")
-    private.click(*point)
+    probe = PatientProbe(private, None)
+    probe.context(FIRST_TAB_ROW, first=OSSO)
+    probe.choose(OSSO)
     wait_until(lambda: engines(private), "Osso process")
 
 

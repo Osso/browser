@@ -96,6 +96,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", default=str(ROOT / "target/release/browser"))
+    parser.add_argument("--osso", action="store_true", help="run the original tab in Osso")
     args = parser.parse_args()
     binary = browser_executable(parser, args.binary)
     args.out.mkdir(parents=True, exist_ok=False)
@@ -112,6 +113,14 @@ def main():
             lambda: "CROSSHAIR" in seat.text(seat.screenshot("ready")).upper(),
             "CSS cursor fixture",
         )
+        if args.osso:
+            from osso_engine_check import reopen_first_in_osso
+
+            reopen_first_in_osso(seat)
+            wait_for(
+                lambda: "CROSSHAIR" in seat.text(seat.screenshot("osso-ready")).upper(),
+                "Osso cursor fixture",
+            )
         observed = check_cursors(seat)
         check_tab_cursors(seat, url, observed)
     print(

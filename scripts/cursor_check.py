@@ -5,13 +5,12 @@ and the sidebar. Check by eye: hand, I-beam, arrow.
 """
 
 import argparse
-from contextlib import ExitStack
 import time
 from pathlib import Path
 
 from layout import ROOT, PROBE_LINK, PROBE_FIELD, SIDEBAR_HOVER
 from perf import browser_executable
-from seat import Seat, serve_fixtures
+from seat import Seat
 
 
 def wait_for_input_page(seat):
@@ -33,7 +32,6 @@ parser.add_argument(
     default=str(ROOT / "target/release/browser"),
     help="browser executable (default: target/release/browser)",
 )
-parser.add_argument("--osso", action="store_true", help="run in an Osso tab")
 args = parser.parse_args()
 out = args.out
 binary = browser_executable(parser, args.binary)
@@ -44,19 +42,11 @@ hover_targets = {
 }
 for screenshot in hover_targets:
     screenshot.unlink(missing_ok=True)
-with ExitStack() as stack:
-    seat = stack.enter_context(Seat([binary], out, scale=1, env={"RUST_LOG": "browser=info,warn"}))
+with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}) as seat:
     time.sleep(4)
-    if args.osso:
-        from osso_engine_check import reopen_first_in_osso
-
-        server = stack.enter_context(serve_fixtures(ROOT / "scripts/fixtures"))
-        origin = f"http://localhost:{server.server_port}"
-        seat.navigate(origin + "/")
-        reopen_first_in_osso(seat)
-        seat.navigate(origin + "/input.html")
-    else:
-        seat.navigate((ROOT / "scripts/fixtures/input.html").as_uri())
+    seat.key("l", ("ctrl",))
+    seat.type((ROOT / "scripts/fixtures/input.html").as_uri())
+    seat.key("Return")
     wait_for_input_page(seat)
     for screenshot, (x, y) in hover_targets.items():
         seat.move(x, y)
