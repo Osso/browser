@@ -317,6 +317,9 @@ test("backup and recovery code controls are not authenticator fields", () => {
   assert.equal(env.context.__enpassIsCodeField(labelled), false);
   names.kind = "Authenticator";
   assert.equal(env.context.__enpassIsCodeField(labelled), true);
+  labelled.setAttribute("aria-labelledby", "hint");
+  labelled.getRootNode = () => ({ getElementById: () => ({ alt: "Recovery code", textContent: "" }) });
+  assert.equal(env.context.__enpassIsCodeField(labelled), false);
   for (const hint of [{ name: "backup_code" }, { id: "recoveryCode" }, { labels: [{ textContent: "Backup code" }] }]) {
     const input = new Input("text", { autocomplete: "one-time-code", ...hint });
     assert.equal(env.context.__enpassIsCodeField(input), false);

@@ -25,12 +25,16 @@
         return (input.getAttribute("autocomplete") ?? input.autocomplete).trim().toLowerCase().split(/\s+/);
       }
 
+      function labelText(label) {
+        return [label?.ariaLabel, label?.alt, label?.textContent].filter(Boolean).join(" ");
+      }
+
       function isCodeField(input) {
         if (!(input instanceof HTMLInputElement) || !["text", "tel", "number", "password"].includes(input.type)
             || !autocompleteTokens(input).includes("one-time-code")) return false;
-        const labels = Array.from(input.labels ?? [], (label) => label.textContent);
+        const labels = Array.from(input.labels ?? [], labelText);
         const references = input.getAttribute("aria-labelledby")?.trim().split(/\s+/);
-        const name = references?.map((id) => input.getRootNode().getElementById(id)?.textContent).join(" ");
+        const name = references?.map((id) => labelText(input.getRootNode().getElementById(id))).join(" ");
         const hints = [input.name, input.id, input.placeholder, input.getAttribute("aria-label"), name, ...labels];
         return !hints.some((hint) => /(?:backup|recovery)[\s_-]*code/i.test(hint));
       }
