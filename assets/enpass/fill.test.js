@@ -21,6 +21,7 @@ class Input {
   scrollIntoView() { Object.assign(this, this.afterScroll); }
   contains(element) { return element === this; }
   getRootNode() { return this.ownerDocument ?? {}; }
+  focus() { this.ownerDocument.activeElement = this; }
   dispatchEvent(event) { this.events.push([event.type, this.#value, event.bubbles]); }
 }
 
@@ -542,6 +543,7 @@ test('toolbar, inline, automatic and agent login fills skip explicit code fields
     assert.equal(fixture.run(options[mode]), true, mode);
     assert.equal(identity.value, 'alex@test');
     assert.equal(password.value, 'pass"word');
+    if (mode === 'automatic') assert.equal(fixture.context.document.activeElement, password);
     assertUntouched(...codes);
   }
 });
