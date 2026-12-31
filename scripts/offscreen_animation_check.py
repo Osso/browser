@@ -48,9 +48,18 @@ finite.onanimationiteration = () => iterations++;
 finite.onanimationend = () => {
     if (iterations === 1 && scrollY === 0) topMarker.style.background = 'blue';
 };
+let lastIteration = 0;
+let startedAt;
+box.onanimationstart = () => {
+    startedAt ??= box.getAnimations()[0].startTime;
+};
+box.onanimationiteration = event => { lastIteration = event.elapsedTime; };
 const observer = new IntersectionObserver(() => {});
 document.querySelectorAll('p').forEach(row => observer.observe(row));
 document.querySelector('button').addEventListener('click', event => {
+    const animation = box.getAnimations()[0];
+    if (animation.startTime !== startedAt || lastIteration < animation.currentTime / 1000 - 2)
+        topMarker.style.background = 'black';
     event.currentTarget.blur();
     (scrollY === 0 ? box : topMarker).scrollIntoView({block: 'start', behavior: 'instant'});
 });
