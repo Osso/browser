@@ -223,7 +223,9 @@ const editableTarget = (selector) => {
 const isSecretInput = (element) =>
   element.localName === "input" &&
   (element.type === "password" ||
-    element.matches('[autocomplete~="one-time-code" i]'));
+    element.matches('[autocomplete~="one-time-code" i]') ||
+    (self.origin === "https://github.com" &&
+      (element.id === "app_totp" || element.name === "sudo_app_otp")));
 
 // Copies go to a document without a window: images do not load there and the
 // page's custom elements do not run.

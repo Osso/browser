@@ -29,9 +29,15 @@
         return [label?.ariaLabel, label?.alt, label?.textContent].filter(Boolean).join(" ");
       }
 
-      function isCodeField(input) {
-        if (!(input instanceof HTMLInputElement) || !["text", "tel", "number", "password"].includes(input.type)
-            || !autocompleteTokens(input).includes("one-time-code")) return false;
+      function isGitHubAuthenticator(input) {
+        return self.origin === "https://github.com" && input.getAttribute("type") === "text"
+          && input.name === "sudo_app_otp" && input.id === "app_totp"
+          && input.getAttribute("autocomplete") === "off" && input.getAttribute("inputmode") === "numeric";
+      }
+
+      function isCodeField(input, delegated = false) {
+        if (!(input instanceof HTMLInputElement) || !["text", "tel", "number", "password"].includes(input.type)) return false;
+        if (!autocompleteTokens(input).includes("one-time-code") && !(delegated && isGitHubAuthenticator(input))) return false;
         const labels = Array.from(input.labels ?? [], labelText);
         const references = input.getAttribute("aria-labelledby")?.trim().split(/\s+/);
         const name = references?.map((id) => labelText(input.getRootNode().getElementById(id))).join(" ");

@@ -45,7 +45,7 @@
   }
 
   function isCodeField(input) {
-    return globalThis.__enpassIsCodeField?.(input);
+    return globalThis.__enpassIsCodeField?.(input, requestId !== null && secondStep);
   }
 
   function precedingUsername(inputs, passwordField) {

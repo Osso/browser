@@ -307,6 +307,34 @@ test("desktop code picker binds a trusted click to the code field, not the login
   }
 });
 
+test("only delegated fills accept the exact GitHub Confirm access authenticator", () => {
+  const field = new Input("text", { name: "sudo_app_otp", id: "app_totp" });
+  field.setAttribute("type", "text");
+  field.setAttribute("autocomplete", "off");
+  field.setAttribute("inputmode", "numeric");
+  const { context } = setup({ origin: "https://github.com" });
+  const eligible = context.__enpassIsCodeField;
+  assert.equal(eligible(field), false);
+  assert.equal(eligible(field, true), true);
+  for (const origin of ["https://gist.github.com", "https://github.com:8443", "https://example.test"]) {
+    assert.equal(setup({ origin }).context.__enpassIsCodeField(field, true), false);
+  }
+  field.name = "sudo_email_otp";
+  assert.equal(eligible(field, true), false);
+  field.name = "sudo_app_otp";
+  field.id = "email_otp";
+  assert.equal(eligible(field, true), false);
+  field.id = "app_totp";
+  for (const name of ["type", "autocomplete", "inputmode"]) {
+    const value = field.getAttribute(name);
+    field.removeAttribute(name);
+    assert.equal(eligible(field, true), false);
+    field.setAttribute(name, value);
+  }
+  field.labels = [{ textContent: "Recovery code" }];
+  assert.equal(eligible(field, true), false);
+});
+
 test("backup and recovery code controls are not authenticator fields", () => {
   const env = setup();
   env.context.__enpassDesktop = true;
