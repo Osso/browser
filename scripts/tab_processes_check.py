@@ -159,7 +159,7 @@ def exercise(binary, cli, seat, session, origin, agent_url):
     opened = read_processes(binary, seat)
     require(opened == {user_id: user, agent_id: agent}, opened)
 
-    agent_command("--tab", str(agent_id), "close")
+    agent_command("close")
     after = read_processes(binary, seat)
     require(
         after == before,
