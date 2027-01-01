@@ -83,7 +83,7 @@ def read_processes(binary, seat):
 def check_decoy(rows):
     require(len(rows) == 1, f"Expected only the restored Agent decoy: {rows!r}")
     (decoy,) = rows
-    require(decoy["url"].endswith("/decoy.html") and decoy["loaded"] is False, decoy)
+    require(decoy["url"].endswith("/decoy.html") and decoy["selected"] is False, decoy)
     require(
         "/decoy.html" not in RequestHandler.requests,
         "The sleeping decoy made a request",
