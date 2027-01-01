@@ -47,6 +47,17 @@ use std::sync::Arc;
 use gio::prelude::SettingsExt as _;
 use gpui_kit::*;
 
+fn launch_options(args: Vec<String>) -> anyhow::Result<bool> {
+    for arg in &args {
+        anyhow::ensure!(
+            !arg.starts_with('-')
+                || matches!(arg.as_str(), "--" | "--automation" | ca_store::ENTERED),
+            "unknown option or invalid combination; see --help"
+        );
+    }
+    automation::take_flag(args)
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args
@@ -68,13 +79,7 @@ fn main() {
     if APP_ID == "browser" && args == ["--processes"] {
         return shared_tab::processes::print_snapshot().unwrap_or_else(|e| exit(&format!("{e:#}")));
     }
-    if args
-        .iter()
-        .any(|arg| arg.starts_with('-') && arg != "--automation" && arg != ca_store::ENTERED)
-    {
-        exit("unknown option or invalid combination; see --help");
-    }
-    let automation = automation::take_flag(args).unwrap_or_else(|e| exit(&format!("{e:#}")));
+    let automation = launch_options(args).unwrap_or_else(|e| exit(&format!("{e:#}")));
     ca_store::enter_browser_trust_namespace(automation).unwrap_or_else(|e| exit(&format!("{e:#}")));
     #[cfg(feature = "panels")]
     let mut desktop = (!automation && APP_ID == "browser")
@@ -195,7 +200,14 @@ fn exit(error: &str) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::read_desktop_text_scale;
+    use super::{launch_options, read_desktop_text_scale};
+
+    #[test]
+    fn desktop_launch_allows_url_separator_but_not_diagnostics() {
+        let url = "https://example.org/".to_string();
+        assert!(!launch_options(vec!["--".into(), url.clone()]).unwrap());
+        assert!(launch_options(vec!["--processes".into(), url]).is_err());
+    }
 
     #[test]
     fn missing_settings_schema_source_uses_normal_text_scale() {
