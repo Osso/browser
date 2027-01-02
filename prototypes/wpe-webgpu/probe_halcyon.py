@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 import time
@@ -10,15 +11,26 @@ import time
 from probe_adapter import ROOT, Seat, check_engine_processes, navigate, require_file
 
 URL = "https://halcyon-framework.org/"
-HOME = ("first glimpse of halcyon", "the full site")
+HOME = ("the future, rendered", "feature-rich applications in rust")
 EXAMPLES = ("classic todo", "fractal fun", "3d viewer")
+
+
+def read_bright_text(seat, image):
+    """The page sets white text on a photo, which the OCR cannot separate."""
+    bright = image.with_name(f"{image.stem}-text.png")
+    subprocess.run(
+        ["magick", image, "-colorspace", "gray", "-threshold", "80%"]
+        + ["-negate", "-resize", "200%", bright],
+        check=True,
+    )
+    return seat.text(bright)
 
 
 def wait_for_content(seat, name, expected, excluded, timeout):
     deadline = time.monotonic() + timeout
     while True:
         image = seat.screenshot(name)
-        text = seat.text(image)
+        text = read_bright_text(seat, image)
         normalized = " ".join(text.lower().split())
         if all(marker in normalized for marker in expected) and not any(
             marker in normalized for marker in excluded
