@@ -242,13 +242,15 @@
   }
 
   async function run() {
-    const adapter = await navigator.gpu?.requestAdapter();
+    const adapter = await navigator.gpu?.requestAdapter({ featureLevel: "compatibility" });
     if (!adapter) throw new Error("WEBGPU UNAVAILABLE");
     // Pages copy the reported limits into the request, so all must be accepted.
     const requiredLimits = {};
     for (const name in adapter.limits) requiredLimits[name] = adapter.limits[name];
     if (!requiredLimits.maxBufferSize) throw new Error('the adapter lists no limits');
-    const device = await adapter.requestDevice({requiredLimits});
+    const device = await adapter.requestDevice({ requiredLimits, requiredFeatures: [...adapter.features] });
+    // Without this feature three.js draws with one sample per pixel.
+    if (!device.features.has("core-features-and-limits")) throw new Error("the device is not a core device");
     const errors = [];
     device.addEventListener("uncapturederror", ({ error }) => errors.push(error.message));
     const format = navigator.gpu.getPreferredCanvasFormat();

@@ -45,7 +45,7 @@ public:
         if (name.isNull())
             return nullptr;
 
-        auto features = SupportedFeatures::create(Vector<String> { });
+        auto features = createWPESupportedFeatures();
         auto limits = createWPESupportedLimits(*nativeLimits);
         return adoptRef(*new WPEPrototypeAdapter(WTF::move(backing), WTF::move(name), features, limits));
     }

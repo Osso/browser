@@ -123,7 +123,8 @@ int main()
     DeviceDescriptor descriptor;
     descriptor.requiredFeatures.append(FeatureName::TimestampQuery);
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
-    descriptor.requiredFeatures.clear();
+    descriptor.requiredFeatures = { FeatureName::CoreFeaturesAndLimits };
+    RELEASE_ASSERT(createWPEPrototypeDeviceState(adapter.get(), descriptor));
     descriptor.requiredLimits.append({ "unknownLimit"_s, 1 });
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
     descriptor.requiredLimits.clear();

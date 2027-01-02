@@ -44,8 +44,10 @@ bool supportsDefaultLimit(const String& name, uint64_t value)
 
 bool supportsDescriptor(const DeviceDescriptor& descriptor)
 {
-    if (!descriptor.requiredFeatures.isEmpty())
-        return false;
+    for (auto feature : descriptor.requiredFeatures) {
+        if (feature != FeatureName::CoreFeaturesAndLimits)
+            return false;
+    }
 
     for (const auto& limit : descriptor.requiredLimits) {
         if (!supportsDefaultLimit(limit.key, limit.value))

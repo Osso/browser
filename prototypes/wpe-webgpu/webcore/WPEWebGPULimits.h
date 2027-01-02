@@ -1,9 +1,17 @@
 #pragma once
 
+#include <WebCore/WebGPUSupportedFeatures.h>
 #include <WebCore/WebGPUSupportedLimits.h>
 #include <wpe_webgpu_native.h>
 
 namespace WebCore::WebGPU {
+
+// Pages take a device without this feature for a compatibility device, and
+// three.js then turns antialiasing off.
+inline Ref<SupportedFeatures> createWPESupportedFeatures()
+{
+    return SupportedFeatures::create(Vector<String> { "core-features-and-limits"_s });
+}
 
 inline Ref<SupportedLimits> createWPESupportedLimits(const wpe_webgpu_limits& limits)
 {

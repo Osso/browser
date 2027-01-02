@@ -57,7 +57,7 @@ std::optional<DeviceBackings> createDeviceBackings(WPEPrototypeDeviceState& stat
 class WPEPrivateDevice final : public Device {
 public:
     WPEPrivateDevice(Ref<WPEPrototypeDeviceState>&& state, Ref<SupportedLimits>&& limits, DeviceBackings&& backings, bool canPresent)
-        : Device(SupportedFeatures::create(Vector<String> { }), WTF::move(limits))
+        : Device(createWPESupportedFeatures(), WTF::move(limits))
         , m_state(WTF::move(state))
         , m_backings(WTF::move(backings))
         , m_canPresent(canPresent)
