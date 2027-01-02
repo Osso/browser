@@ -157,6 +157,7 @@
     const image = pipeline("colored", "image_color");
     const fromCompute = pipeline("computed_color", "flat_color");
     const sampler = device.createSampler();
+    const upload = await createImage(device);
 
     const bundleEncoder = device.createRenderBundleEncoder({
       colorFormats: [format], depthStencilFormat: DEPTH, sampleCount: SAMPLES });
@@ -173,6 +174,7 @@
     compute.dispatchWorkgroups(1);
     compute.end();
 
+    // The canvas texture expires with this task: no await before submit.
     const target = context.getCurrentTexture();
     const attachment = (attachmentFormat) => device.createTexture({
       size: [WIDTH, HEIGHT], format: attachmentFormat, sampleCount: SAMPLES,
@@ -194,7 +196,7 @@
     draw(blended, 4, { count: 2 });
     draw(cube, 6, { group: bind(cube, sampler, createCube(device)) });
     draw(fromCompute, 7, { group: bind(fromCompute, { buffer: computed }) });
-    draw(image, 8, { group: bind(image, sampler, await createImage(device)) });
+    draw(image, 8, { group: bind(image, sampler, upload) });
     draw(opaque, 9, { corners: 3 });
     draw(opaque, 10);
     pass.end();
