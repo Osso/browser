@@ -27,7 +27,10 @@ private:
 
 class WPEWebGPURenderBundleEncoder final : public WPEWebGPURenderRecorder<RenderBundleEncoder> {
 public:
-    using WPEWebGPURenderRecorder::WPEWebGPURenderRecorder;
+    WPEWebGPURenderBundleEncoder(WPEPrototypeDeviceState& state, NativeRenderRecorder&& recorder)
+        : WPEWebGPURenderRecorder(state, WTF::move(recorder))
+    {
+    }
 
 private:
     void fail(const String& message) final

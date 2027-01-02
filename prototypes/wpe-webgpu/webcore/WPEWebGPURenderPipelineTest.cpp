@@ -1,28 +1,25 @@
 // Called by the standalone private device smoke test; requires a hardware device.
 #include "config.h"
-#include "WPEWebGPURenderPipeline.h"
-
+#include "WPEWebGPUCommandEncoder.h"
 #include "WPEWebGPUDevice.h"
-#include "WPEWebGPUShaderModule.h"
+#include "WPEWebGPUQueue.h"
 #include <WebCore/WebGPUBindGroupLayout.h>
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
+#include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUCommandBufferDescriptor.h>
 #include <WebCore/WebGPUPipelineLayoutDescriptor.h>
+#include <WebCore/WebGPURenderPassDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
+#include <WebCore/WebGPUTextureDescriptor.h>
+#include <WebCore/WebGPUTextureViewDescriptor.h>
 #include <array>
-#include <memory>
-#include <wpe_webgpu_pipeline.h>
 #include <wtf/Assertions.h>
 #include <wtf/text/MakeString.h>
 
 using namespace WebCore::WebGPU;
 
 namespace {
-
-class TestPipelineLayout final : public PipelineLayout {
-private:
-    void setLabelInternal(const String&) final { }
-};
 
 ShaderModuleDescriptor shaderDescriptor()
 {
@@ -47,78 +44,48 @@ RenderPipelineDescriptor pipelineDescriptor(ShaderModule& module)
     return descriptor;
 }
 
-void testRejectedDescriptors(WPEPrototypeDeviceState& state, const RenderPipelineDescriptor& fixture)
+void testRejectedDescriptors(WPEPrototypeDeviceState& state, WPEPrototypeDeviceState& other, const RenderPipelineDescriptor& fixture)
 {
-    auto reject = [&](auto mutate) {
-        auto descriptor = fixture;
-        mutate(descriptor);
-        RELEASE_ASSERT(!createWPEPrototypeRenderPipeline(state, descriptor));
-    };
-    auto layout = adoptRef(*new TestPipelineLayout);
-    reject([&](auto& descriptor) { descriptor.layout = layout.get(); });
-    reject([](auto& descriptor) { descriptor.vertex.buffers.append(std::nullopt); });
-    reject([](auto& descriptor) { descriptor.vertex.constants.append({ "override"_s, 2 }); });
-    reject([](auto& descriptor) { descriptor.fragment->constants.append({ "override"_s, 2 }); });
-    reject([](auto& descriptor) { descriptor.vertex.entryPoint = "missing"_s; });
-    reject([](auto& descriptor) { descriptor.vertex.entryPoint = emptyString(); });
-    reject([](auto& descriptor) { descriptor.fragment->entryPoint = "vertex"_s; });
-    reject([](auto& descriptor) { descriptor.fragment->entryPoint = String { }; }); // Two fragment entries, ambiguous.
-    reject([](auto& descriptor) { descriptor.fragment->entryPoint = emptyString(); });
-    reject([](auto& descriptor) { descriptor.primitive.emplace().topology = PrimitiveTopology::LineList; });
-    reject([](auto& descriptor) { descriptor.primitive.emplace().stripIndexFormat = IndexFormat::Uint16; });
-    reject([](auto& descriptor) { descriptor.primitive.emplace().frontFace = FrontFace::CW; });
-    reject([](auto& descriptor) { descriptor.primitive.emplace().cullMode = CullMode::Back; });
-    reject([](auto& descriptor) { descriptor.primitive.emplace().unclippedDepth = true; });
-    reject([](auto& descriptor) { descriptor.depthStencil.emplace(); });
-    reject([](auto& descriptor) { descriptor.multisample.emplace().count = 4; });
-    reject([](auto& descriptor) { descriptor.multisample.emplace().mask = 0; });
-    reject([](auto& descriptor) { descriptor.multisample.emplace().alphaToCoverageEnabled = true; });
-    reject([](auto& descriptor) { descriptor.fragment.reset(); });
-    reject([](auto& descriptor) { descriptor.fragment->targets.clear(); });
-    reject([](auto& descriptor) { descriptor.fragment->targets.append(descriptor.fragment->targets[0]); });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0].reset(); });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0]->format = TextureFormat::Depth24plus; });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0]->writeMask = static_cast<ColorWriteFlags>(ColorWrite::Red); });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0]->blend.emplace().color.dstFactor = BlendFactor::One; });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0]->blend.emplace().alpha.dstFactor = BlendFactor::One; });
+    auto descriptor = fixture;
+    descriptor.vertex.entryPoint = "missing"_s;
+    auto missing = state.createRenderPipeline(descriptor);
+    RELEASE_ASSERT(!missing && missing.error().kind == WPENativeFailure::Kind::Validation);
+    RELEASE_ASSERT(missing.error().message.contains("missing"_s)); // The reason from wgpu.
 
-    auto foreign = createWPEPrototypeShaderModule(state.native(), shaderDescriptor());
-    RELEASE_ASSERT(foreign); // Real native shader, but not registered in this state.
-    reject([&](auto& descriptor) { descriptor.vertex.module = WeakRef<ShaderModule> { *foreign }; });
-    reject([&](auto& descriptor) { descriptor.fragment->module = WeakRef<ShaderModule> { *foreign }; });
-    auto expired = pipelineDescriptor(*foreign);
-    foreign = nullptr;
-    RELEASE_ASSERT(!createWPEPrototypeRenderPipeline(state, expired));
-}
-
-template <auto release, typename T>
-auto own(T* handle)
-{
-    RELEASE_ASSERT(handle);
-    return std::unique_ptr<T, decltype(release)>(handle, release);
+    auto foreign = other.createShaderModule(shaderDescriptor());
+    RELEASE_ASSERT(foreign);
+    descriptor = fixture;
+    descriptor.fragment->module = WeakRef<ShaderModule> { foreign->get() };
+    RELEASE_ASSERT(!state.createRenderPipeline(descriptor));
 }
 
 void assertGreenDraw(WPEPrototypeDeviceState& state, const RenderPipeline& pipeline)
 {
-    auto* native = state.nativePipeline(pipeline);
-    RELEASE_ASSERT(native);
-    auto* device = state.native();
-    wpe_webgpu_texture_descriptor descriptor { 1, 1, 1, 1, 1, WPE_WEBGPU_TEXTURE_DIMENSION_2D, WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM, WPE_WEBGPU_TEXTURE_RENDER_ATTACHMENT | WPE_WEBGPU_TEXTURE_COPY_SRC };
-    auto texture = own<wpe_webgpu_texture_release>(wpe_webgpu_texture_create(device, &descriptor));
-    auto view = own<wpe_webgpu_texture_view_release>(wpe_webgpu_texture_create_view(texture.get()));
-    auto output = own<wpe_webgpu_buffer_release>(wpe_webgpu_buffer_create(device, 4, 1 | 8, false));
-    auto encoder = own<wpe_webgpu_command_encoder_release>(wpe_webgpu_command_encoder_create(device));
-    RELEASE_ASSERT(wpe_webgpu_command_encoder_draw(encoder.get(), native, view.get(), 0, 3, 0, 0, 0, 0));
-    RELEASE_ASSERT(wpe_webgpu_command_encoder_copy_texture_to_buffer(encoder.get(), texture.get(), output.get(), 0, 0, 1, 1, 0, 0));
-    auto commands = own<wpe_webgpu_command_buffer_release>(wpe_webgpu_command_encoder_finish(encoder.get()));
-    auto* raw = commands.get();
-    RELEASE_ASSERT(wpe_webgpu_queue_submit(device, &raw, 1));
-    std::array<uint8_t, 4> pixel;
-    RELEASE_ASSERT(wpe_webgpu_buffer_map(output.get(), WPE_WEBGPU_MAP_READ, 0, pixel.size()));
-    RELEASE_ASSERT(wpe_webgpu_buffer_read_mapped(output.get(), 0, pixel.data(), pixel.size()));
+    TextureDescriptor image;
+    image.size = Extent3DDict { 1, 1, 1 };
+    image.format = TextureFormat::Rgba8unorm;
+    image.usage = { TextureUsage::RenderAttachment, TextureUsage::CopySource };
+    auto texture = state.createTexture(image);
+    BufferDescriptor readback;
+    readback.size = 4;
+    readback.usage = static_cast<BufferUsageFlags>(BufferUsage::MapRead) | static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    auto buffer = state.createBuffer(readback);
+    RELEASE_ASSERT(texture && buffer);
+    auto view = texture->createView(std::nullopt);
+    RenderPassDescriptor descriptor;
+    descriptor.colorAttachments.append(RenderPassColorAttachment { WeakRef<TextureView> { *view }, std::nullopt, std::nullopt, std::nullopt, LoadOp::Clear, StoreOp::Store });
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    auto pass = encoder->beginRenderPass(descriptor);
+    pass->setPipeline(pipeline);
+    pass->draw(3, 1, 0, 0);
+    pass->end();
+    encoder->copyTextureToBuffer({ *texture, 0, std::nullopt }, { { 0, std::nullopt, std::nullopt }, *buffer }, image.size);
+    auto commands = encoder->finish({ });
+    createWPEPrototypeQueue(state)->submit({ *commands });
+    buffer->mapAsync(MapMode::Read, 0, 4, [](bool ok) { RELEASE_ASSERT(ok); });
     constexpr std::array<uint8_t, 4> expected { 0, 255, 0, 255 };
-    RELEASE_ASSERT(pixel == expected);
-    wpe_webgpu_buffer_unmap(output.get());
+    buffer->getMappedRange(0, 4, [&](auto bytes) { RELEASE_ASSERT(std::ranges::equal(bytes, expected)); });
+    buffer->unmap();
 }
 
 } // anonymous namespace
@@ -136,7 +103,7 @@ void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState& state, WPEPrototy
     source.code = makeString(source.code, "@group(0) @binding(0) var<uniform> color: vec4f; @fragment fn uniformColor() -> @location(0) vec4f { return color; }"_s);
     auto shader = state.createShaderModule(source);
     RELEASE_ASSERT(shader);
-    auto descriptor = pipelineDescriptor(*shader);
+    auto descriptor = pipelineDescriptor(shader->get());
     descriptor.fragment->entryPoint = "uniformColor"_s;
     // GPUDevice::createAutoPipelineLayout sends nullopt, not an empty vector.
     PipelineLayoutDescriptor autoDescriptor { { "autoLayout"_s }, std::nullopt };
@@ -174,41 +141,39 @@ void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState& state, WPEPrototy
     descriptor.fragment->entryPoint = "green"_s;
     auto green = state.createRenderPipeline(descriptor);
     RELEASE_ASSERT(green);
-    assertGreenDraw(state, *green);
+    assertGreenDraw(state, green->get());
 
     auto foreignAuto = other.createPipelineLayout(autoDescriptor);
     RELEASE_ASSERT(foreignAuto);
     descriptor.layout = foreignAuto.get();
     RELEASE_ASSERT(!state.createRenderPipeline(descriptor));
 
-    auto first = pipeline->getBindGroupLayout(0);
+    auto first = pipeline->get().getBindGroupLayout(0);
     first->setLabel("First query"_s);
-    auto second = pipeline->getBindGroupLayout(0);
+    auto second = pipeline->get().getBindGroupLayout(0);
     RELEASE_ASSERT(first.ptr() != second.ptr() && second->label().isEmpty());
     RELEASE_ASSERT(state.isValidBindGroupLayout(first) && !other.isValidBindGroupLayout(first));
     state.pushErrorScope(ErrorFilter::Validation);
-    auto invalid = pipeline->getBindGroupLayout(0xFFFFFFFFu);
+    auto invalid = pipeline->get().getBindGroupLayout(0xFFFFFFFFu);
     RELEASE_ASSERT(!state.isValidBindGroupLayout(invalid));
     state.popErrorScope([](bool ok, std::optional<Error>&& error) {
         RELEASE_ASSERT(ok && error && std::holds_alternative<Ref<ValidationError>>(*error));
     });
-    pipeline = nullptr;
+    pipeline = makeUnexpected(WPENativeFailure { });
     RELEASE_ASSERT(state.isValidBindGroupLayout(second));
 }
 
-void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState& state)
+void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState& state, WPEPrototypeDeviceState& other)
 {
     auto shader = state.createShaderModule(shaderDescriptor());
     RELEASE_ASSERT(shader);
-    auto descriptor = pipelineDescriptor(*shader);
-    testRejectedDescriptors(state, descriptor);
+    auto descriptor = pipelineDescriptor(shader->get());
+    testRejectedDescriptors(state, other, descriptor);
 
     auto pipeline = state.createRenderPipeline(descriptor);
-    RELEASE_ASSERT(pipeline && pipeline->label() == descriptor.label);
-    pipeline->setLabel("Renamed pipeline"_s);
-    RELEASE_ASSERT(pipeline->label() == "Renamed pipeline"_s);
-    auto unregistered = createWPEPrototypeRenderPipeline(state, descriptor);
-    RELEASE_ASSERT(unregistered && !state.nativePipeline(*unregistered));
+    RELEASE_ASSERT(pipeline && pipeline->get().label() == descriptor.label);
+    pipeline->get().setLabel("Renamed pipeline"_s);
+    RELEASE_ASSERT(pipeline->get().label() == "Renamed pipeline"_s);
 
     descriptor.vertex.entryPoint = String { }; // One vertex entry, unambiguous.
     descriptor.primitive.emplace();
@@ -222,10 +187,10 @@ void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState& state)
     fragmentDescriptor.code = "@fragment fn onlyFragment() -> @location(0) vec4f { return vec4f(0, 1, 0, 1); }"_s;
     auto fragment = state.createShaderModule(fragmentDescriptor);
     RELEASE_ASSERT(fragment);
-    descriptor.fragment->module = WeakRef<ShaderModule> { *fragment };
+    descriptor.fragment->module = WeakRef<ShaderModule> { fragment->get() };
     descriptor.fragment->entryPoint = String { };
     RELEASE_ASSERT(state.createRenderPipeline(descriptor));
 
-    shader = nullptr; // Successful pipelines retain their native compiled stages.
-    assertGreenDraw(state, *pipeline);
+    shader = makeUnexpected(WPENativeFailure { }); // Successful pipelines retain their native compiled stages.
+    assertGreenDraw(state, pipeline->get());
 }

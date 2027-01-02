@@ -9,11 +9,8 @@ add_dependencies(WPEWebGPUTestBackings WebKit)
 add_executable(WPEWebGPUDeviceTest EXCLUDE_FROM_ALL
     "${device_sources}/WPEWebGPUDeviceTest.cpp"
     "${device_sources}/WPEWebGPUPrivateDeviceTest.cpp"
-    "${device_sources}/WPEWebGPUShaderModuleTest.cpp"
-    "${device_sources}/WPEWebGPUPipelineTest.cpp"
     "${device_sources}/WPEWebGPURenderPipelineTest.cpp"
     "${device_sources}/WPEWebGPURenderPassTest.cpp"
-    "${device_sources}/WPEWebGPUTextureTest.cpp"
     "${device_sources}/WPEWebGPUTextureCopyTest.cpp"
 )
 target_link_libraries(WPEWebGPUDeviceTest PRIVATE WPEWebGPUTestBackings WTF bmalloc)

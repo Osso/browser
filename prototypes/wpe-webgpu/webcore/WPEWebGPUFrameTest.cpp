@@ -67,9 +67,11 @@ RefPtr<RenderPipeline> quadrantPipeline(WPEPrototypeDeviceState& state, TextureF
     auto module = state.createShaderModule(shader);
     if (!module)
         return nullptr;
-    RenderPipelineDescriptor descriptor { { }, { { *module, "vs"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
-        FragmentState { { *module, "fs"_s, { } }, { ColorTargetState { format, std::nullopt } } } };
-    return state.createRenderPipeline(descriptor);
+    RenderPipelineDescriptor descriptor { { }, { { module->get(), "vs"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
+        FragmentState { { module->get(), "fs"_s, { } }, { ColorTargetState { format, std::nullopt } } } };
+    auto pipeline = state.createRenderPipeline(descriptor);
+    RELEASE_ASSERT(pipeline);
+    return WTF::move(*pipeline);
 }
 
 bool popSuccessfulScope(WPEPrototypeDeviceState& state)

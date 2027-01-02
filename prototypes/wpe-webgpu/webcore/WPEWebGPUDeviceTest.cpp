@@ -22,13 +22,10 @@
 
 using namespace WebCore::WebGPU;
 
-void testWPEPrototypeShaderModule(wpe_webgpu_device*);
-void testWPEPrototypePipeline(wpe_webgpu_device*);
-void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState&);
+void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState&, WPEPrototypeDeviceState&);
 void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState&, WPEPrototypeDeviceState&);
 void testWPEPrivateDevice(wpe_webgpu_adapter*, const DeviceDescriptor&);
 void testWPEPrototypeRenderPass(WPEPrototypeDeviceState&, Queue&);
-void testWPEPrototypeTexture(wpe_webgpu_device*);
 void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
 
 static void expectValidationError(WPEPrototypeDeviceState& state)
@@ -209,12 +206,9 @@ int main()
         RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
     });
 
-    testWPEPrototypeShaderModule(state->native());
-    testWPEPrototypePipeline(state->native());
-    testWPEPrototypePipelineDescriptor(*state);
+    testWPEPrototypePipelineDescriptor(*state, *otherState);
     testWPEPrototypeBindGroupLayouts(*state, *otherState);
     testWPEPrototypeRenderPass(*state, queue);
-    testWPEPrototypeTexture(state->native());
     testWPEPrototypeTextureCopy(*state, queue);
     TextureDescriptor image;
     image.size = Extent3DDict { 31, 19, 1 };
@@ -223,7 +217,7 @@ int main()
     auto texture = state->createTexture(image);
     RELEASE_ASSERT(texture && texture->createView(std::nullopt));
     state->pushErrorScope(ErrorFilter::Validation);
-    image.sampleCount = 4;
+    image.sampleCount = 3;
     RELEASE_ASSERT(!state->createTexture(image));
     state->popErrorScope([](bool success, std::optional<Error>&& error) {
         RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));

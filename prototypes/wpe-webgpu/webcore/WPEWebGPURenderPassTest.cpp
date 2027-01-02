@@ -30,9 +30,11 @@ RefPtr<RenderPipeline> trianglePipeline(WPEPrototypeDeviceState& state)
     )wgsl"_s;
     auto module = state.createShaderModule(shader);
     RELEASE_ASSERT(module);
-    RenderPipelineDescriptor descriptor { { }, { { *module, "vertex"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
-        FragmentState { { *module, "fill"_s, { } }, { ColorTargetState { TextureFormat::Rgba8unorm, std::nullopt } } } };
-    return state.createRenderPipeline(descriptor);
+    RenderPipelineDescriptor descriptor { { }, { { module->get(), "vertex"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
+        FragmentState { { module->get(), "fill"_s, { } }, { ColorTargetState { TextureFormat::Rgba8unorm, std::nullopt } } } };
+    auto pipeline = state.createRenderPipeline(descriptor);
+    RELEASE_ASSERT(pipeline);
+    return WTF::move(*pipeline);
 }
 
 RenderPassDescriptor passDescriptor(TextureView& view)
