@@ -10,7 +10,7 @@ From the repository root, unpack the official `wpewebkit-2.54.3.tar.xz` under `t
 P="$PWD/prototypes/wpe-webgpu"
 T="$PWD/target/halcyon-engine"
 S="$T/wpewebkit-2.54.3"
-cargo build --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"
+cargo build --release --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"
 patch -d "$S" -p1 < "$P/engine.patch"
 patch -d "$S" -p1 < "$P/gpu-sandbox.patch"
 patch -d "$S" -p1 < "$P/isolated-shared-memory.patch"
@@ -36,7 +36,7 @@ cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
   -DENABLE_BUBBLEWRAP_SANDBOX=ON -DENABLE_MINIBROWSER=ON \
-  -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/debug"
+  -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/release"
 cmake --build "$T/build" -j6 --target install
 python prototypes/wpe-webgpu/probe_adapter.py --canvas --device "$T"
 python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
