@@ -82,7 +82,8 @@ def page_changed(before, after):
 
 
 def check(args, command):
-    with Seat(command, args.out, scale=1) as seat:
+    env = {"LD_LIBRARY_PATH": str(ENGINE_PREFIX / "lib")}
+    with Seat(command, args.out, scale=1, env=env) as seat:
         seat.wait_for_window("browser")
         seat.navigate(args.url)
         time.sleep(args.load)
