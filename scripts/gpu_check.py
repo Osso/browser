@@ -1,8 +1,7 @@
 """GPU features and hardware video decode, in the private seat.
 
-Checks that WebGL and WebGL2 are available, that the default browser does
-not expose `navigator.gpu`, and that H.264, VP9 and AV1 clips
-play through VA-API decoders (`va*dec`, from the gst-plugin-va package).
+Checks that WebGL, WebGL2 and WebGPU are available in the installed
+Halcyon engine, and that H.264, VP9 and AV1 clips play through VA-API decoders (`va*dec`, from the gst-plugin-va package).
 Prints the web process CPU while a clip plays.
 
     python scripts/gpu_check.py /tmp/browser-gpu [binary]
@@ -17,6 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from halcyon import ENGINE_ENV
 from layout import ROOT
 from perf import browser_executable, find_app, sample_cpu
 from seat import Seat, serve_fixtures
@@ -67,7 +67,7 @@ args = parser.parse_args()
 out = args.out
 binary = browser_executable(parser, args.binary)
 make_clips(out / "clips")
-env = {"RUST_LOG": "browser=info,warn", "GST_DEBUG": "GST_ELEMENT_FACTORY:4", "GST_DEBUG_NO_COLOR": "1"}
+env = {**ENGINE_ENV, "RUST_LOG": "browser=info,warn", "GST_DEBUG": "GST_ELEMENT_FACTORY:4", "GST_DEBUG_NO_COLOR": "1"}
 checks = Checks()
 with (
     serve_fixtures() as fixtures,
@@ -80,7 +80,7 @@ with (
     text = seat.text(seat.screenshot("gpu")).upper()
     checks.check("WebGL is available", "WEBGL YES" in text, text)
     checks.check("WebGL2 is available", "WEBGL2 YES" in text, text)
-    checks.check("navigator.gpu is absent", "WEBGPU NO" in text, text)
+    checks.check("WebGPU is available", "WEBGPU YES" in text, text)
     browser_pid = find_app(seat, binary)
     for clip, decoder in DECODERS.items():
         log = out / "app.log"

@@ -699,9 +699,7 @@ suspend a connection, and its sockets would stay open.
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.
 
-The browser leaves WebGPU at the WebKit default. Arch's `wpewebkit` 2.54.3 reports `WebGPU` as unstable and disabled by default. The GPU check verifies that `navigator.gpu` is absent in this configuration; it does not test an enabled adapter.
-
-Commit `820d9eb` records a separate test with WebGPU enabled: `navigator.gpu` appeared, but `requestAdapter()` did not complete during the test. That commit reports that the package linked no WebGPU backend. The presence of the flag alone does not establish that a site can use WebGPU.
+The release loads the [Halcyon engine](../../../prototypes/wpe-webgpu/README.md), which enables WebGPU and draws through wgpu in the sandboxed GPU process. Arch's `wpewebkit` 2.54.3, which a binary loads without `LD_LIBRARY_PATH`, has WebGPU disabled and links no backend. The WebGPU checks therefore set the library path of the installed engine.
 
 Video plays through GStreamer. `gst-plugins-good` is required: without its `autoaudiosink`, the page process aborts when a page starts media, as a public Reddit post did on agent-server. Hardware decode needs `gst-plugin-va`: its `vah264dec`, `vavp9dec` and `vaav1dec` have rank primary+1 and win over software decoders. Without it, VP9 and AV1 fall back to software and High-profile H.264 does not play at all (`openh264dec` decodes only constrained baseline). GStreamer's Vulkan decoders have rank none and are never picked. VP9 720p30 costs the web process 4.4% of one core with VA, 12.6% in software.
 

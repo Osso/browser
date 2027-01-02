@@ -262,7 +262,7 @@ When a normal window restores this page as its active tab, the list must appear 
 - [x] Page text follows the GNOME font keys `font-antialiasing`, `font-hinting` and `font-rgba-order` read at startup, as GTK applications and Firefox do. With `rgba` antialiasing, WebKit draws subpixel (LCD) text in that order on opaque page tiles; otherwise grayscale. WPE alone defaults to grayscale (`wpe_display.rs`: key mapping test; a seat screenshot with `rgba`/`rgb` showed colored glyph edges, none before the change).
 - [x] Halcyon must not thicken text on transparent page layers. Use grayscale antialiasing for these layers when LCD rendering is enabled (`scripts/page_text_check.py`: transparent and opaque text differed by 0.1% in green-channel coverage, down from 43.7%).
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
-- [x] `navigator.gpu` is absent with the default settings in the tested WPE WebKit build (`gpu_check.py`). See [GPU features and video](../wiki/systems/engine.md#gpu-features-and-video) for the separate adapter test.
+- [ ] With the Halcyon engine, `navigator.gpu` gives a hardware adapter and device. A page can draw with depth, 4x MSAA, culling, blending, cube textures, compute passes, image uploads and render bundles on an opaque or premultiplied canvas (`webgpu_render_check.py --scene`). A rejected call reports the validation text of wgpu to the page. See the [capability matrix](../../prototypes/wpe-webgpu/README.md#capability-matrix) for missing features.
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py` checks playback and the corresponding decoder creation during each clip: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [x] A page stays responsive when a looping video moves into view while it starts (`video_loop_check.py`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
@@ -974,7 +974,9 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.
 - `scripts/osso_engine_check.py` — a tab in the Osso engine: menus, separate storage, click, history, tab switch, return to WebKit and a crash. `osso-engine` must be beside the Browser binary
 - `scripts/osso_windows_check.py` — windows, dialogs, clipboard and closing of pages in the Osso engine
-- `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
+- `scripts/gpu_check.py` — WebGL, WebGPU presence and VA video decode (9 checks)
+- `scripts/webgpu_render_check.py` — a WebGPU frame and a trusted click; `--scene` checks the features of ordinary three.js scenes
+- `scripts/webgpu_page_check.py` — CPU and memory of a WebGPU page, its reaction to a drag and its console errors
 - `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 
 ## Known gaps (current cycle)
@@ -994,13 +996,11 @@ Local audit evidence for `996f085..28fe703`: `target/runtime-node.log` records 1
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
-- [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] A rejected-certificate HTTPS load sometimes ends as WebKit's "Operation was cancelled" page instead of the browser TLS error page. Site information then shows "Connection information is unavailable" and no trust action; reloading shows the TLS error page. Observed in 1 of 6 `site_connection_check.py --trust-rotation-only` runs on 2026-12-08; WebKit did not emit `load-failed-with-tls-errors` for that load. Cause unconfirmed (suspected race with WebKit's navigation preconnect, which the GLib API cannot disable). The browser does not retry; the check fails when it occurs.
 - [ ] An Osso engine tab has no own favicon, stop, ad blocking, saved logins or Enpass. Page commands of `browser-cli` refuse it. Its hidden pages keep running. After a restart of Browser the tab opens in WebKit.
 
 ## Out of scope
 
-- WebGPU: needs a WebKit build with a WebGPU backend
 - Download management: no list, pause, resume or cancel for ordinary tabs. Quitting during a download leaves an incomplete `.wkdownload` file.
 - Displaying PDFs in the browser: they are saved instead.
 - Print preview.
