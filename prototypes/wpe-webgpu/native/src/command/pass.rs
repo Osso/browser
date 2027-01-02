@@ -190,7 +190,7 @@ pub unsafe extern "C" fn wpe_webgpu_render_pass_begin(
         let pass = unsafe { NativeRenderPass::begin(encoder, descriptor.as_ref()?) }?;
         Some(NativeRenderRecorder {
             identity: encoder.identity.clone(),
-            target: RecorderTarget::Pass(pass),
+            target: RecorderTarget::Pass(Box::new(pass)),
         })
     })
 }

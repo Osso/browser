@@ -82,7 +82,7 @@ pub struct NativeRenderRecorder {
 }
 
 pub(super) enum RecorderTarget {
-    Pass(NativeRenderPass),
+    Pass(Box<NativeRenderPass>),
     Bundle(BundleRecording),
     Ended,
 }

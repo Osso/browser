@@ -29,7 +29,7 @@ fn bounded_range(offset: u64, size: u64, limit: u64) -> Option<Range<u64>> {
 }
 
 fn aligned_range(offset: u64, size: u64, limit: u64, alignment: u64) -> Option<Range<u64>> {
-    if offset % alignment != 0 || size % wgpu::COPY_BUFFER_ALIGNMENT != 0 {
+    if !offset.is_multiple_of(alignment) || !size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT) {
         return None;
     }
     bounded_range(offset, size, limit)
