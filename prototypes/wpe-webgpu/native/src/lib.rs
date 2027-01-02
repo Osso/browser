@@ -355,10 +355,14 @@ fn default_limit_supports(name: &[u8], required: u64) -> bool {
             u64::from(limits.max_sampled_textures_per_shader_stage)
         }
         b"maxSamplersPerShaderStage" => u64::from(limits.max_samplers_per_shader_stage),
-        b"maxStorageBuffersPerShaderStage" => {
+        b"maxStorageBuffersPerShaderStage"
+        | b"maxStorageBuffersInVertexStage"
+        | b"maxStorageBuffersInFragmentStage" => {
             u64::from(limits.max_storage_buffers_per_shader_stage)
         }
-        b"maxStorageTexturesPerShaderStage" => {
+        b"maxStorageTexturesPerShaderStage"
+        | b"maxStorageTexturesInVertexStage"
+        | b"maxStorageTexturesInFragmentStage" => {
             u64::from(limits.max_storage_textures_per_shader_stage)
         }
         b"maxUniformBuffersPerShaderStage" => {
@@ -527,6 +531,10 @@ mod tests {
             "maxComputeWorkgroupSizeY",
             "maxComputeWorkgroupSizeZ",
             "maxComputeWorkgroupsPerDimension",
+            "maxStorageBuffersInVertexStage",
+            "maxStorageBuffersInFragmentStage",
+            "maxStorageTexturesInVertexStage",
+            "maxStorageTexturesInFragmentStage",
         ];
         for name in names {
             assert!(supports_default_limit(name.as_bytes(), 0), "{name}");
@@ -588,7 +596,6 @@ mod tests {
             b"maxBindGroups\0",
             b"maxBindGroups ",
             b"maxBindGroups\xff",
-            b"maxStorageBuffersInFragmentStage",
             b"maxPushConstantSize",
         ];
         for name in invalid {

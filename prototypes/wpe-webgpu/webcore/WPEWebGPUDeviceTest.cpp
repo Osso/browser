@@ -145,7 +145,9 @@ int main()
         { "maxVertexBuffers"_s, 8 }, { "maxBufferSize"_s, 268435456 }, { "maxVertexAttributes"_s, 16 }, { "maxVertexBufferArrayStride"_s, 2048 },
         { "maxInterStageShaderVariables"_s, 16 }, { "maxColorAttachments"_s, 8 }, { "maxColorAttachmentBytesPerSample"_s, 32 },
         { "maxComputeWorkgroupStorageSize"_s, 16384 }, { "maxComputeInvocationsPerWorkgroup"_s, 256 }, { "maxComputeWorkgroupSizeX"_s, 256 },
-        { "maxComputeWorkgroupSizeY"_s, 256 }, { "maxComputeWorkgroupSizeZ"_s, 64 }, { "maxComputeWorkgroupsPerDimension"_s, 65535 }
+        { "maxComputeWorkgroupSizeY"_s, 256 }, { "maxComputeWorkgroupSizeZ"_s, 64 }, { "maxComputeWorkgroupsPerDimension"_s, 65535 },
+        { "maxStorageBuffersInVertexStage"_s, 8 }, { "maxStorageBuffersInFragmentStage"_s, 8 },
+        { "maxStorageTexturesInVertexStage"_s, 4 }, { "maxStorageTexturesInFragmentStage"_s, 4 }
     };
 
     testWPEPrivateDevice(adapter.get(), descriptor);
