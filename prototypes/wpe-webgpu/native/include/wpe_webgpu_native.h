@@ -18,6 +18,21 @@ enum {
     WPE_WEBGPU_POWER_HIGH = 2
 };
 
+/* Every enum field of a descriptor is the ordinal of the WebCore::WebGPU enum
+ * value. WPE_WEBGPU_ABSENT stands for an omitted optional enum or count. */
+#define WPE_WEBGPU_ABSENT UINT32_MAX
+
+enum {
+    WPE_WEBGPU_ERROR_VALIDATION = 1,
+    WPE_WEBGPU_ERROR_OUT_OF_MEMORY = 2,
+    WPE_WEBGPU_ERROR_INTERNAL = 3
+};
+
+/* The reason why the last native call on this thread failed, as NUL-terminated
+ * UTF-8, valid until the next native call. NULL means that the call succeeded or
+ * that the device is lost. A non-NULL kind receives a WPE_WEBGPU_ERROR_* value. */
+const char *wpe_webgpu_last_error(uint32_t *kind);
+
 typedef struct wpe_webgpu_limits {
     uint32_t maxTextureDimension1D;
     uint32_t maxTextureDimension2D;

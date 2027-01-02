@@ -22,19 +22,14 @@ typedef struct wpe_webgpu_bind_group_entry {
     const wpe_webgpu_sampler* sampler;
 } wpe_webgpu_bind_group_entry;
 
-/* Exactly one resource per entry. For buffers, has_size=false binds the
- * remainder of the buffer starting at offset; otherwise size must be nonzero.
- * Non-buffer entries use offset=0 and has_size=false. Texture views require
- * TEXTURE_BINDING usage; one-way DMA-BUF render targets are not supported.
- * Zero count permits NULL entries. All inputs are borrowed for this call.
- * The returned group retains its native resources independently of the input
- * handles; destroying or mapping a backing resource can still invalidate use.
- * Returns NULL on failure. Optional descriptor_rejected is true only for
- * descriptor/validation failures, not loss, allocation or other native failures.
- * Serialize operations on related handles. */
+/* One resource per entry. For buffers, has_size=false binds the remainder of
+ * the buffer starting at offset. Zero count permits NULL entries. All inputs are
+ * borrowed for this call. The returned group retains its native resources;
+ * destroying or mapping a backing resource can still invalidate use.
+ * NULL on failure. Serialize operations on related handles. */
 wpe_webgpu_bind_group *wpe_webgpu_bind_group_create(const wpe_webgpu_device *device,
     const wpe_webgpu_bind_group_layout *layout, const wpe_webgpu_bind_group_entry *entries,
-    size_t count, bool *descriptor_rejected);
+    size_t count);
 
 /* Consumes the owning handle once. NULL is a no-op. */
 void wpe_webgpu_bind_group_release(wpe_webgpu_bind_group *);

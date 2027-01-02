@@ -1,13 +1,14 @@
 //! Private, one-way Linux presentation handoff. No foreign fd import API.
-use super::texture::{NativeTexture, color_format, with_error_scopes};
+use super::enums::{TEXTURE_FORMATS, decode, decode_optional};
+use super::guard::{ffi, ffi_handle, scoped};
+use super::texture::NativeTexture;
 use super::{NativeAdapter, NativeDevice};
 use ash::vk;
 use std::ffi::{CStr, c_int, c_uint, c_void};
 use std::fs::OpenOptions;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -360,12 +361,7 @@ fn create_texture(
     };
     let texture = import_texture(&device.device, &frame, &desc)?;
     submit_texture_commands(device, |encoder| clear_import(encoder, &texture))?;
-    Some(NativeTexture::from_texture(
-        device,
-        texture,
-        Some(frame),
-        view_format,
-    ))
+    Some(NativeTexture::from_texture(device, texture, Some(frame)))
 }
 
 // Imported images have no wgpu initialization tracking. Clear every target
@@ -391,7 +387,7 @@ fn submit_texture_commands(
     device: &NativeDevice,
     record: impl FnOnce(&mut wgpu::CommandEncoder),
 ) -> Option<wgpu::SubmissionIndex> {
-    with_error_scopes(&device.device, || {
+    scoped(&device.device, || {
         let mut encoder = device.device.create_command_encoder(&Default::default());
         record(&mut encoder);
         device.queue.submit([encoder.finish()])
@@ -521,21 +517,6 @@ fn report<T, E: std::fmt::Debug>(operation: &str, result: Result<T, E>) -> Optio
         .ok()
 }
 
-fn ffi<T>(default: T, operation: impl FnOnce() -> Option<T>) -> T {
-    match catch_unwind(AssertUnwindSafe(operation)) {
-        Ok(Some(result)) => result,
-        Ok(None) => {
-            eprintln!("WPE WebGPU dma-buf operation rejected");
-            default
-        }
-        Err(payload) => {
-            eprintln!("WPE WebGPU dma-buf native operation panicked");
-            std::mem::forget(payload);
-            default
-        }
-    }
-}
-
 /// # Safety
 /// Adapter must be live, render_fd must be a trusted borrowed DRM render fd.
 #[unsafe(no_mangle)]
@@ -543,10 +524,7 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create(
     adapter: *const NativeAdapter,
     render_fd: c_int,
 ) -> *mut NativeDevice {
-    ffi(ptr::null_mut(), || {
-        let device = open_present_device(unsafe { adapter.as_ref() }?, render_fd)?;
-        Some(Box::into_raw(Box::new(device)))
-    })
+    ffi_handle(|| open_present_device(unsafe { adapter.as_ref() }?, render_fd))
 }
 
 /// # Safety
@@ -555,10 +533,7 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create(
 pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create_for_adapter(
     adapter: *const NativeAdapter,
 ) -> *mut NativeDevice {
-    ffi(ptr::null_mut(), || {
-        let device = open_present_device_for_adapter(unsafe { adapter.as_ref() }?)?;
-        Some(Box::into_raw(Box::new(device)))
-    })
+    ffi_handle(|| open_present_device_for_adapter(unsafe { adapter.as_ref() }?))
 }
 
 /// # Safety
@@ -578,40 +553,17 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
     height: u32,
     usage: u32,
     format: u32,
-) -> *mut NativeTexture {
-    unsafe {
-        wpe_webgpu_dmabuf_texture_create_with_view_format(device, width, height, usage, format, 0)
-    }
-}
-
-/// # Safety
-/// Device must be live; calls on this private device are serialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create_with_view_format(
-    device: *const NativeDevice,
-    width: u32,
-    height: u32,
-    usage: u32,
-    format: u32,
     view_format: u32,
 ) -> *mut NativeTexture {
-    ffi(ptr::null_mut(), || {
-        let usage = wgpu::TextureUsages::from_bits(usage)?;
-        let format = color_format(format)?;
-        let view_format = if view_format == 0 {
-            None
-        } else {
-            Some(color_format(view_format)?)
-        };
-        let texture = create_texture(
+    ffi_handle(|| {
+        create_texture(
             unsafe { device.as_ref() }?,
             width,
             height,
-            usage,
-            format,
-            view_format,
-        )?;
-        Some(Box::into_raw(Box::new(texture)))
+            wgpu::TextureUsages::from_bits(usage)?,
+            decode(TEXTURE_FORMATS, format)?,
+            decode_optional(TEXTURE_FORMATS, view_format)?,
+        )
     })
 }
 
@@ -629,7 +581,7 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_is_live(
     texture
         .present_state()
         .is_some_and(|state| state.can_submit())
-        && texture.for_device(&device.identity, RENDER_ONLY).is_some()
+        && texture.for_device(&device.identity).is_some()
 }
 
 /// # Safety
@@ -656,25 +608,32 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_export_after_render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buffer::*;
+    use crate::command::pass::wpe_webgpu_render_pass_end;
+    use crate::command::render::{wpe_webgpu_render_draw, wpe_webgpu_render_set_pipeline};
     use crate::command::*;
-    use crate::shader::wpe_webgpu_shader_module_create;
+    use crate::enums::ABSENT;
+    use crate::test_support::{
+        self, DEFAULT_VIEW, attachment, begin_pass, encoder, finish, format, owned,
+        pipeline_descriptor, read_texels, shader, stage, submit, target, texture_2d, view,
+    };
     use crate::texture::*;
     use crate::{POWER_HIGH, wpe_webgpu_adapter_create, wpe_webgpu_device_create};
     use std::fs::File;
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::ptr;
 
     const WIDTH: u32 = 96;
     const HEIGHT: u32 = 64;
-    const RGBA8_UNORM: u32 = 1;
-    const BGRA8_UNORM: u32 = 2;
+    const RGBA8_UNORM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+    const BGRA8_UNORM: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
     const RGBA: [u8; 4] = [33, 101, 195, 135];
     const BGRA: [u8; 4] = [195, 101, 33, 135];
     // sRGB encoding of the draw shader's linear RGB, with unchanged alpha.
     const SRGB_RGBA: [u8; 4] = [101, 169, 227, 135];
     const SRGB_BGRA: [u8; 4] = [227, 169, 101, 135];
+    const RED: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
     const EMPTY: FrameMetadata = FrameMetadata {
         fd: -1,
         format: 0,
@@ -720,16 +679,27 @@ mod tests {
         device
     }
 
+    fn target_handle(
+        device: *const NativeDevice,
+        size: [u32; 2],
+        usage: u32,
+        [base, view]: [u32; 2],
+    ) -> *mut NativeTexture {
+        unsafe { wpe_webgpu_dmabuf_texture_create(device, size[0], size[1], usage, base, view) }
+    }
+
     fn shareable_texture(
         device: &NativeDevice,
         usage: wgpu::TextureUsages,
-        format: u32,
+        base: wgpu::TextureFormat,
     ) -> Box<NativeTexture> {
-        let texture = unsafe {
-            wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT, usage.bits(), format)
-        };
-        assert!(!texture.is_null());
-        unsafe { Box::from_raw(texture) }
+        let formats = [format(base), ABSENT];
+        owned(target_handle(
+            device,
+            [WIDTH, HEIGHT],
+            usage.bits(),
+            formats,
+        ))
     }
 
     fn encode_clear(
@@ -737,24 +707,11 @@ mod tests {
         view: &NativeTextureView,
         color: [u8; 4],
     ) -> Box<NativeCommandBuffer> {
-        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
-        assert!(!encoder.is_null());
-        let mut encoder = unsafe { Box::from_raw(encoder) };
-        let [r, g, b, a] = color.map(|channel| f64::from(channel) / 255.0);
-        assert!(unsafe { wpe_webgpu_command_encoder_clear_color(&mut *encoder, view, r, g, b, a) });
-        let buffer = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
-        assert!(!buffer.is_null());
-        unsafe { Box::from_raw(buffer) }
-    }
-
-    fn create_view(texture: &NativeTexture) -> Box<NativeTextureView> {
-        let view = unsafe { wpe_webgpu_texture_create_view(texture) };
-        assert!(!view.is_null());
-        unsafe { Box::from_raw(view) }
-    }
-
-    fn submit(device: &NativeDevice, buffer: &mut NativeCommandBuffer) -> bool {
-        unsafe { wpe_webgpu_queue_submit(device, &mut (buffer as *mut _), 1) }
+        let color = color.map(|channel| f64::from(channel) / 255.0);
+        let mut encoder = encoder(device);
+        let mut pass = begin_pass(&mut encoder, &attachment(view, Some(color)), ptr::null());
+        assert!(unsafe { wpe_webgpu_render_pass_end(&mut *pass) });
+        finish(&mut encoder)
     }
 
     fn verify_external_consumer(metadata: &FrameMetadata, fd: &OwnedFd, expected: [u8; 4]) {
@@ -840,10 +797,10 @@ mod tests {
         drop(adapter);
 
         let mut texture = shareable_texture(&device, RENDER_AND_COPY, RGBA8_UNORM);
-        let view = create_view(&texture);
+        let color_view = view(&texture);
         assert!(submit(
             &device,
-            &mut encode_draw(&device, &view, RGBA8_UNORM)
+            &mut encode_draw(&device, &color_view, RGBA8_UNORM)
         ));
         let pixels = copy_texel(&device, &texture);
         assert_eq!(pixels, RGBA);
@@ -906,6 +863,7 @@ mod tests {
     fn rejects_invalid_node_device_and_target() {
         let adapter = adapter();
         let file = File::open("/dev/null").unwrap();
+        let rgba = [format(RGBA8_UNORM), ABSENT];
         unsafe {
             assert!(wpe_webgpu_dmabuf_device_create(&*adapter, -1).is_null());
             assert!(wpe_webgpu_dmabuf_device_create(&*adapter, file.as_raw_fd()).is_null());
@@ -913,54 +871,17 @@ mod tests {
             assert!(!ordinary.is_null());
             let ordinary = Box::from_raw(ordinary);
             assert!(!wpe_webgpu_dmabuf_device_is_live(&*ordinary));
-            assert!(
-                wpe_webgpu_dmabuf_texture_create(
-                    &*ordinary,
-                    WIDTH,
-                    HEIGHT,
-                    RENDER_ONLY.bits(),
-                    RGBA8_UNORM
-                )
-                .is_null()
-            );
-            assert!(
-                wpe_webgpu_dmabuf_texture_create(
-                    ptr::null(),
-                    WIDTH,
-                    HEIGHT,
-                    RENDER_ONLY.bits(),
-                    RGBA8_UNORM
-                )
-                .is_null()
-            );
+            let (size, usage) = ([WIDTH, HEIGHT], RENDER_ONLY.bits());
+            assert!(target_handle(&*ordinary, size, usage, rgba).is_null());
+            assert!(target_handle(ptr::null(), size, usage, rgba).is_null());
         }
         let mut device = present_device(&adapter);
         assert!(unsafe { wpe_webgpu_dmabuf_device_is_live(&*device) });
-        assert!(
-            unsafe {
-                wpe_webgpu_dmabuf_texture_create(
-                    &*device,
-                    0,
-                    HEIGHT,
-                    RENDER_ONLY.bits(),
-                    RGBA8_UNORM,
-                )
-            }
-            .is_null()
-        );
         let too_large = device.device.limits().max_texture_dimension_2d + 1;
-        assert!(
-            unsafe {
-                wpe_webgpu_dmabuf_texture_create(
-                    &*device,
-                    WIDTH,
-                    too_large,
-                    RENDER_ONLY.bits(),
-                    RGBA8_UNORM,
-                )
-            }
-            .is_null()
-        );
+        for size in [[0, HEIGHT], [WIDTH, too_large]] {
+            assert!(target_handle(&*device, size, RENDER_ONLY.bits(), rgba).is_null());
+        }
+        let size = [WIDTH, HEIGHT];
         for usage in [
             0,
             wgpu::TextureUsages::COPY_SRC.bits(),
@@ -968,27 +889,11 @@ mod tests {
             (RENDER_AND_COPY | wgpu::TextureUsages::TEXTURE_BINDING).bits(),
             RENDER_ONLY.bits() | (1 << 31),
         ] {
-            assert!(
-                unsafe {
-                    wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, HEIGHT, usage, BGRA8_UNORM)
-                }
-                .is_null()
-            );
+            assert!(target_handle(&*device, size, usage, rgba).is_null());
         }
-        for format in [0, 3, u32::MAX] {
+        for base in [0, format(wgpu::TextureFormat::Rgba16Float), u32::MAX] {
             for usage in [RENDER_ONLY, RENDER_AND_COPY] {
-                assert!(
-                    unsafe {
-                        wpe_webgpu_dmabuf_texture_create(
-                            &*device,
-                            WIDTH,
-                            HEIGHT,
-                            usage.bits(),
-                            format,
-                        )
-                    }
-                    .is_null()
-                );
+                assert!(target_handle(&*device, size, usage.bits(), [base, ABSENT]).is_null());
             }
         }
         unsafe { crate::wpe_webgpu_device_mark_destroyed(&mut *device) };
@@ -1001,23 +906,14 @@ mod tests {
         verify_render_target_export(BGRA8_UNORM, ARGB8888);
     }
 
-    fn verify_render_target_export(format: u32, fourcc: u32) {
+    fn verify_render_target_export(format: wgpu::TextureFormat, fourcc: u32) {
         let adapter = adapter();
         let device = present_device(&adapter);
         let mut texture = shareable_texture(&device, RENDER_ONLY, format);
         assert!(unsafe { wpe_webgpu_dmabuf_texture_is_live(&*device, &*texture) });
-        let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        assert!(texture.for_device(&device.identity, render).is_some());
-        for usage in [
-            wgpu::TextureUsages::COPY_SRC,
-            wgpu::TextureUsages::COPY_DST,
-            wgpu::TextureUsages::TEXTURE_BINDING,
-        ] {
-            assert!(texture.for_device(&device.identity, usage).is_none());
-        }
-        let view = create_view(&texture);
-        let mut submitted = encode_clear(&device, &view, RGBA);
-        let mut pending = encode_clear(&device, &view, RGBA);
+        let color_view = view(&texture);
+        let mut submitted = encode_clear(&device, &color_view, RGBA);
+        let mut pending = encode_clear(&device, &color_view, RGBA);
         let mut output = EMPTY;
         // A recorded but unsubmitted color command does not establish layout.
         assert!(!unsafe {
@@ -1036,9 +932,7 @@ mod tests {
         assert!(output.stride >= WIDTH * 4);
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
         assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
-        assert!(view.attachment(&device.identity).is_none());
-        assert!(texture.for_device(&device.identity, render).is_none());
-        assert!(unsafe { wpe_webgpu_texture_create_view(&*texture) }.is_null());
+        assert!(unsafe { wpe_webgpu_texture_create_view(&*texture, &DEFAULT_VIEW) }.is_null());
         assert!(!submit(&device, &mut pending));
         let mut again = EMPTY;
         assert!(!unsafe {
@@ -1048,7 +942,7 @@ mod tests {
         // Exported fd has its own lifetime; no producer resource is required.
         drop(pending);
         drop(submitted);
-        drop(view);
+        drop(color_view);
         drop(texture);
         drop(device);
         drop(adapter);
@@ -1058,120 +952,38 @@ mod tests {
     fn encode_draw(
         device: &NativeDevice,
         view: &NativeTextureView,
-        format: u32,
+        format: wgpu::TextureFormat,
     ) -> Box<NativeCommandBuffer> {
-        try_encode_draw(device, view, format).expect("draw rejected")
-    }
-
-    fn try_encode_draw(
-        device: &NativeDevice,
-        view: &NativeTextureView,
-        format: u32,
-    ) -> Option<Box<NativeCommandBuffer>> {
-        const SHADER: &[u8] = br#"
+        const SHADER: &str = "
             @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
                 let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
                 return vec4f(p[i], 0.0, 1.0);
             }
             @fragment fn fs() -> @location(0) vec4f {
                 return vec4f(33.0, 101.0, 195.0, 135.0) / 255.0;
-            }"#;
-        let shader =
-            unsafe { wpe_webgpu_shader_module_create(device, SHADER.as_ptr(), SHADER.len()) };
-        assert!(!shader.is_null());
-        let shader = unsafe { Box::from_raw(shader) };
-        let pipeline = unsafe {
-            wpe_webgpu_render_pipeline_create(
-                device,
-                &*shader,
-                b"vs".as_ptr(),
-                2,
-                &*shader,
-                b"fs".as_ptr(),
-                2,
-                format,
-                std::ptr::null(),
-            )
-        };
-        assert!(!pipeline.is_null());
-        let pipeline = unsafe { Box::from_raw(pipeline) };
-        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
-        assert!(!encoder.is_null());
-        let mut encoder = unsafe { Box::from_raw(encoder) };
-        let accepted = unsafe {
-            wpe_webgpu_command_encoder_draw(
-                &mut *encoder,
-                &*pipeline,
-                view,
-                0,
-                3,
-                1.0,
-                0.0,
-                0.0,
-                1.0,
-            )
-        };
-        if !accepted {
-            return None;
+            }";
+        let module = shader(device, SHADER);
+        let fragment = stage(&module);
+        let targets = [target(format)];
+        let descriptor = pipeline_descriptor(&module, &fragment, &targets);
+        let pipeline = test_support::pipeline(device, &descriptor);
+        let mut encoder = encoder(device);
+        let mut pass = begin_pass(&mut encoder, &attachment(view, Some(RED)), ptr::null());
+        unsafe {
+            assert!(wpe_webgpu_render_set_pipeline(&mut *pass, &*pipeline));
+            assert!(wpe_webgpu_render_draw(&mut *pass, 3, 1, 0, 0));
+            assert!(wpe_webgpu_render_pass_end(&mut *pass));
         }
-        let command = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
-        assert!(!command.is_null());
-        Some(unsafe { Box::from_raw(command) })
+        finish(&mut encoder)
     }
 
     fn copy_texel(device: &NativeDevice, texture: &NativeTexture) -> [u8; 4] {
-        let usage = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ;
-        let buffer = unsafe { wpe_webgpu_buffer_create(device, 4, usage.bits(), false) };
-        assert!(!buffer.is_null());
-        let mut buffer = unsafe { Box::from_raw(buffer) };
-        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
-        assert!(!encoder.is_null());
-        let mut encoder = unsafe { Box::from_raw(encoder) };
-        assert!(unsafe {
-            wpe_webgpu_command_encoder_copy_texture_to_buffer(
-                &mut *encoder,
-                texture,
-                &*buffer,
-                WIDTH / 2,
-                HEIGHT / 2,
-                1,
-                1,
-                0,
-                0,
-            )
-        });
-        let command = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
-        assert!(!command.is_null());
-        let mut command = unsafe { Box::from_raw(command) };
-        assert!(submit(device, &mut command));
-        let mut bytes = [0; 4];
-        unsafe {
-            assert!(wpe_webgpu_buffer_map(&mut *buffer, 1, 0, 4));
-            assert!(wpe_webgpu_buffer_read_mapped(
-                &mut *buffer,
-                0,
-                bytes.as_mut_ptr(),
-                bytes.len()
-            ));
-            wpe_webgpu_buffer_unmap(&mut *buffer);
-        }
-        bytes
+        read_texels(device, texture, [WIDTH / 2, HEIGHT / 2], [1, 1])[0]
     }
 
     fn ordinary_texture(device: &NativeDevice) -> Box<NativeTexture> {
-        let descriptor = NativeTextureDescriptor {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: 2,
-            format: RGBA8_UNORM,
-            usage: RENDER_AND_COPY.bits(),
-        };
-        let texture = unsafe { wpe_webgpu_texture_create(device, &descriptor) };
-        assert!(!texture.is_null());
-        unsafe { Box::from_raw(texture) }
+        let descriptor = texture_2d(WIDTH, HEIGHT, RGBA8_UNORM, RENDER_AND_COPY);
+        test_support::texture(device, &descriptor)
     }
 
     #[test]
@@ -1180,12 +992,16 @@ mod tests {
         verify_copyable_target_export(BGRA8_UNORM, ARGB8888, BGRA);
     }
 
-    fn verify_copyable_target_export(format: u32, fourcc: u32, expected_bytes: [u8; 4]) {
+    fn verify_copyable_target_export(
+        format: wgpu::TextureFormat,
+        fourcc: u32,
+        expected_bytes: [u8; 4],
+    ) {
         let device = present_device(&adapter());
         let mut texture = shareable_texture(&device, RENDER_AND_COPY, format);
         assert!(unsafe { wpe_webgpu_dmabuf_texture_is_live(&*device, &*texture) });
         let mut ordinary = ordinary_texture(&device);
-        let ordinary_view = create_view(&ordinary);
+        let ordinary_view = view(&ordinary);
         const CONTROL: [u8; 4] = [211, 180, 103, 255];
         assert!(submit(
             &device,
@@ -1198,8 +1014,11 @@ mod tests {
         });
         assert_eq!(output, EMPTY);
 
-        let view = create_view(&texture);
-        assert!(submit(&device, &mut encode_draw(&device, &view, format)));
+        let color_view = view(&texture);
+        assert!(submit(
+            &device,
+            &mut encode_draw(&device, &color_view, format)
+        ));
         let copied = copy_texel(&device, &texture);
         println!("drawn texel: {copied:?}");
         assert_eq!(copied, expected_bytes);
@@ -1208,12 +1027,6 @@ mod tests {
         });
         let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
         assert_eq!((output.format, output.modifier), (fourcc, LINEAR));
-        assert!(
-            texture
-                .for_device(&device.identity, wgpu::TextureUsages::COPY_SRC)
-                .is_none()
-        );
-        assert!(view.attachment(&device.identity).is_none());
         verify_external_consumer(&output, &fd, RGBA);
 
         assert_eq!(copy_texel(&device, &ordinary), CONTROL);
@@ -1229,77 +1042,40 @@ mod tests {
         assert_eq!(copy_texel(&device, &ordinary), CONTROL);
     }
 
+    fn view_as(texture: &NativeTexture, view: wgpu::TextureFormat) -> *mut NativeTextureView {
+        let descriptor = NativeTextureViewDescriptor {
+            format: format(view),
+            ..DEFAULT_VIEW
+        };
+        unsafe { wpe_webgpu_texture_create_view(texture, &descriptor) }
+    }
+
     #[test]
     fn explicit_srgb_views_render_nonlinear_bytes_and_export_linear_storage() {
         let device = present_device(&adapter());
-        verify_srgb_view_export(
-            &device,
-            RGBA8_UNORM,
-            FORMAT_RGBA8_UNORM_SRGB,
-            ABGR8888,
-            RGBA,
-            SRGB_RGBA,
-        );
-        verify_srgb_view_export(
-            &device,
-            BGRA8_UNORM,
-            FORMAT_BGRA8_UNORM_SRGB,
-            ARGB8888,
-            BGRA,
-            SRGB_BGRA,
-        );
+        verify_srgb_view_export(&device, RGBA8_UNORM, ABGR8888, RGBA, SRGB_RGBA);
+        verify_srgb_view_export(&device, BGRA8_UNORM, ARGB8888, BGRA, SRGB_BGRA);
     }
 
     fn verify_srgb_view_export(
         device: &NativeDevice,
-        base: u32,
-        srgb: u32,
+        base: wgpu::TextureFormat,
         fourcc: u32,
         linear_bytes: [u8; 4],
         nonlinear_bytes: [u8; 4],
     ) {
-        let texture = unsafe {
-            wpe_webgpu_dmabuf_texture_create_with_view_format(
-                device,
-                WIDTH,
-                HEIGHT,
-                RENDER_AND_COPY.bits(),
-                base,
-                srgb,
-            )
-        };
-        assert!(!texture.is_null());
-        let mut texture = unsafe { Box::from_raw(texture) };
-        let default = create_view(&texture);
-        let explicit = unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, base) };
-        assert!(!explicit.is_null());
-        let explicit = unsafe { Box::from_raw(explicit) };
-        let alternate = unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, srgb) };
-        assert!(!alternate.is_null());
-        let alternate = unsafe { Box::from_raw(alternate) };
-        for view in [&default, &explicit] {
-            assert!(try_encode_draw(device, view, srgb).is_none());
-            assert!(submit(device, &mut encode_draw(device, view, base)));
+        let srgb = base.add_srgb_suffix();
+        let formats = [format(base), format(srgb)];
+        let usage = RENDER_AND_COPY.bits();
+        let mut texture = owned(target_handle(device, [WIDTH, HEIGHT], usage, formats));
+        for linear in [view(&texture), owned(view_as(&texture, base))] {
+            assert!(submit(device, &mut encode_draw(device, &linear, base)));
             assert_eq!(copy_texel(device, &texture), linear_bytes);
         }
-        assert!(try_encode_draw(device, &alternate, base).is_none());
-        for format in [0, FORMAT_RGBA16_FLOAT, u32::MAX] {
-            assert!(
-                unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, format) }.is_null()
-            );
-        }
-        let unrelated = if base == RGBA8_UNORM {
-            FORMAT_BGRA8_UNORM_SRGB
-        } else {
-            FORMAT_RGBA8_UNORM_SRGB
-        };
-        assert!(
-            unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, unrelated) }.is_null()
-        );
+        assert!(view_as(&texture, wgpu::TextureFormat::Rgba16Float).is_null());
+        let alternate = owned(view_as(&texture, srgb));
         assert!(submit(device, &mut encode_draw(device, &alternate, srgb)));
-        let copied = copy_texel(device, &texture);
-        println!("sRGB draw texel: {copied:?}");
-        assert_eq!(copied, nonlinear_bytes);
+        assert_eq!(copy_texel(device, &texture), nonlinear_bytes);
         let mut output = EMPTY;
         assert!(unsafe {
             wpe_webgpu_dmabuf_texture_export_after_render(device, &mut *texture, &mut output)
@@ -1307,10 +1083,7 @@ mod tests {
         let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
         assert_eq!((output.format, output.modifier), (fourcc, LINEAR));
         assert_eq!((output.width, output.height), (WIDTH, HEIGHT));
-        assert!(unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, srgb) }.is_null());
         drop(alternate);
-        drop(explicit);
-        drop(default);
         drop(texture);
         verify_external_consumer(&output, &fd, SRGB_RGBA);
     }
@@ -1318,64 +1091,15 @@ mod tests {
     #[test]
     fn rejects_undeclared_and_incompatible_view_formats() {
         let device = present_device(&adapter());
-        for (base, srgb, unrelated) in [
-            (
-                RGBA8_UNORM,
-                FORMAT_RGBA8_UNORM_SRGB,
-                FORMAT_BGRA8_UNORM_SRGB,
-            ),
-            (
-                BGRA8_UNORM,
-                FORMAT_BGRA8_UNORM_SRGB,
-                FORMAT_RGBA8_UNORM_SRGB,
-            ),
-        ] {
+        for (base, unrelated) in [(RGBA8_UNORM, BGRA8_UNORM), (BGRA8_UNORM, RGBA8_UNORM)] {
             let texture = shareable_texture(&device, RENDER_ONLY, base);
-            assert!(
-                unsafe { wpe_webgpu_texture_create_view_with_format(&*texture, srgb) }.is_null()
-            );
-            for invalid in [base, unrelated, FORMAT_RGBA16_FLOAT, u32::MAX] {
-                assert!(
-                    unsafe {
-                        wpe_webgpu_dmabuf_texture_create_with_view_format(
-                            &*device,
-                            WIDTH,
-                            HEIGHT,
-                            RENDER_ONLY.bits(),
-                            base,
-                            invalid,
-                        )
-                    }
-                    .is_null()
-                );
+            assert!(view_as(&texture, base.add_srgb_suffix()).is_null());
+            for invalid in [base, unrelated, unrelated.add_srgb_suffix()] {
+                let formats = [format(base), format(invalid)];
+                let usage = RENDER_ONLY.bits();
+                assert!(target_handle(&*device, [WIDTH, HEIGHT], usage, formats).is_null());
             }
         }
-        for base in [
-            FORMAT_RGBA8_UNORM_SRGB,
-            FORMAT_BGRA8_UNORM_SRGB,
-            FORMAT_RGBA16_FLOAT,
-        ] {
-            assert!(
-                unsafe {
-                    wpe_webgpu_dmabuf_texture_create_with_view_format(
-                        &*device,
-                        WIDTH,
-                        HEIGHT,
-                        RENDER_ONLY.bits(),
-                        base,
-                        0,
-                    )
-                }
-                .is_null()
-            );
-        }
-        let ordinary = ordinary_texture(&device);
-        assert!(
-            unsafe {
-                wpe_webgpu_texture_create_view_with_format(&*ordinary, FORMAT_RGBA8_UNORM_SRGB)
-            }
-            .is_null()
-        );
     }
 
     #[test]
@@ -1384,9 +1108,9 @@ mod tests {
         let adapter = adapter();
         let device = present_device(&adapter);
         let mut target = shareable_texture(&device, RENDER_ONLY, BGRA8_UNORM);
-        let target_view = create_view(&target);
+        let target_view = view(&target);
         let mut control = shareable_texture(&device, RENDER_ONLY, RGBA8_UNORM);
-        let control_view = create_view(&control);
+        let control_view = view(&control);
         assert!(submit(
             &device,
             &mut encode_clear(&device, &target_view, RGBA)

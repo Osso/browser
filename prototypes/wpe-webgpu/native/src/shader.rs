@@ -1,6 +1,5 @@
+use super::guard::{create, ffi_handle, poll_live_device, reject, release, span};
 use super::{DeviceIdentity, NativeDevice};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr;
 
 const MESSAGE_ERROR: u32 = 1;
 const MESSAGE_WARNING: u32 = 2;
@@ -86,43 +85,16 @@ impl ShaderMessage {
     }
 }
 
-fn compile_wgsl(device: &wgpu::Device, source: &str) -> Option<wgpu::ShaderModule> {
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let allocation = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: None,
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let mut succeeded = true;
-    for error in [validation.pop(), allocation.pop(), internal.pop()] {
-        if let Some(error) = pollster::block_on(error) {
-            eprintln!("WPE WebGPU shader: {error}");
-            succeeded = false;
-        }
-    }
-    succeeded.then_some(module)
-}
-
-// Device loss bypasses wgpu error scopes and compilation diagnostics.
-// Poll the device to deliver pending loss notifications to the shared identity.
-fn poll_live_device(device: &NativeDevice) -> bool {
-    if !device.identity.is_live() {
-        return false;
-    }
-    if let Err(error) = device.device.poll(wgpu::PollType::Poll) {
-        eprintln!("WPE WebGPU shader: device poll failed: {error}");
-        return false;
-    }
-    device.identity.is_live()
-}
-
 impl NativeShaderModule {
     fn create(device: &NativeDevice, source: &str) -> Option<Self> {
-        if !poll_live_device(device) {
-            return None;
-        }
-        let module = compile_wgsl(&device.device, source)?;
+        let module = create(device, || {
+            device
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: None,
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                })
+        })?;
         let compilation = pollster::block_on(module.get_compilation_info());
         if compilation
             .messages
@@ -144,23 +116,12 @@ impl NativeShaderModule {
         if !poll_live_device(device) {
             return None;
         }
-        shader.for_device(&device.identity)?;
         Some(shader)
     }
 
     pub(crate) fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::ShaderModule> {
-        self.identity
-            .same_live_device(identity)
-            .then_some(&self.module)
+        self.identity.owned(identity, &self.module)
     }
-}
-
-unsafe fn source_utf8<'a>(source: *const u8, length: usize) -> Option<&'a str> {
-    if source.is_null() || length > isize::MAX as usize {
-        return None;
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(source, length) };
-    std::str::from_utf8(bytes).ok()
 }
 
 /// # Safety
@@ -171,20 +132,13 @@ pub unsafe extern "C" fn wpe_webgpu_shader_module_create(
     source: *const u8,
     length: usize,
 ) -> *mut NativeShaderModule {
-    let operation = || {
+    ffi_handle(|| {
         let device = unsafe { device.as_ref() }?;
-        let source = unsafe { source_utf8(source, length) }?;
-        let shader = NativeShaderModule::create(device, source)?;
-        Some(Box::into_raw(Box::new(shader)))
-    };
-    match catch_unwind(AssertUnwindSafe(operation)) {
-        Ok(result) => result.unwrap_or(ptr::null_mut()),
-        Err(payload) => {
-            eprintln!("WPE WebGPU shader: native creation panicked");
-            std::mem::forget(payload);
-            ptr::null_mut()
+        match std::str::from_utf8(unsafe { span(source, length) }?) {
+            Ok(source) => NativeShaderModule::create(device, source),
+            Err(_) => reject("The shader source is not valid UTF-8."),
         }
-    }
+    })
 }
 
 /// # Safety
@@ -222,14 +176,7 @@ pub unsafe extern "C" fn wpe_webgpu_shader_module_message(
 /// A non-null shader must be a live owning handle, never released or used concurrently.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_shader_module_release(shader: *mut NativeShaderModule) {
-    if shader.is_null() {
-        return;
-    }
-    let destroy = AssertUnwindSafe(|| drop(unsafe { Box::from_raw(shader) }));
-    if let Err(payload) = catch_unwind(destroy) {
-        eprintln!("WPE WebGPU shader: native release panicked");
-        std::mem::forget(payload);
-    }
+    unsafe { release(shader) };
 }
 
 #[cfg(test)]
@@ -237,6 +184,7 @@ mod tests {
     use super::*;
     use crate::{POWER_HIGH, discover_hardware_adapter, wpe_webgpu_device_mark_destroyed};
     use std::mem::MaybeUninit;
+    use std::ptr;
 
     const VALID_WGSL: &str = "@compute @workgroup_size(1) fn main() {}";
     const INVALID_SYNTAX: &str = "@compute @workgroup_size(1) fn main( {}";
@@ -250,14 +198,14 @@ mod tests {
         device
     }
 
-    fn create(device: &NativeDevice, source: &str) -> *mut NativeShaderModule {
+    fn compile(device: &NativeDevice, source: &str) -> *mut NativeShaderModule {
         unsafe { wpe_webgpu_shader_module_create(device, source.as_ptr(), source.len()) }
     }
 
     #[test]
     fn accepts_valid_module_and_reports_real_diagnostics() {
         let device = hardware_device();
-        let shader = create(&device, VALID_WGSL);
+        let shader = compile(&device, VALID_WGSL);
         assert!(!shader.is_null());
         let native = unsafe { &*shader }.for_device(&device.identity).unwrap();
         let compilation = pollster::block_on(native.get_compilation_info());
@@ -295,8 +243,8 @@ mod tests {
     #[test]
     fn rejects_invalid_wgsl_and_accepts_valid_wgsl_after_errors() {
         let device = hardware_device();
-        assert!(create(&device, INVALID_SYNTAX).is_null());
-        assert!(create(&device, INVALID_TYPE).is_null());
+        assert!(compile(&device, INVALID_SYNTAX).is_null());
+        assert!(compile(&device, INVALID_TYPE).is_null());
         let invalid_utf8 = [0xff];
         assert!(
             unsafe {
@@ -304,7 +252,7 @@ mod tests {
             }
             .is_null()
         );
-        let shader = create(&device, VALID_WGSL);
+        let shader = compile(&device, VALID_WGSL);
         assert!(!shader.is_null());
         unsafe { wpe_webgpu_shader_module_release(shader) };
     }
@@ -313,14 +261,14 @@ mod tests {
     fn requires_live_owning_device() {
         let mut device = hardware_device();
         let other = hardware_device();
-        let shader = create(&device, VALID_WGSL);
+        let shader = compile(&device, VALID_WGSL);
         assert!(!shader.is_null());
         let module = unsafe { &*shader };
         assert!(module.for_device(&device.identity).is_some());
         assert!(module.for_device(&other.identity).is_none());
         unsafe { wpe_webgpu_device_mark_destroyed(&mut device) };
         assert!(module.for_device(&device.identity).is_none());
-        assert!(create(&device, VALID_WGSL).is_null());
+        assert!(compile(&device, VALID_WGSL).is_null());
         unsafe { wpe_webgpu_shader_module_release(shader) };
     }
 
@@ -328,7 +276,7 @@ mod tests {
     fn rejects_backend_destroyed_device() {
         let device = hardware_device();
         device.device.destroy();
-        assert!(create(&device, VALID_WGSL).is_null());
+        assert!(compile(&device, VALID_WGSL).is_null());
     }
 
     #[test]

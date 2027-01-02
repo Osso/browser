@@ -1,7 +1,7 @@
 #ifndef WPE_WEBGPU_PIPELINE_H
 #define WPE_WEBGPU_PIPELINE_H
 
-#include "wpe_webgpu_command.h"
+#include "wpe_webgpu_native.h"
 #include "wpe_webgpu_shader.h"
 
 #ifdef __cplusplus
@@ -9,77 +9,141 @@ extern "C" {
 #endif
 
 typedef struct wpe_webgpu_render_pipeline wpe_webgpu_render_pipeline;
+typedef struct wpe_webgpu_compute_pipeline wpe_webgpu_compute_pipeline;
 typedef struct wpe_webgpu_bind_group_layout wpe_webgpu_bind_group_layout;
 typedef struct wpe_webgpu_pipeline_layout wpe_webgpu_pipeline_layout;
 
-/* The prototype accepts triangle lists with no vertex buffers,
- * one RGBA8/BGRA8 (linear or sRGB) or RGBA16_FLOAT color target,
- * no blending, depth or multisampling.
- * A NULL layout requests native automatic layout; a non-NULL layout is explicit.
- * An entry point is a nonempty UTF-8 byte span or NULL/0 for automatic selection.
- * Shader and layout handles may be released after successful creation. */
-wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_device *,
-    const wpe_webgpu_shader_module *vertex, const uint8_t *vertex_entry, size_t vertex_len,
-    const wpe_webgpu_shader_module *fragment, const uint8_t *fragment_entry, size_t fragment_len,
-    uint32_t format, const wpe_webgpu_pipeline_layout *layout);
+/* UTF-8. NULL data means that the text is absent. */
+typedef struct wpe_webgpu_text {
+    const uint8_t *data;
+    size_t length;
+} wpe_webgpu_text;
 
-/* Create an explicit pipeline layout from ordered bind group layouts.
- * Zero count permits NULL groups and creates an empty explicit layout.
- * Invalid counts, NULL elements, foreign or lost devices return NULL. */
-wpe_webgpu_pipeline_layout *wpe_webgpu_pipeline_layout_create(const wpe_webgpu_device *,
-    const wpe_webgpu_bind_group_layout * const *groups, size_t count);
-void wpe_webgpu_pipeline_layout_release(wpe_webgpu_pipeline_layout *);
+typedef struct wpe_webgpu_constant {
+    wpe_webgpu_text name;
+    double value;
+} wpe_webgpu_constant;
+
+/* Without an entry point, the module must have exactly one for the stage. */
+typedef struct wpe_webgpu_stage {
+    const wpe_webgpu_shader_module *module;
+    wpe_webgpu_text entry_point;
+    const wpe_webgpu_constant *constants;
+    size_t constant_count;
+} wpe_webgpu_stage;
+
+typedef struct wpe_webgpu_vertex_attribute {
+    uint32_t format;
+    uint64_t offset;
+    uint32_t shader_location;
+} wpe_webgpu_vertex_attribute;
+
+/* An absent step mode is an empty slot. */
+typedef struct wpe_webgpu_vertex_buffer {
+    uint64_t array_stride;
+    uint32_t step_mode;
+    const wpe_webgpu_vertex_attribute *attributes;
+    size_t attribute_count;
+} wpe_webgpu_vertex_buffer;
+
+typedef struct wpe_webgpu_blend_component {
+    uint32_t source;
+    uint32_t destination;
+    uint32_t operation;
+} wpe_webgpu_blend_component;
+
+/* An absent format is an empty slot. */
+typedef struct wpe_webgpu_color_target {
+    uint32_t format;
+    bool has_blend;
+    wpe_webgpu_blend_component color;
+    wpe_webgpu_blend_component alpha;
+    uint32_t write_mask;
+} wpe_webgpu_color_target;
+
+typedef struct wpe_webgpu_stencil_face {
+    uint32_t compare;
+    uint32_t fail_op;
+    uint32_t depth_fail_op;
+    uint32_t pass_op;
+} wpe_webgpu_stencil_face;
+
+/* depth_write_enabled is 0, 1 or absent. depth_compare can be absent. */
+typedef struct wpe_webgpu_depth_stencil {
+    uint32_t format;
+    uint32_t depth_write_enabled;
+    uint32_t depth_compare;
+    wpe_webgpu_stencil_face front;
+    wpe_webgpu_stencil_face back;
+    uint32_t read_mask;
+    uint32_t write_mask;
+    int32_t bias;
+    float bias_slope_scale;
+    float bias_clamp;
+} wpe_webgpu_depth_stencil;
+
+/* A NULL layout is derived from the shaders. fragment and depth_stencil can be
+ * NULL, and strip_index_format can be absent. */
+typedef struct wpe_webgpu_render_pipeline_descriptor {
+    const wpe_webgpu_pipeline_layout *layout;
+    wpe_webgpu_stage vertex;
+    const wpe_webgpu_vertex_buffer *buffers;
+    size_t buffer_count;
+    const wpe_webgpu_stage *fragment;
+    const wpe_webgpu_color_target *targets;
+    size_t target_count;
+    uint32_t topology;
+    uint32_t strip_index_format;
+    uint32_t front_face;
+    uint32_t cull_mode;
+    bool unclipped_depth;
+    const wpe_webgpu_depth_stencil *depth_stencil;
+    uint32_t sample_count;
+    uint32_t sample_mask;
+    bool alpha_to_coverage;
+} wpe_webgpu_render_pipeline_descriptor;
 
 enum {
-    WPE_WEBGPU_SHADER_STAGE_VERTEX = 1,
-    WPE_WEBGPU_SHADER_STAGE_FRAGMENT = 2,
-    WPE_WEBGPU_SHADER_STAGE_COMPUTE = 4,
+    WPE_WEBGPU_BINDING_BUFFER = 0,
+    WPE_WEBGPU_BINDING_SAMPLER = 1,
+    WPE_WEBGPU_BINDING_TEXTURE = 2,
+    WPE_WEBGPU_BINDING_STORAGE_TEXTURE = 3
 };
 
-enum {
-    WPE_WEBGPU_BINDING_UNIFORM_BUFFER = 1,
-    WPE_WEBGPU_BINDING_READ_ONLY_STORAGE_BUFFER = 2,
-    WPE_WEBGPU_BINDING_FILTERING_SAMPLER = 3,
-    WPE_WEBGPU_BINDING_FLOAT_TEXTURE_2D = 4,
-    WPE_WEBGPU_BINDING_UNFILTERABLE_FLOAT_TEXTURE_2D = 5,
-};
-
-typedef struct {
+/* kind is a WPE_WEBGPU_BINDING_* value. It selects the meaning of kind_type:
+ * the buffer type, sampler type, texture sample type or storage access. */
+typedef struct wpe_webgpu_bind_group_layout_entry {
     uint32_t binding;
-    uint32_t visibility; /* bitwise combination of WPE_WEBGPU_SHADER_STAGE_* */
-    uint32_t kind; /* one WPE_WEBGPU_BINDING_* value */
-    uint32_t has_dynamic_offset; /* 0 or 1; buffers only */
-    uint64_t min_binding_size; /* buffers only; zero defers size validation */
+    uint32_t visibility;
+    uint32_t kind;
+    uint32_t kind_type;
+    uint32_t format;
+    uint32_t view_dimension;
+    bool multisampled;
+    bool has_dynamic_offset;
+    uint64_t min_binding_size;
 } wpe_webgpu_bind_group_layout_entry;
 
-/* Create a real explicit layout. Textures are single-sample 2D views. Both
- * buffer-only fields must be zero for other binding kinds. Zero count permits
- * NULL entries. On failure, optional descriptor_rejected is true only for a
- * rejected descriptor, not loss, allocation or other native failures. */
-wpe_webgpu_bind_group_layout *wpe_webgpu_bind_group_layout_create(const wpe_webgpu_device *,
-    const wpe_webgpu_bind_group_layout_entry *entries, size_t count, bool *descriptor_rejected);
+/* Creators return an owning handle, or NULL on failure. Descriptors, spans and
+ * handles are borrowed for the call. Zero counts permit NULL spans. */
+wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_device *, const wpe_webgpu_render_pipeline_descriptor *);
+wpe_webgpu_compute_pipeline *wpe_webgpu_compute_pipeline_create(const wpe_webgpu_device *, const wpe_webgpu_pipeline_layout *, const wpe_webgpu_stage *);
+wpe_webgpu_pipeline_layout *wpe_webgpu_pipeline_layout_create(const wpe_webgpu_device *, const wpe_webgpu_bind_group_layout *const *groups, size_t count);
+wpe_webgpu_bind_group_layout *wpe_webgpu_bind_group_layout_create(const wpe_webgpu_device *, const wpe_webgpu_bind_group_layout_entry *, size_t count);
+wpe_webgpu_bind_group_layout *wpe_webgpu_render_pipeline_get_bind_group_layout(const wpe_webgpu_device *, const wpe_webgpu_render_pipeline *, uint32_t index);
+wpe_webgpu_bind_group_layout *wpe_webgpu_compute_pipeline_get_bind_group_layout(const wpe_webgpu_device *, const wpe_webgpu_compute_pipeline *, uint32_t index);
 
-/* Each returned layout is an independently owned native handle. Creation or
- * lookup returns NULL on failure, including a lost or foreign device or an
- * invalid index. Pipeline-derived layouts retain their native resource after
- * pipeline release. Release each non-NULL result once. */
-wpe_webgpu_bind_group_layout *wpe_webgpu_empty_bind_group_layout_create(const wpe_webgpu_device *);
-wpe_webgpu_bind_group_layout *wpe_webgpu_render_pipeline_get_bind_group_layout(const wpe_webgpu_device *,
-    const wpe_webgpu_render_pipeline *, uint32_t index);
-/* False for NULL, a foreign device, or loss reported by the backend. */
+/* True only for non-NULL handles of the same live device. */
 bool wpe_webgpu_bind_group_layout_is_valid(const wpe_webgpu_device *, const wpe_webgpu_bind_group_layout *);
-void wpe_webgpu_bind_group_layout_release(wpe_webgpu_bind_group_layout *);
 
-/* Record one draw in one color pass, clearing to the supplied RGBA color first.
- * The pipeline format must match the view format (not necessarily its texture's
- * original format). A finished encoder, incompatible device or attachment is rejected. This is
- * an internal fixed-state operation, not WebCore's general render pass API. */
-bool wpe_webgpu_command_encoder_draw(wpe_webgpu_command_encoder *, const wpe_webgpu_render_pipeline *,
-    const wpe_webgpu_texture_view *, uint32_t first_vertex, uint32_t vertex_count,
-    double clear_r, double clear_g, double clear_b, double clear_a);
+/* Each consumes the owning handle once. NULL is a no-op. */
 void wpe_webgpu_render_pipeline_release(wpe_webgpu_render_pipeline *);
+void wpe_webgpu_compute_pipeline_release(wpe_webgpu_compute_pipeline *);
+void wpe_webgpu_pipeline_layout_release(wpe_webgpu_pipeline_layout *);
+void wpe_webgpu_bind_group_layout_release(wpe_webgpu_bind_group_layout *);
 
 #ifdef __cplusplus
 }
 #endif
-#endif
+
+#endif /* WPE_WEBGPU_PIPELINE_H */

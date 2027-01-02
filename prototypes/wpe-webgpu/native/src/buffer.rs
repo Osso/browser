@@ -1,7 +1,6 @@
+use super::guard::{ffi, ffi_handle, ffi_success, reject, release, scoped, span};
 use super::{DeviceIdentity, NativeDevice};
 use std::ops::Range;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -36,65 +35,25 @@ fn aligned_range(offset: u64, size: u64, limit: u64, alignment: u64) -> Option<R
     bounded_range(offset, size, limit)
 }
 
-fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let allocation = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let result = operation();
-    let errors = [validation.pop(), allocation.pop(), internal.pop()];
-    let mut succeeded = true;
-    for error in errors {
-        if let Some(error) = pollster::block_on(error) {
-            eprintln!("WPE WebGPU buffer: {error}");
-            succeeded = false;
-        }
-    }
-    succeeded.then_some(result)
-}
-
-// Do not unwind across the C boundary if a backend unexpectedly panics.
-fn ffi<T>(default: T, operation: impl FnOnce() -> T) -> T {
-    match catch_unwind(AssertUnwindSafe(operation)) {
-        Ok(result) => result,
-        Err(payload) => {
-            std::mem::forget(payload);
-            default
-        }
-    }
-}
-
 impl NativeBuffer {
-    pub(crate) fn copy_buffer(
-        &self,
-        identity: &DeviceIdentity,
-        usage: wgpu::BufferUsages,
-    ) -> Option<&wgpu::Buffer> {
-        let buffer = self.for_device(identity)?;
-        buffer.usage().contains(usage).then_some(buffer)
-    }
-
     pub(crate) fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::Buffer> {
-        if self.destroyed || self.mapping.is_some() {
-            return None;
-        }
-        self.identity
-            .same_live_device(identity)
-            .then_some(&self.buffer)
+        self.identity.owned(identity, &self.buffer)
     }
 
     fn create(device: &NativeDevice, size: u64, usage: u32, mapped: bool) -> Option<Self> {
         if !device.identity.is_live() {
             return None;
         }
-        let usage = wgpu::BufferUsages::from_bits(usage)?;
+        let Some(usage) = wgpu::BufferUsages::from_bits(usage) else {
+            return reject("The buffer usage is invalid.");
+        };
         let descriptor = wgpu::BufferDescriptor {
             label: None,
             size,
             usage,
             mapped_at_creation: mapped,
         };
-        let buffer =
-            with_error_scopes(&device.device, || device.device.create_buffer(&descriptor))?;
+        let buffer = scoped(&device.device, || device.device.create_buffer(&descriptor))?;
         let mapping = mapped.then_some(Mapping {
             mode: wgpu::MapMode::Write,
             range: 0..size,
@@ -109,33 +68,16 @@ impl NativeBuffer {
         })
     }
 
-    fn write(&self, device: &NativeDevice, offset: u64, data: &[u8]) -> bool {
-        if self
-            .copy_buffer(&device.identity, wgpu::BufferUsages::COPY_DST)
-            .is_none()
-        {
-            return false;
-        }
-        let size = data.len() as u64;
-        if aligned_range(
-            offset,
-            size,
-            self.buffer.size(),
-            wgpu::COPY_BUFFER_ALIGNMENT,
-        )
-        .is_none()
-        {
-            return false;
-        }
-        with_error_scopes(&self.device, || {
-            self.queue.write_buffer(&self.buffer, offset, data)
+    fn write(&self, device: &NativeDevice, offset: u64, data: &[u8]) -> Option<()> {
+        let buffer = self.for_device(&device.identity)?;
+        scoped(&self.device, || {
+            self.queue.write_buffer(buffer, offset, data);
         })
-        .is_some()
     }
 
     fn wait_for_mapping(&self, mode: wgpu::MapMode, range: Range<u64>) -> bool {
         let (sender, receiver) = mpsc::channel();
-        let completed = with_error_scopes(&self.device, || {
+        let completed = scoped(&self.device, || {
             // Flush any scheduled writes before asking to map the buffer.
             let submission = self.queue.submit([]);
             self.buffer.map_async(mode, range, move |result| {
@@ -228,6 +170,8 @@ impl NativeBuffer {
     }
 }
 
+/// # Safety
+/// A non-null device must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_create(
     device: *const NativeDevice,
@@ -235,28 +179,13 @@ pub unsafe extern "C" fn wpe_webgpu_buffer_create(
     usage: u32,
     mapped_at_creation: bool,
 ) -> *mut NativeBuffer {
-    ffi(ptr::null_mut(), || {
-        let Some(device) = (unsafe { device.as_ref() }) else {
-            return ptr::null_mut();
-        };
-        match NativeBuffer::create(device, size, usage, mapped_at_creation) {
-            Some(buffer) => Box::into_raw(Box::new(buffer)),
-            None => ptr::null_mut(),
-        }
+    ffi_handle(|| {
+        NativeBuffer::create(unsafe { device.as_ref() }?, size, usage, mapped_at_creation)
     })
 }
 
-// All pointer/length ABI pairs refer to caller-owned memory for this call only.
-unsafe fn input_bytes<'a>(data: *const u8, size: usize) -> Option<&'a [u8]> {
-    if size == 0 {
-        return Some(&[]);
-    }
-    if data.is_null() || size > isize::MAX as usize {
-        return None;
-    }
-    Some(unsafe { std::slice::from_raw_parts(data, size) })
-}
-
+/// # Safety
+/// Non-null handles must be live, and the data span readable, for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_write(
     device: *const NativeDevice,
@@ -265,20 +194,15 @@ pub unsafe extern "C" fn wpe_webgpu_buffer_write(
     data: *const u8,
     size: usize,
 ) -> bool {
-    ffi(false, || {
-        let Some(device) = (unsafe { device.as_ref() }) else {
-            return false;
-        };
-        let Some(buffer) = (unsafe { buffer.as_ref() }) else {
-            return false;
-        };
-        let Some(data) = (unsafe { input_bytes(data, size) }) else {
-            return false;
-        };
-        buffer.write(device, offset, data)
+    ffi_success(|| {
+        let device = unsafe { device.as_ref() }?;
+        let data = unsafe { span(data, size) }?;
+        unsafe { buffer.as_ref() }?.write(device, offset, data)
     })
 }
 
+/// # Safety
+/// A non-null buffer must be live and serialized for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_map(
     buffer: *mut NativeBuffer,
@@ -287,18 +211,18 @@ pub unsafe extern "C" fn wpe_webgpu_buffer_map(
     size: u64,
 ) -> bool {
     ffi(false, || {
-        let Some(buffer) = (unsafe { buffer.as_mut() }) else {
-            return false;
-        };
         let mode = match mode {
             MAP_READ => wgpu::MapMode::Read,
             MAP_WRITE => wgpu::MapMode::Write,
-            _ => return false,
+            _ => return None,
         };
-        buffer.map(mode, offset, size)
+        Some(unsafe { buffer.as_mut() }?.map(mode, offset, size))
     })
 }
 
+/// # Safety
+/// A non-null buffer must be live, and the destination span initialized and
+/// writable, for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_read_mapped(
     buffer: *mut NativeBuffer,
@@ -307,22 +231,21 @@ pub unsafe extern "C" fn wpe_webgpu_buffer_read_mapped(
     size: usize,
 ) -> bool {
     ffi(false, || {
-        let Some(buffer) = (unsafe { buffer.as_ref() }) else {
-            return false;
-        };
+        let buffer = unsafe { buffer.as_ref() }?;
         if size == 0 {
-            return buffer.read_mapped(offset, &mut []);
+            return Some(buffer.read_mapped(offset, &mut []));
         }
         if data.is_null() || size > isize::MAX as usize {
-            return false;
+            return None;
         }
-        // The ABI requires initialized destination storage.
-        buffer.read_mapped(offset, unsafe {
+        Some(buffer.read_mapped(offset, unsafe {
             std::slice::from_raw_parts_mut(data, size)
-        })
+        }))
     })
 }
 
+/// # Safety
+/// A non-null buffer must be live, and the data span readable, for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_write_mapped(
     buffer: *mut NativeBuffer,
@@ -331,39 +254,36 @@ pub unsafe extern "C" fn wpe_webgpu_buffer_write_mapped(
     size: usize,
 ) -> bool {
     ffi(false, || {
-        let Some(buffer) = (unsafe { buffer.as_ref() }) else {
-            return false;
-        };
-        let Some(data) = (unsafe { input_bytes(data, size) }) else {
-            return false;
-        };
-        buffer.write_mapped(offset, data)
+        let data = unsafe { span(data, size) }?;
+        Some(unsafe { buffer.as_ref() }?.write_mapped(offset, data))
     })
 }
 
+/// # Safety
+/// A non-null buffer must be live and serialized for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_unmap(buffer: *mut NativeBuffer) {
     ffi((), || {
-        if let Some(buffer) = unsafe { buffer.as_mut() } {
-            buffer.unmap();
-        }
+        unsafe { buffer.as_mut() }?.unmap();
+        Some(())
     });
 }
 
+/// # Safety
+/// A non-null buffer must be live and serialized for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_destroy(buffer: *mut NativeBuffer) {
     ffi((), || {
-        if let Some(buffer) = unsafe { buffer.as_mut() } {
-            buffer.destroy();
-        }
+        unsafe { buffer.as_mut() }?.destroy();
+        Some(())
     });
 }
 
+/// # Safety
+/// A non-null handle must be owned and may only be released once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_buffer_release(buffer: *mut NativeBuffer) {
-    if !buffer.is_null() {
-        ffi((), || drop(unsafe { Box::from_raw(buffer) }));
-    }
+    unsafe { release(buffer) };
 }
 
 #[cfg(test)]

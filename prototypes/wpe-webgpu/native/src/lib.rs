@@ -1,8 +1,10 @@
 mod buffer;
 mod command;
 mod dmabuf;
-mod shader;
+mod enums;
+mod guard;
 mod sampler;
+mod shader;
 mod texture;
 mod upload;
 
@@ -481,6 +483,9 @@ pub unsafe extern "C" fn wpe_webgpu_device_destroy(device: *mut NativeDevice) {
         std::mem::forget(payload);
     }
 }
+
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 mod tests {

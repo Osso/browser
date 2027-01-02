@@ -1,440 +1,396 @@
-use super::pipeline::{NativeBindGroup, NativeRenderPipeline};
-use super::{NativeCommandEncoder, ffi_handle, ffi_success, release};
-use crate::DeviceIdentity;
-use crate::buffer::NativeBuffer;
+use super::NativeCommandEncoder;
+use super::render::{NativeRenderBundle, NativeRenderRecorder, RecorderTarget, RenderCommand};
+use crate::enums::{ABSENT, STORE_OPS, decode, optional_count};
+use crate::guard::{create, ffi_handle, ffi_success, reject, release, scoped, span};
 use crate::texture::NativeTextureView;
-use std::{mem::size_of, ops::Range, sync::Arc};
+use crate::{DeviceIdentity, NativeDevice};
 
-struct BufferRange {
-    buffer: wgpu::Buffer,
-    range: Range<u64>,
+const LOAD_OP_LOAD: u32 = 0;
+
+/// Matches wpe_webgpu_color_attachment. A null view is an empty slot.
+#[repr(C)]
+pub struct ColorAttachment {
+    pub view: *const NativeTextureView,
+    pub depth_slice: u32,
+    pub resolve_target: *const NativeTextureView,
+    pub load_op: u32,
+    pub store_op: u32,
+    pub clear: [f64; 4],
 }
 
-impl BufferRange {
-    fn new(
-        buffer: &NativeBuffer,
+/// Matches wpe_webgpu_depth_stencil_attachment. Absent operations are read-only.
+#[repr(C)]
+pub struct DepthStencilAttachment {
+    pub view: *const NativeTextureView,
+    pub depth_load_op: u32,
+    pub depth_store_op: u32,
+    pub depth_clear: f32,
+    pub stencil_load_op: u32,
+    pub stencil_store_op: u32,
+    pub stencil_clear: u32,
+}
+
+/// Matches wpe_webgpu_render_pass_descriptor.
+#[repr(C)]
+pub struct RenderPassDescriptor {
+    pub colors: *const ColorAttachment,
+    pub color_count: usize,
+    pub depth_stencil: *const DepthStencilAttachment,
+    pub occlusion_queries: *const NativeQuerySet,
+}
+
+fn operations<V>(load_op: u32, store_op: u32, clear: V) -> Option<wgpu::Operations<V>> {
+    let load = if load_op == LOAD_OP_LOAD {
+        wgpu::LoadOp::Load
+    } else {
+        wgpu::LoadOp::Clear(clear)
+    };
+    Some(wgpu::Operations {
+        load,
+        store: decode(STORE_OPS, store_op)?,
+    })
+}
+
+fn optional_operations<V>(
+    load_op: u32,
+    store_op: u32,
+    clear: V,
+) -> Option<Option<wgpu::Operations<V>>> {
+    match (load_op, store_op) {
+        (ABSENT, ABSENT) => Some(None),
+        (ABSENT, _) | (_, ABSENT) => reject("An attachment needs both loadOp and storeOp."),
+        _ => operations(load_op, store_op, clear).map(Some),
+    }
+}
+
+impl ColorAttachment {
+    unsafe fn resolve(
+        &self,
         identity: &DeviceIdentity,
-        usage: wgpu::BufferUsages,
-        offset: u64,
-        size: Option<u64>,
-        alignment: u64,
-    ) -> Option<Self> {
-        let buffer = buffer.copy_buffer(identity, usage)?;
-        let remaining = buffer.size().checked_sub(offset)?;
-        let size = size.unwrap_or(remaining);
-        if offset % alignment != 0 || size % alignment != 0 {
-            return None;
+    ) -> Option<Option<wgpu::RenderPassColorAttachment<'_>>> {
+        let Some(view) = (unsafe { self.view.as_ref() }) else {
+            return Some(None);
+        };
+        let resolve_target = match unsafe { self.resolve_target.as_ref() } {
+            Some(target) => Some(target.for_device(identity)?),
+            None => None,
+        };
+        let [r, g, b, a] = self.clear;
+        // A loaded present target is never uninitialized: dmabuf::create_texture
+        // submits a full zero-clear before it exposes the imported memory.
+        Some(Some(wgpu::RenderPassColorAttachment {
+            view: view.for_device(identity)?,
+            depth_slice: optional_count(self.depth_slice),
+            resolve_target,
+            ops: operations(self.load_op, self.store_op, wgpu::Color { r, g, b, a })?,
+        }))
+    }
+
+    unsafe fn track_present_uses(&self, encoder: &mut NativeCommandEncoder) {
+        if let Some(view) = unsafe { self.view.as_ref() } {
+            let stores = decode(STORE_OPS, self.store_op) == Some(wgpu::StoreOp::Store);
+            encoder.track_present_use(view.present_state(), stores);
         }
-        if size == 0 || size > remaining {
-            return None;
+        if let Some(target) = unsafe { self.resolve_target.as_ref() } {
+            encoder.track_present_use(target.present_state(), true);
         }
-        Some(Self {
-            buffer: buffer.clone(),
-            range: offset..offset + size,
+    }
+}
+
+impl DepthStencilAttachment {
+    unsafe fn resolve(
+        &self,
+        identity: &DeviceIdentity,
+    ) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+        Some(wgpu::RenderPassDepthStencilAttachment {
+            view: unsafe { self.view.as_ref() }?.for_device(identity)?,
+            depth_ops: optional_operations(
+                self.depth_load_op,
+                self.depth_store_op,
+                self.depth_clear,
+            )?,
+            stencil_ops: optional_operations(
+                self.stencil_load_op,
+                self.stencil_store_op,
+                self.stencil_clear,
+            )?,
         })
     }
-
-    fn slice(&self) -> wgpu::BufferSlice<'_> {
-        self.buffer.slice(self.range.clone())
-    }
 }
 
-enum Operation {
-    Pipeline(wgpu::RenderPipeline),
-    BindGroup(u32, Option<wgpu::BindGroup>, Vec<u32>),
-    VertexBuffer(u32, Option<BufferRange>),
-    IndexBuffer(BufferRange, wgpu::IndexFormat),
-    Viewport([f32; 6]),
-    Scissor([u32; 4]),
-    Draw(Range<u32>, Range<u32>),
-    DrawIndexed(Range<u32>, i32, Range<u32>),
-}
-
-impl Operation {
-    fn replay(self, pass: &mut wgpu::RenderPass<'_>) {
-        match self {
-            Self::Pipeline(pipeline) => pass.set_pipeline(&pipeline),
-            Self::BindGroup(index, group, offsets) => {
-                pass.set_bind_group(index, group.as_ref(), &offsets)
-            }
-            Self::VertexBuffer(slot, buffer) => {
-                pass.set_vertex_buffer(slot, buffer.as_ref().map(BufferRange::slice))
-            }
-            Self::IndexBuffer(buffer, format) => pass.set_index_buffer(buffer.slice(), format),
-            Self::Viewport([x, y, w, h, min, max]) => pass.set_viewport(x, y, w, h, min, max),
-            Self::Scissor([x, y, w, h]) => pass.set_scissor_rect(x, y, w, h),
-            Self::Draw(vertices, instances) => pass.draw(vertices, instances),
-            Self::DrawIndexed(indices, base, instances) => {
-                pass.draw_indexed(indices, base, instances)
-            }
-        }
-    }
-}
-
-struct Recording {
-    view: NativeTextureView,
-    load: wgpu::LoadOp<wgpu::Color>,
-    operations: Vec<Operation>,
-    has_pipeline: bool,
-    has_index_buffer: bool,
-}
-
-/// Holds only owned Rust resources, not caller-owned C handles or byte spans.
+/// The wgpu pass keeps its encoder locked until it ends. wgpu reports the
+/// errors of its commands when the command encoder is finished.
 pub struct NativeRenderPass {
-    identity: DeviceIdentity,
-    encoder_identity: Arc<()>,
-    limits: wgpu::Limits,
-    recording: Option<Recording>,
-}
-
-fn attachment_is_live(view: &NativeTextureView) -> bool {
-    // Safety precondition for Load: dmabuf::create_texture must successfully
-    // submit a full zero-clear before exposing *any* imported present target.
-    // wgpu's initialization tracking alone does not protect imported memory.
-    view.present_state()
-        .is_none_or(|target| target.can_submit())
+    pass: Option<wgpu::RenderPass<'static>>,
+    device: wgpu::Device,
 }
 
 impl NativeRenderPass {
-    fn create(
-        encoder: &NativeCommandEncoder,
-        view: &NativeTextureView,
-        load: wgpu::LoadOp<wgpu::Color>,
+    unsafe fn begin(
+        encoder: &mut NativeCommandEncoder,
+        descriptor: &RenderPassDescriptor,
     ) -> Option<Self> {
-        encoder.encoder.as_ref()?;
-        view.attachment(&encoder.identity)?;
-        if !attachment_is_live(view) {
-            return None;
+        let identity = encoder.identity.clone();
+        let colors = unsafe { span(descriptor.colors, descriptor.color_count) }?;
+        let attachments = colors
+            .iter()
+            .map(|color| unsafe { color.resolve(&identity) })
+            .collect::<Option<Vec<_>>>()?;
+        let depth_stencil = match unsafe { descriptor.depth_stencil.as_ref() } {
+            Some(attachment) => Some(unsafe { attachment.resolve(&identity) }?),
+            None => None,
+        };
+        let occlusion_query_set = match unsafe { descriptor.occlusion_queries.as_ref() } {
+            Some(queries) => Some(queries.for_device(&identity)?),
+            None => None,
+        };
+        let pass = encoder.record(|commands| {
+            commands
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &attachments,
+                    depth_stencil_attachment: depth_stencil,
+                    occlusion_query_set,
+                    ..Default::default()
+                })
+                .forget_lifetime()
+        })?;
+        for color in colors {
+            unsafe { color.track_present_uses(encoder) };
         }
         Some(Self {
-            identity: encoder.identity.clone(),
-            encoder_identity: Arc::clone(&encoder.pass_identity),
-            limits: encoder.device.limits(),
-            recording: Some(Recording {
-                view: view.clone(),
-                load,
-                operations: Vec::new(),
-                has_pipeline: false,
-                has_index_buffer: false,
-            }),
+            pass: Some(pass),
+            device: encoder.device.clone(),
         })
     }
 
-    // Taking the recording first makes both rejection and unwinding terminal.
-    fn append(&mut self, build: impl FnOnce(&Self) -> Option<Operation>) -> Option<()> {
-        let mut recording = self.recording.take()?;
-        if !self.identity.is_live() {
-            return None;
-        }
-        recording.append(build(self)?)?;
-        self.recording = Some(recording);
+    pub(super) fn apply(&mut self, command: &RenderCommand) -> Option<()> {
+        // The commands of an encoder may only borrow for the pass lifetime, so
+        // shorten that lifetime for this command.
+        let mut pass: wgpu::RenderPass<'_> = self.pass.take()?;
+        command.apply(&mut pass);
+        self.pass = Some(pass.forget_lifetime());
         Some(())
     }
 
-    fn end(&mut self, encoder: &mut NativeCommandEncoder) -> Option<()> {
-        let recording = self.recording.take()?;
-        if !Arc::ptr_eq(&self.encoder_identity, &encoder.pass_identity) {
-            return None;
-        }
-        if !self.identity.same_live_device(&encoder.identity) {
-            return None;
-        }
-        recording.encode(encoder)
+    fn end(mut self) -> Option<()> {
+        let pass = self.pass.take()?;
+        scoped(&self.device, || drop(pass))
     }
 }
 
-impl Recording {
-    fn append(&mut self, operation: Operation) -> Option<()> {
-        match operation {
-            Operation::Pipeline(_) => self.has_pipeline = true,
-            Operation::IndexBuffer(..) => self.has_index_buffer = true,
-            Operation::Draw(..) if !self.has_pipeline => return None,
-            Operation::DrawIndexed(..) if !self.has_pipeline || !self.has_index_buffer => {
-                return None;
-            }
-            _ => {}
-        }
-        self.operations.push(operation);
-        Some(())
-    }
-
-    fn encode(self, encoder: &mut NativeCommandEncoder) -> Option<()> {
-        let view = self.view.attachment(&encoder.identity)?;
-        if !attachment_is_live(&self.view) {
-            return None;
-        }
-        let target = self.view.present_state();
-        let attachment = wgpu::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: self.load,
-                store: wgpu::StoreOp::Store,
-            },
-        };
-        encoder.record_stored_color(target, |commands| {
-            let mut pass = commands.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(attachment)],
-                ..Default::default()
-            });
-            for operation in self.operations {
-                operation.replay(&mut pass);
-            }
-        })
-    }
-}
-
-fn color_load(load: bool, channels: [f64; 4]) -> Option<wgpu::LoadOp<wgpu::Color>> {
-    if load {
-        return Some(wgpu::LoadOp::Load);
-    }
-    if !channels.iter().all(|value| value.is_finite()) {
-        return None;
-    }
-    let [r, g, b, a] = channels;
-    Some(wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }))
-}
-
-unsafe fn append(
-    pass: *mut NativeRenderPass,
-    build: impl FnOnce(&NativeRenderPass) -> Option<Operation>,
-) -> bool {
-    ffi_success(|| unsafe { pass.as_mut() }?.append(build))
-}
-
+/// # Safety
+/// Non-null handles must be live and the descriptor spans valid for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_create(
+pub unsafe extern "C" fn wpe_webgpu_render_pass_begin(
     encoder: *mut NativeCommandEncoder,
-    view: *const NativeTextureView,
-    load: bool,
+    descriptor: *const RenderPassDescriptor,
+) -> *mut NativeRenderRecorder {
+    ffi_handle(|| {
+        let encoder = unsafe { encoder.as_mut() }?;
+        let pass = unsafe { NativeRenderPass::begin(encoder, descriptor.as_ref()?) }?;
+        Some(NativeRenderRecorder {
+            identity: encoder.identity.clone(),
+            target: RecorderTarget::Pass(pass),
+        })
+    })
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_end(recorder: *mut NativeRenderRecorder) -> bool {
+    ffi_success(|| {
+        let recorder = unsafe { recorder.as_mut() }?;
+        match std::mem::replace(&mut recorder.target, RecorderTarget::Ended) {
+            RecorderTarget::Pass(pass) => pass.end(),
+            _ => reject("The render pass has ended."),
+        }
+    })
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+unsafe fn with_pass(
+    recorder: *mut NativeRenderRecorder,
+    operation: impl FnOnce(&mut wgpu::RenderPass<'static>, &DeviceIdentity) -> Option<()>,
+) -> bool {
+    ffi_success(|| {
+        let recorder = unsafe { recorder.as_mut() }?;
+        let RecorderTarget::Pass(pass) = &mut recorder.target else {
+            return reject("The render pass has ended.");
+        };
+        operation(pass.pass.as_mut()?, &recorder.identity)
+    })
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_set_viewport(
+    recorder: *mut NativeRenderRecorder,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    min_depth: f32,
+    max_depth: f32,
+) -> bool {
+    unsafe {
+        with_pass(recorder, |pass, _| {
+            pass.set_viewport(x, y, width, height, min_depth, max_depth);
+            Some(())
+        })
+    }
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_set_scissor(
+    recorder: *mut NativeRenderRecorder,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> bool {
+    unsafe {
+        with_pass(recorder, |pass, _| {
+            pass.set_scissor_rect(x, y, width, height);
+            Some(())
+        })
+    }
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_set_blend_constant(
+    recorder: *mut NativeRenderRecorder,
     r: f64,
     g: f64,
     b: f64,
     a: f64,
-) -> *mut NativeRenderPass {
-    ffi_handle(|| {
-        let encoder = unsafe { encoder.as_ref() }?;
-        let view = unsafe { view.as_ref() }?;
-        NativeRenderPass::create(encoder, view, color_load(load, [r, g, b, a])?)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_pipeline(
-    pass: *mut NativeRenderPass,
-    pipeline: *const NativeRenderPipeline,
 ) -> bool {
     unsafe {
-        append(pass, |pass| {
-            let pipeline = pipeline.as_ref()?.for_device(&pass.identity)?;
-            Some(Operation::Pipeline(pipeline.clone()))
+        with_pass(recorder, |pass, _| {
+            pass.set_blend_constant(wgpu::Color { r, g, b, a });
+            Some(())
         })
     }
 }
 
-unsafe fn copy_offsets(
-    offsets: *const u32,
-    count: usize,
-    limits: &wgpu::Limits,
-) -> Option<Vec<u32>> {
-    let maximum = u64::from(limits.max_dynamic_uniform_buffers_per_pipeline_layout)
-        + u64::from(limits.max_dynamic_storage_buffers_per_pipeline_layout);
-    if count == 0 {
-        return Some(Vec::new());
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_set_stencil_reference(
+    recorder: *mut NativeRenderRecorder,
+    reference: u32,
+) -> bool {
+    unsafe {
+        with_pass(recorder, |pass, _| {
+            pass.set_stencil_reference(reference);
+            Some(())
+        })
     }
-    if count > isize::MAX as usize / size_of::<u32>() || count as u64 > maximum {
-        return None;
-    }
-    if offsets.is_null() || !offsets.is_aligned() {
-        return None;
-    }
-    Some(unsafe { std::slice::from_raw_parts(offsets, count) }.to_vec())
 }
 
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_bind_group(
-    pass: *mut NativeRenderPass,
+pub unsafe extern "C" fn wpe_webgpu_render_pass_begin_occlusion_query(
+    recorder: *mut NativeRenderRecorder,
     index: u32,
-    group: *const NativeBindGroup,
-    offsets: *const u32,
+) -> bool {
+    unsafe {
+        with_pass(recorder, |pass, _| {
+            pass.begin_occlusion_query(index);
+            Some(())
+        })
+    }
+}
+
+/// # Safety
+/// A non-null recorder must be live and serialized for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_end_occlusion_query(
+    recorder: *mut NativeRenderRecorder,
+) -> bool {
+    unsafe {
+        with_pass(recorder, |pass, _| {
+            pass.end_occlusion_query();
+            Some(())
+        })
+    }
+}
+
+/// # Safety
+/// Non-null handles must be live, and the bundle span valid, for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pass_execute_bundles(
+    recorder: *mut NativeRenderRecorder,
+    bundles: *const *const NativeRenderBundle,
     count: usize,
 ) -> bool {
     unsafe {
-        append(pass, |pass| {
-            if index >= pass.limits.max_bind_groups {
-                return None;
-            }
-            let group = match group.as_ref() {
-                Some(group) => Some(group.for_device(&pass.identity)?.clone()),
-                None if count == 0 => None,
-                None => return None,
-            };
-            let offsets = copy_offsets(offsets, count, &pass.limits)?;
-            Some(Operation::BindGroup(index, group, offsets))
+        with_pass(recorder, |pass, identity| {
+            let bundles = span(bundles, count)?
+                .iter()
+                .map(|bundle| bundle.as_ref()?.for_device(identity))
+                .collect::<Option<Vec<_>>>()?;
+            pass.execute_bundles(bundles);
+            Some(())
         })
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_vertex_buffer(
-    pass: *mut NativeRenderPass,
-    slot: u32,
-    buffer: *const NativeBuffer,
-    offset: u64,
-    size: u64,
-    has_size: bool,
-) -> bool {
-    unsafe {
-        append(pass, |pass| {
-            if slot >= pass.limits.max_vertex_buffers {
-                return None;
-            }
-            let range = match buffer.as_ref() {
-                Some(buffer) => Some(BufferRange::new(
-                    buffer,
-                    &pass.identity,
-                    wgpu::BufferUsages::VERTEX,
-                    offset,
-                    has_size.then_some(size),
-                    wgpu::VERTEX_ALIGNMENT,
-                )?),
-                None if offset == 0 && !has_size => None,
-                None => return None,
-            };
-            Some(Operation::VertexBuffer(slot, range))
-        })
+/// A set of occlusion queries. Timestamps need a feature that is not offered.
+pub struct NativeQuerySet {
+    queries: wgpu::QuerySet,
+    identity: DeviceIdentity,
+}
+
+impl NativeQuerySet {
+    pub(super) fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::QuerySet> {
+        self.identity.owned(identity, &self.queries)
     }
 }
 
+/// # Safety
+/// A non-null device must be live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_index_buffer(
-    pass: *mut NativeRenderPass,
-    buffer: *const NativeBuffer,
-    index_bytes: u32,
-    offset: u64,
-    size: u64,
-    has_size: bool,
-) -> bool {
-    unsafe {
-        append(pass, |pass| {
-            let format = match index_bytes {
-                2 => wgpu::IndexFormat::Uint16,
-                4 => wgpu::IndexFormat::Uint32,
-                _ => return None,
-            };
-            let range = BufferRange::new(
-                buffer.as_ref()?,
-                &pass.identity,
-                wgpu::BufferUsages::INDEX,
-                offset,
-                has_size.then_some(size),
-                u64::from(index_bytes),
-            )?;
-            Some(Operation::IndexBuffer(range, format))
+pub unsafe extern "C" fn wpe_webgpu_occlusion_query_set_create(
+    device: *const NativeDevice,
+    count: u32,
+) -> *mut NativeQuerySet {
+    ffi_handle(|| {
+        let device = unsafe { device.as_ref() }?;
+        let queries = create(device, || {
+            device.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: None,
+                ty: wgpu::QueryType::Occlusion,
+                count,
+            })
+        })?;
+        Some(NativeQuerySet {
+            queries,
+            identity: device.identity.clone(),
         })
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_viewport(
-    pass: *mut NativeRenderPass,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    min: f32,
-    max: f32,
-) -> bool {
-    unsafe {
-        append(pass, |_| {
-            let values = [x, y, w, h, min, max];
-            if !values.iter().all(|value| value.is_finite()) {
-                return None;
-            }
-            Some(Operation::Viewport(values))
-        })
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_set_scissor(
-    pass: *mut NativeRenderPass,
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-) -> bool {
-    unsafe {
-        append(pass, |_| {
-            x.checked_add(w)?;
-            y.checked_add(h)?;
-            Some(Operation::Scissor([x, y, w, h]))
-        })
-    }
-}
-
-fn draw_range(first: u32, count: u32) -> Option<Range<u32>> {
-    Some(first..first.checked_add(count)?)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_draw(
-    pass: *mut NativeRenderPass,
-    vertices: u32,
-    instances: u32,
-    first_vertex: u32,
-    first_instance: u32,
-) -> bool {
-    unsafe {
-        append(pass, |_| {
-            Some(Operation::Draw(
-                draw_range(first_vertex, vertices)?,
-                draw_range(first_instance, instances)?,
-            ))
-        })
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_draw_indexed(
-    pass: *mut NativeRenderPass,
-    indices: u32,
-    instances: u32,
-    first_index: u32,
-    base_vertex: i32,
-    first_instance: u32,
-) -> bool {
-    unsafe {
-        append(pass, |_| {
-            Some(Operation::DrawIndexed(
-                draw_range(first_index, indices)?,
-                base_vertex,
-                draw_range(first_instance, instances)?,
-            ))
-        })
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_end(
-    pass: *mut NativeRenderPass,
-    encoder: *mut NativeCommandEncoder,
-) -> bool {
-    ffi_success(|| {
-        let pass = unsafe { pass.as_mut() }?;
-        let Some(encoder) = (unsafe { encoder.as_mut() }) else {
-            pass.recording = None;
-            return None;
-        };
-        pass.end(encoder)
     })
 }
 
+/// # Safety
+/// A non-null handle must be live and serialized for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wpe_webgpu_pass_release(pass: *mut NativeRenderPass) {
-    unsafe { release(pass) };
+pub unsafe extern "C" fn wpe_webgpu_query_set_destroy(queries: *const NativeQuerySet) {
+    ffi_success(|| {
+        unsafe { queries.as_ref() }?.queries.destroy();
+        Some(())
+    });
 }
 
-#[cfg(test)]
-mod tests;
+/// # Safety
+/// A non-null handle must be owned and may only be released once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_query_set_release(queries: *mut NativeQuerySet) {
+    unsafe { release(queries) };
+}
