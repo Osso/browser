@@ -295,7 +295,7 @@ mod tests {
             wpe_webgpu_shader_module_release(ptr::null_mut());
         }
         let device = hardware_device();
-        assert!(unsafe { wpe_webgpu_shader_module_create(&device, ptr::null(), 0) }.is_null());
+        assert!(unsafe { wpe_webgpu_shader_module_create(&device, ptr::null(), 1) }.is_null());
     }
 
     #[test]

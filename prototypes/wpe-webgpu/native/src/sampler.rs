@@ -244,8 +244,9 @@ mod tests {
                 ..descriptor()
             },
         ];
-        for descriptor in invalid {
-            assert!(unsafe { wpe_webgpu_sampler_create(&device, &descriptor) }.is_null());
+        for (index, descriptor) in invalid.iter().enumerate() {
+            let handle = unsafe { wpe_webgpu_sampler_create(&device, descriptor) };
+            assert!(handle.is_null(), "descriptor {index} was accepted");
         }
         assert!(unsafe { wpe_webgpu_sampler_create(ptr::null(), &descriptor()) }.is_null());
         assert!(unsafe { wpe_webgpu_sampler_create(&device, ptr::null()) }.is_null());
