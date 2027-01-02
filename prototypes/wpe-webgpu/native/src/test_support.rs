@@ -283,7 +283,9 @@ pub(crate) fn read_texels(
         last_error()
     );
     read_buffer(device, &staging, size)
-        .chunks_exact(ROW as usize)
+        .as_chunks::<{ ROW as usize }>()
+        .0
+        .iter()
         .flat_map(|row| row[..width as usize * 4].as_chunks::<4>().0.to_vec())
         .collect()
 }

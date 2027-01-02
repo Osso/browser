@@ -53,10 +53,26 @@ unsafe extern "C" {
     fn gbm_bo_get_fd_for_plane(bo: *mut c_void, plane: c_int) -> c_int;
 }
 
-struct GbmDevice(NonNull<c_void>);
+/// Kept for the life of the WebGPU device: creation loads the Mesa driver.
+pub(crate) struct GbmDevice {
+    handle: NonNull<c_void>,
+    // Closed after `drop` destroys the handle that uses it.
+    _node: OwnedFd,
+}
+
+impl GbmDevice {
+    fn open(node: OwnedFd) -> Option<Self> {
+        let handle = NonNull::new(unsafe { gbm_create_device(node.as_raw_fd()) })?;
+        Some(Self {
+            handle,
+            _node: node,
+        })
+    }
+}
+
 impl Drop for GbmDevice {
     fn drop(&mut self) {
-        unsafe { gbm_device_destroy(self.0.as_ptr()) };
+        unsafe { gbm_device_destroy(self.handle.as_ptr()) };
     }
 }
 struct GbmBo(NonNull<c_void>);
@@ -85,13 +101,10 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn allocate(node: &OwnedFd, width: u32, height: u32, drm_format: u32) -> Option<Self> {
-        let device = GbmDevice(NonNull::new(unsafe {
-            gbm_create_device(node.as_raw_fd())
-        })?);
+    fn allocate(device: &GbmDevice, width: u32, height: u32, drm_format: u32) -> Option<Self> {
         let bo = GbmBo(NonNull::new(unsafe {
             gbm_bo_create_with_modifiers2(
-                device.0.as_ptr(),
+                device.handle.as_ptr(),
                 width,
                 height,
                 drm_format,
@@ -280,7 +293,7 @@ fn open_present_device(adapter: &NativeAdapter, render_fd: c_int) -> Option<Nati
         adapter,
         device,
         queue,
-        Some(render_node),
+        Some(GbmDevice::open(render_node)?),
     ))
 }
 
@@ -335,7 +348,7 @@ fn create_texture(
     if view_format.is_some_and(|view| view != format.add_srgb_suffix()) {
         return None;
     }
-    let node = device.render_node.as_ref()?;
+    let gbm = device.gbm.as_ref()?;
     if usage != RENDER_ONLY && usage != RENDER_AND_COPY {
         return None;
     }
@@ -344,7 +357,7 @@ fn create_texture(
     if !device.identity.is_live() || !valid_dimension(width) || !valid_dimension(height) {
         return None;
     }
-    let frame = Frame::allocate(node, width, height, drm_format)?;
+    let frame = Frame::allocate(gbm, width, height, drm_format)?;
     let desc = wgpu::TextureDescriptor {
         label: Some("GBM presentation target"),
         size: wgpu::Extent3d {
@@ -541,7 +554,7 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create_for_adapter(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_is_live(device: *const NativeDevice) -> bool {
     unsafe { device.as_ref() }
-        .is_some_and(|device| device.render_node.is_some() && device.identity.is_live())
+        .is_some_and(|device| device.gbm.is_some() && device.identity.is_live())
 }
 
 /// # Safety
@@ -783,7 +796,7 @@ mod tests {
         );
         let device = unsafe { Box::from_raw(ptr) };
         assert!(unsafe { wpe_webgpu_dmabuf_device_is_live(&*device) });
-        let node = device.render_node.as_ref().unwrap();
+        let node = &device.gbm.as_ref().unwrap()._node;
         let (_, identity) = duplicate_render_node(node.as_raw_fd()).unwrap();
         let hal = unsafe { adapter.adapter.as_hal::<Vulkan>() }.unwrap();
         assert_eq!(query_render_node(&hal), Some(identity));

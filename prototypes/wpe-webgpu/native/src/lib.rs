@@ -9,7 +9,6 @@ mod texture;
 mod upload;
 
 use std::ffi::{CString, c_char};
-use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{
@@ -259,7 +258,7 @@ pub struct NativeDevice {
     device: wgpu::Device,
     limits: NativeLimits,
     identity: DeviceIdentity,
-    render_node: Option<OwnedFd>,
+    gbm: Option<dmabuf::GbmDevice>,
 }
 
 impl NativeDevice {
@@ -273,7 +272,7 @@ impl NativeDevice {
         adapter: &NativeAdapter,
         device: wgpu::Device,
         queue: wgpu::Queue,
-        render_node: Option<OwnedFd>,
+        gbm: Option<dmabuf::GbmDevice>,
     ) -> Self {
         let limits = NativeLimits::from_limits(
             device.limits(),
@@ -289,7 +288,7 @@ impl NativeDevice {
             device,
             limits,
             identity,
-            render_node,
+            gbm,
         }
     }
 
