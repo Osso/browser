@@ -56,7 +56,7 @@ private:
         // a WPEWebGPUBuffer for this device. Never cast an unrelated backing.
         auto& backing = static_cast<const WPEWebGPUBuffer&>(buffer);
         if (!backing.write(m_state->native(), destinationOffset, source.subspan(static_cast<size_t>(dataOffset), static_cast<size_t>(length))))
-            m_state->reportInternalError("Native WPE WebGPU buffer write failed or was rejected"_s);
+            m_state->reportNativeFailure("Buffer write"_s);
     }
 
     void writeBufferNoCopy(const Buffer& buffer, Size64 destinationOffset, std::span<uint8_t> source, Size64 dataOffset, std::optional<Size64> size) final
@@ -68,23 +68,15 @@ private:
 
     void writeTexture(const ImageCopyTexture& destination, std::span<const uint8_t> source, const ImageDataLayout& layout, const Extent3D& size) final
     {
-        auto region = resolveWPEPrototypeTextureRegion(destination, size);
-        if (!region) {
-            m_state->reportValidationError("Unsupported WPE WebGPU writeTexture subresource"_s);
+        auto copy = nativeTextureCopy(m_state, destination);
+        auto extent = nativeExtent(size);
+        if (!copy || !extent) {
+            m_state->reportValidationError("Texture write failed: an origin or size has the wrong number of values"_s);
             return;
         }
-        auto* texture = m_state->nativeTexture(destination.texture.get());
-        if (!m_state->native() || !texture) {
-            m_state->reportValidationError("WPE WebGPU texture does not belong to this live device"_s);
-            return;
-        }
-        if ((layout.bytesPerRow && !*layout.bytesPerRow) || (layout.rowsPerImage && *layout.rowsPerImage < region->height)) {
-            m_state->reportValidationError("Invalid WPE WebGPU writeTexture source layout"_s);
-            return;
-        }
-        if (!wpe_webgpu_queue_write_texture(m_state->native(), texture, region->x, region->y, region->width, region->height,
-                source.data(), source.size(), layout.offset, layout.bytesPerRow.value_or(0)))
-            m_state->reportValidationError("Native WPE WebGPU texture write failed or was rejected"_s);
+        auto nativeLayout = nativeBufferLayout(layout);
+        if (!wpe_webgpu_queue_write_texture(m_state->native(), &*copy, source.data(), source.size(), &nativeLayout, &*extent))
+            m_state->reportNativeFailure("Texture write"_s);
     }
 
     void writeTexture(const ImageCopyTexture& destination, std::span<uint8_t> source, const ImageDataLayout& layout, const Extent3D& size) final

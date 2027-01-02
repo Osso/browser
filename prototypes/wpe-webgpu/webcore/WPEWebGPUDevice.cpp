@@ -2,15 +2,11 @@
 #include "WPEWebGPUDevice.h"
 
 #include "WPEWebGPUBuffer.h"
-#include "WPEWebGPURenderPipeline.h"
-#include "WPEWebGPUShaderModule.h"
-#include "WPEWebGPUSampler.h"
-#include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
-#include <WebCore/WebGPUTextureDescriptor.h>
 #include <glib.h>
 #include <wtf/text/CString.h>
+#include <wtf/text/MakeString.h>
 
 namespace WebCore::WebGPU {
 
@@ -58,24 +54,24 @@ bool supportsDescriptor(const DeviceDescriptor& descriptor)
     return true;
 }
 
-bool validBufferDescriptor(const BufferDescriptor& descriptor)
-{
-    constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
-    constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
-    constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
-    constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
-    constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
-    auto usage = descriptor.usage;
-    if (!usage || (usage & ~knownUsageBits) || !supportsDefaultLimit("maxBufferSize"_s, descriptor.size))
-        return false;
-    if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
-        return false;
-    if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
-        return false;
-    return !descriptor.mappedAtCreation || !(descriptor.size % 4);
-}
-
 } // anonymous namespace
+
+WPENativeFailure takeWPENativeFailure(ASCIILiteral operation)
+{
+    uint32_t kind = WPE_WEBGPU_ERROR_VALIDATION;
+    auto* reason = wpe_webgpu_last_error(&kind);
+    if (!reason)
+        return { WPENativeFailure::Kind::Validation, makeString(operation, " failed: an object is invalid, or the device is lost"_s) };
+    auto message = makeString(operation, " failed: "_s, String::fromUTF8(unsafeSpan(reason)));
+    switch (kind) {
+    case WPE_WEBGPU_ERROR_OUT_OF_MEMORY:
+        return { WPENativeFailure::Kind::OutOfMemory, WTF::move(message) };
+    case WPE_WEBGPU_ERROR_INTERNAL:
+        return { WPENativeFailure::Kind::Internal, WTF::move(message) };
+    default:
+        return { WPENativeFailure::Kind::Validation, WTF::move(message) };
+    }
+}
 
 WPEPrototypeDeviceState::WPEPrototypeDeviceState(NativeDevice&& native)
     : m_native(WTF::move(native))
@@ -106,6 +102,12 @@ void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
     m_shaders.clear();
     m_samplers.clear();
     m_pipelines.clear();
+    m_computePipelines.clear();
+    m_pipelineLayouts.clear();
+    m_bindGroupLayouts.clear();
+    m_bindGroups.clear();
+    m_bundles.clear();
+    m_querySets.clear();
     m_commands.clear();
     wpe_webgpu_device_mark_destroyed(m_native.get());
     m_native.reset();
@@ -129,16 +131,9 @@ bool WPEPrototypeDeviceState::waitForQueue()
 
 RefPtr<Buffer> WPEPrototypeDeviceState::createBuffer(const BufferDescriptor& descriptor)
 {
-    if (!m_native || !validBufferDescriptor(descriptor)) {
-        reportValidationError("Invalid WPE WebGPU buffer descriptor or lost device"_s);
-        return nullptr;
-    }
-
     auto buffer = WPEWebGPUBuffer::create(m_native.get(), descriptor, this);
     if (!buffer) {
-        // The native C ABI does not distinguish allocation failures from
-        // other device errors. Do not misreport these as validation or OOM.
-        reportInternalError("Native WPE WebGPU buffer creation failed"_s);
+        reportNativeFailure("Buffer creation"_s);
         return nullptr;
     }
     m_buffers.add(*buffer);
@@ -180,53 +175,7 @@ void WPEPrototypeDeviceState::submit(const Vector<Ref<CommandBuffer>>& commands)
         handles.append(static_cast<const WPEPrototypeCommandBuffer&>(command.get()).native());
     }
     if (!wpe_webgpu_queue_submit(m_native.get(), handles.span().data(), handles.size()))
-        reportValidationError("WPE WebGPU queue submission rejected"_s);
-}
-
-RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& descriptor)
-{
-    if (!m_native || !supportsWPEPrototypeTextureDescriptor(m_native.get(), descriptor)) {
-        if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0) {
-            static thread_local unsigned rejected = 0;
-            if (rejected++ < 8)
-                g_printerr("WPE WebGPU rejected texture format=%u usage=%u mips=%u samples=%u viewCount=%zu firstView=%u\n", static_cast<unsigned>(descriptor.format), descriptor.usage.toRaw(), descriptor.mipLevelCount, descriptor.sampleCount, static_cast<size_t>(descriptor.viewFormats.size()), descriptor.viewFormats.isEmpty() ? 0 : static_cast<unsigned>(descriptor.viewFormats[0]));
-        }
-        reportValidationError("Invalid WPE WebGPU texture descriptor or lost device"_s);
-        return nullptr;
-    }
-    auto texture = createWPEPrototypeTexture(m_native.get(), descriptor, this);
-    if (!texture) {
-        reportInternalError("Native WPE WebGPU texture creation failed"_s);
-        return nullptr;
-    }
-    m_textures.add(*texture);
-    return texture;
-}
-
-RefPtr<Sampler> WPEPrototypeDeviceState::createSampler(const SamplerDescriptor& descriptor)
-{
-    auto sampler = createWPEPrototypeSampler(native(), descriptor);
-    if (sampler)
-        m_samplers.add(*sampler);
-    return sampler;
-}
-
-RefPtr<ShaderModule> WPEPrototypeDeviceState::createShaderModule(const ShaderModuleDescriptor& descriptor)
-{
-    auto module = createWPEPrototypeShaderModule(native(), descriptor);
-    if (module)
-        m_shaders.add(*module);
-    return module;
-}
-
-RefPtr<RenderPipeline> WPEPrototypeDeviceState::createRenderPipeline(const RenderPipelineDescriptor& descriptor)
-{
-    if (!native())
-        return nullptr;
-    auto pipeline = createWPEPrototypeRenderPipeline(*this, descriptor);
-    if (pipeline)
-        m_pipelines.add(*pipeline);
-    return pipeline;
+        reportNativeFailure("Queue submission"_s);
 }
 
 void WPEPrototypeDeviceState::pushErrorScope(ErrorFilter filter)
@@ -279,6 +228,18 @@ void WPEPrototypeDeviceState::reportValidationError(const String& message)
 void WPEPrototypeDeviceState::reportInternalError(const String& message)
 {
     reportError(ErrorFilter::Internal, InternalError::create(message));
+}
+
+void WPEPrototypeDeviceState::reportFailure(const WPENativeFailure& failure)
+{
+    switch (failure.kind) {
+    case WPENativeFailure::Kind::Validation:
+        return reportValidationError(failure.message);
+    case WPENativeFailure::Kind::OutOfMemory:
+        return reportError(ErrorFilter::OutOfMemory, OutOfMemoryError::create());
+    case WPENativeFailure::Kind::Internal:
+        return reportInternalError(failure.message);
+    }
 }
 
 void WPEPrototypeDeviceState::reportError(ErrorFilter filter, Error&& error)

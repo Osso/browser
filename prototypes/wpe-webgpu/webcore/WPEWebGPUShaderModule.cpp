@@ -1,6 +1,4 @@
 #include "config.h"
-#include "WPEWebGPUShaderModule.h"
-
 #include "WPEWebGPUDevice.h"
 
 #include <WebCore/WebGPUCompilationInfo.h>
@@ -8,6 +6,7 @@
 #include <memory>
 #include <wpe_webgpu_shader.h>
 #include <wtf/Assertions.h>
+#include <wtf/text/CString.h>
 
 namespace WebCore::WebGPU {
 
@@ -65,20 +64,18 @@ wpe_webgpu_shader_module* WPEPrototypeDeviceState::nativeShader(const ShaderModu
     return static_cast<const WPEWebGPUShaderModule&>(module).native();
 }
 
-RefPtr<ShaderModule> createWPEPrototypeShaderModule(wpe_webgpu_device* device, const ShaderModuleDescriptor& descriptor)
+WPEResult<ShaderModule> WPEPrototypeDeviceState::createShaderModule(const ShaderModuleDescriptor& descriptor)
 {
-    if (!device || !descriptor.hints.isEmpty())
-        return nullptr;
-    auto code = descriptor.code.tryGetUTF8();
-    if (!code)
-        return nullptr;
-    auto bytes = byteCast<uint8_t>(code->span());
-    NativeShaderModule backing(wpe_webgpu_shader_module_create(device, bytes.data(), bytes.size()), wpe_webgpu_shader_module_release);
+    // Compilation hints do not change the result, so they are not passed on.
+    auto code = descriptor.code.utf8();
+    auto bytes = byteCast<uint8_t>(code.span());
+    NativeShaderModule backing(wpe_webgpu_shader_module_create(native(), bytes.data(), bytes.size()), wpe_webgpu_shader_module_release);
     if (!backing)
-        return nullptr;
+        return makeUnexpected(takeWPENativeFailure("Shader module creation"_s));
     auto shader = adoptRef(*new WPEWebGPUShaderModule(WTF::move(backing)));
     shader->setLabel(String { descriptor.label });
-    return shader;
+    m_shaders.add(shader.get());
+    return Ref<ShaderModule> { WTF::move(shader) };
 }
 
 } // namespace WebCore::WebGPU

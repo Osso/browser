@@ -4,29 +4,31 @@
 #include <WebCore/WebGPUBindGroupLayout.h>
 #include <WebCore/WebGPUBuffer.h>
 #include <WebCore/WebGPUCommandBuffer.h>
+#include <WebCore/WebGPUComputePipeline.h>
 #include <WebCore/WebGPUDevice.h>
 #include <WebCore/WebGPUPipelineLayout.h>
+#include <WebCore/WebGPUQuerySet.h>
+#include <WebCore/WebGPURenderBundle.h>
 #include <WebCore/WebGPURenderPipeline.h>
 #include <WebCore/WebGPUShaderModule.h>
 #include <WebCore/WebGPUSampler.h>
-#include <wpe_webgpu_sampler.h>
 #include <WebCore/WebGPUTexture.h>
-#include <WebCore/WebGPUTextureFormat.h>
-#include <WebCore/WebGPUTextureUsage.h>
 #include <WebCore/WebGPUTextureView.h>
+#include "WPEWebGPUNative.h"
 #include <memory>
 #include <wpe_webgpu_dmabuf.h>
-#include <wpe_webgpu_pipeline.h>
+#include <wpe_webgpu_pass.h>
+#include <wtf/Expected.h>
 #include <wtf/WeakHashSet.h>
-
-struct wpe_webgpu_bind_group;
 
 namespace WebCore::WebGPU {
 
 struct BindGroupDescriptor;
 struct BindGroupLayoutDescriptor;
+struct ComputePipelineDescriptor;
 struct DeviceDescriptor;
 struct PipelineLayoutDescriptor;
+struct QuerySetDescriptor;
 struct TextureDescriptor;
 struct ShaderModuleDescriptor;
 struct RenderPipelineDescriptor;
@@ -42,6 +44,8 @@ inline bool supportsWPEPresentTextureFormat(TextureFormat format, std::optional<
         return false;
     }
 }
+
+template<typename Resource> using WPEResult = Expected<Ref<Resource>, WPENativeFailure>;
 
 // Native-backed subset, usable without exposing a WebCore Device. All state
 // access takes place on the owning WebGPU stream thread. Queue references can
@@ -67,13 +71,26 @@ public:
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
     wpe_webgpu_texture* nativeTexture(const Texture&) const;
     wpe_webgpu_texture_view* nativeView(const TextureView&) const;
+    // The default view, which the texture keeps.
+    wpe_webgpu_texture_view* nativeView(const Texture&) const;
     wpe_webgpu_sampler* nativeSampler(const Sampler&) const;
     RefPtr<Sampler> createSampler(const SamplerDescriptor&);
     wpe_webgpu_shader_module* nativeShader(const ShaderModule&) const;
     wpe_webgpu_render_pipeline* nativePipeline(const RenderPipeline&) const;
-    RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor&);
-    RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor&);
+    wpe_webgpu_compute_pipeline* nativePipeline(const ComputePipeline&) const;
+    wpe_webgpu_render_bundle* nativeBundle(const RenderBundle&) const;
+    wpe_webgpu_query_set* nativeQuerySet(const QuerySet&) const;
+    // The caller reports the failure of these.
+    WPEResult<ShaderModule> createShaderModule(const ShaderModuleDescriptor&);
+    WPEResult<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor&);
+    WPEResult<ComputePipeline> createComputePipeline(const ComputePipelineDescriptor&);
+    // A null handle gives an invalid bundle.
+    Ref<RenderBundle> adoptRenderBundle(wpe_webgpu_render_bundle*);
+    // Reports a failure, and then returns an invalid query set.
+    Ref<QuerySet> createQuerySet(const QuerySetDescriptor&);
     RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor&);
+    // A null handle gives an invalid layout.
+    Ref<BindGroupLayout> adoptBindGroupLayout(wpe_webgpu_bind_group_layout*);
     bool isValidBindGroupLayout(const BindGroupLayout&) const;
     wpe_webgpu_bind_group_layout* nativeLayout(const BindGroupLayout&) const;
     RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor&);
@@ -91,6 +108,8 @@ public:
     void pauseAllErrorReporting(bool pause) { m_paused = pause; }
     void reportValidationError(const String&);
     void reportInternalError(const String&);
+    void reportFailure(const WPENativeFailure&);
+    void reportNativeFailure(ASCIILiteral operation) { reportFailure(takeWPENativeFailure(operation)); }
 
 private:
     struct ErrorScope {
@@ -103,13 +122,14 @@ private:
     NativeDevice m_native;
     WeakHashSet<Buffer> m_buffers;
     WeakHashSet<Texture> m_textures;
-    friend class WPEWebGPUTexture;
+    friend class WPEWebGPUTexture; // Registers its views.
     WeakHashSet<TextureView> m_views;
     WeakHashSet<ShaderModule> m_shaders;
     WeakHashSet<Sampler> m_samplers;
     WeakHashSet<RenderPipeline> m_pipelines;
-    friend class WPEWebGPURenderPipeline;
-    Ref<BindGroupLayout> adoptBindGroupLayout(wpe_webgpu_bind_group_layout*);
+    WeakHashSet<ComputePipeline> m_computePipelines;
+    WeakHashSet<RenderBundle> m_bundles;
+    WeakHashSet<QuerySet> m_querySets;
     WeakHashSet<BindGroupLayout> m_bindGroupLayouts;
     WeakHashSet<BindGroup> m_bindGroups;
     WeakHashSet<PipelineLayout> m_pipelineLayouts;

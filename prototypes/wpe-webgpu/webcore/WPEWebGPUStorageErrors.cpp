@@ -60,7 +60,8 @@ public:
 private:
     RefPtr<TextureView> createView(const std::optional<TextureViewDescriptor>& descriptor) final
     {
-        return createWPEInvalidTextureView(m_state.get(), descriptor);
+        m_state->reportValidationError("Cannot create a view of an invalid WPE WebGPU texture"_s);
+        return createWPEInvalidTextureView(descriptor);
     }
 
     void destroy() final { }
@@ -93,12 +94,11 @@ Ref<Texture> createWPEInvalidTexture(WPEPrototypeDeviceState& state, const Textu
     return texture;
 }
 
-Ref<TextureView> createWPEInvalidTextureView(WPEPrototypeDeviceState& state, const std::optional<TextureViewDescriptor>& descriptor)
+Ref<TextureView> createWPEInvalidTextureView(const std::optional<TextureViewDescriptor>& descriptor)
 {
     auto view = adoptRef(*new WPEInvalidTextureView);
     if (descriptor)
         view->setLabel(String { descriptor->label });
-    state.reportValidationError("WPE WebGPU texture view creation failed"_s);
     return view;
 }
 

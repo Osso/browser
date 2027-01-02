@@ -583,7 +583,7 @@ fn rejected_calls_report_the_reason_from_wgpu() {
     let descriptor = pipeline_descriptor(&module, &fragment, &mismatch);
     assert!(unsafe { wpe_webgpu_render_pipeline_create(&device, &descriptor) }.is_null());
     let message = last_error().expect("pipeline error");
-    assert!(message.contains("Rgba8Uint"), "{message}");
+    assert!(message.contains("Color state [0] is invalid"), "{message}");
 
     let source = "@compute @workgroup_size(1) fn main() { missing(); }";
     let handle = unsafe {

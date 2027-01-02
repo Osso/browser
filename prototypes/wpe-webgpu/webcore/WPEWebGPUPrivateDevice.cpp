@@ -1,13 +1,13 @@
 #include "config.h"
 #include "WPEWebGPUPrivateDevice.h"
 
-#include "WPEWebGPUBundleErrors.h"
 #include "WPEWebGPUCommandEncoder.h"
 #include "WPEWebGPUPipelineErrors.h"
 #include "WPEWebGPUStorageErrors.h"
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPULimits.h"
 #include "WPEWebGPUQueue.h"
+#include "WPEWebGPURenderBundle.h"
 #include <WebCore/WebGPUBindGroup.h>
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPUCommandEncoderDescriptor.h>
@@ -35,8 +35,7 @@ struct DeviceBackings {
 std::optional<DeviceBackings> createDeviceBackings(WPEPrototypeDeviceState& state)
 {
     auto queue = createWPEPrototypeQueue(state);
-    // Mirror the private startup sequence: the empty render pass invalidates
-    // the encoder before finish, so the resulting commands are not executable.
+    // The passes stay open at finish, so neither they nor the commands are valid.
     state.pauseAllErrorReporting(true);
     auto resumeReporting = makeScopeExit([&] { state.pauseAllErrorReporting(false); });
     auto encoder = createWPEPrototypeCommandEncoder(state);
@@ -106,29 +105,28 @@ private:
 
     RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor& descriptor) final
     {
-        if (auto module = m_state->createShaderModule(descriptor))
-            return module;
-        constexpr auto reason = "WPE WebGPU shader module creation was rejected"_s;
-        m_state->reportValidationError(reason);
-        return createWPEInvalidShaderModule(reason);
+        auto module = m_state->createShaderModule(descriptor);
+        if (module)
+            return WTF::move(*module);
+        m_state->reportFailure(module.error());
+        return createWPEInvalidShaderModule(module.error().message);
     }
 
     RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor& descriptor) final
     {
-        if (auto pipeline = m_state->createRenderPipeline(descriptor))
-            return pipeline;
-        m_state->reportValidationError("WPE WebGPU render pipeline creation was rejected"_s);
+        auto pipeline = m_state->createRenderPipeline(descriptor);
+        if (pipeline)
+            return WTF::move(*pipeline);
+        m_state->reportFailure(pipeline.error());
         return createWPEInvalidRenderPipeline(m_state);
     }
 
     void createRenderPipelineAsync(const RenderPipelineDescriptor& descriptor, CompletionHandler<void(RefPtr<RenderPipeline>&&, String&&)>&& callback) final
     {
         auto pipeline = m_state->createRenderPipeline(descriptor);
-        if (!pipeline) {
-            callback(nullptr, "WPE WebGPU render pipeline creation was rejected"_s);
-            return;
-        }
-        callback(WTF::move(pipeline), ""_s);
+        if (!pipeline)
+            return callback(nullptr, WTF::move(pipeline.error().message));
+        callback(WTF::move(*pipeline), ""_s);
     }
 
     RefPtr<CommandEncoder> createCommandEncoder(const std::optional<CommandEncoderDescriptor>& descriptor) final
@@ -151,7 +149,6 @@ private:
     {
         if (auto sampler = m_state->createSampler(descriptor))
             return sampler;
-        m_state->reportValidationError("WPE WebGPU sampler creation was rejected"_s);
         return createWPEInvalidSampler();
     }
 
@@ -168,28 +165,29 @@ private:
         return createWPEInvalidBindGroup();
     }
 
-    RefPtr<ComputePipeline> createComputePipeline(const ComputePipelineDescriptor&) final
+    RefPtr<ComputePipeline> createComputePipeline(const ComputePipelineDescriptor& descriptor) final
     {
-        m_state->reportValidationError("WPE WebGPU compute pipelines are not supported"_s);
+        auto pipeline = m_state->createComputePipeline(descriptor);
+        if (pipeline)
+            return WTF::move(*pipeline);
+        m_state->reportFailure(pipeline.error());
         return createWPEInvalidComputePipeline(m_state);
     }
 
-    void createComputePipelineAsync(const ComputePipelineDescriptor&, CompletionHandler<void(RefPtr<ComputePipeline>&&, String&&)>&& callback) final
+    void createComputePipelineAsync(const ComputePipelineDescriptor& descriptor, CompletionHandler<void(RefPtr<ComputePipeline>&&, String&&)>&& callback) final
     {
-        callback(nullptr, "WPE WebGPU compute pipelines are not supported"_s);
+        auto pipeline = m_state->createComputePipeline(descriptor);
+        if (!pipeline)
+            return callback(nullptr, WTF::move(pipeline.error().message));
+        callback(WTF::move(*pipeline), ""_s);
     }
 
-    RefPtr<RenderBundleEncoder> createRenderBundleEncoder(const RenderBundleEncoderDescriptor&) final
+    RefPtr<RenderBundleEncoder> createRenderBundleEncoder(const RenderBundleEncoderDescriptor& descriptor) final
     {
-        m_state->reportValidationError("WPE WebGPU render bundles are not supported"_s);
-        return createWPEInvalidRenderBundleEncoder(m_state);
+        return createWPEWebGPURenderBundleEncoder(m_state, descriptor);
     }
 
-    RefPtr<QuerySet> createQuerySet(const QuerySetDescriptor&) final
-    {
-        m_state->reportValidationError("WPE WebGPU query sets are not supported"_s);
-        return createWPEInvalidQuerySet();
-    }
+    RefPtr<QuerySet> createQuerySet(const QuerySetDescriptor& descriptor) final { return m_state->createQuerySet(descriptor); }
 
     void pushErrorScope(ErrorFilter filter) final { m_state->pushErrorScope(filter); }
     void popErrorScope(WPEPrototypeDeviceState::ErrorCallback&& callback) final { m_state->popErrorScope(WTF::move(callback)); }

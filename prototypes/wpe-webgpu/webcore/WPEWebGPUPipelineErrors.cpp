@@ -23,7 +23,7 @@ private:
 class InvalidShaderModule final : public ShaderModule {
 public:
     explicit InvalidShaderModule(const String& reason)
-        : m_reason(reason.isEmpty() ? "WPE WebGPU shader module creation failed"_s : reason)
+        : m_reason(reason)
     {
     }
 

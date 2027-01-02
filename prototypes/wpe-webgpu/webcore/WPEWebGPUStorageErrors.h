@@ -18,7 +18,6 @@ struct TextureViewDescriptor;
 Ref<Buffer> createWPEInvalidBuffer(WPEPrototypeDeviceState&, const BufferDescriptor&);
 Ref<Texture> createWPEInvalidTexture(WPEPrototypeDeviceState&, const TextureDescriptor&);
 
-// Reports a validation error for the failed view creation.
-Ref<TextureView> createWPEInvalidTextureView(WPEPrototypeDeviceState&, const std::optional<TextureViewDescriptor>&);
+Ref<TextureView> createWPEInvalidTextureView(const std::optional<TextureViewDescriptor>&);
 
 } // namespace WebCore::WebGPU

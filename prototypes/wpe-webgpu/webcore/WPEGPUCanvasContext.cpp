@@ -14,6 +14,7 @@
 #include "GPUPresentationContextDescriptor.h"
 #include "HTMLCanvasElement.h"
 #include "Settings.h"
+#include "TextureMapperFlags.h"
 #include <wtf/TZoneMallocInlines.h>
 
 namespace WebCore {
@@ -67,7 +68,6 @@ static bool supportsConfiguration(const GPUCanvasConfiguration& configuration)
 {
     constexpr auto supportedUsage = GPUTextureUsage::RENDER_ATTACHMENT | GPUTextureUsage::COPY_SRC;
     return supportsCanvasFormats(configuration)
-        && configuration.alphaMode == GPUCanvasAlphaMode::Opaque
         && configuration.colorSpace == PredefinedColorSpace::SRGB
         && configuration.toneMapping.mode == GPUCanvasToneMappingMode::Standard
         && (configuration.usage & GPUTextureUsage::RENDER_ATTACHMENT)
@@ -99,7 +99,7 @@ private:
         if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0)
             g_printerr("WPE WebGPU configure: format=%u usage=%u alpha=%u supported=%d\n", static_cast<unsigned>(configuration.format), configuration.usage, static_cast<unsigned>(configuration.alphaMode), supportsConfiguration(configuration));
         if (!supportsConfiguration(configuration))
-            return Exception { ExceptionCode::TypeError, "Unsupported WPE WebGPU canvas configuration (requires RGBA8 or BGRA8, opaque, sRGB, standard tone mapping, no view formats or one matching sRGB view format, and render attachment with optional copy source)"_s };
+            return Exception { ExceptionCode::TypeError, "Unsupported WPE WebGPU canvas configuration (requires RGBA8 or BGRA8, sRGB, standard tone mapping, no view formats or one matching sRGB view format, and render attachment with optional copy source)"_s };
         reset();
         if (!configureDrawingBuffer(configuration)) {
             markCanvasChanged();
@@ -210,8 +210,11 @@ private:
             g_printerr("WPE WebGPU %s canvas display handoff: %dx%d fourcc=0x%x\n", htmlCanvas() ? "HTML" : "offscreen", attributes->size.width(), attributes->size.height(), attributes->fourcc.value);
             m_reportedHandoff = true;
         }
+        OptionSet<TextureMapperFlags> flags;
+        if (!isConfiguredOpaque())
+            flags.add(TextureMapperFlags::ShouldBlend);
         m_displayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferDMABuf::create(
-            DMABufBuffer::create(WTF::move(*attributes)), { }, nullptr));
+            DMABufBuffer::create(WTF::move(*attributes)), flags, nullptr));
     }
 
     bool isSurfaceBufferTransparentBlack(SurfaceBuffer surface) const final
@@ -223,7 +226,8 @@ private:
     // transfer path. Returning null makes those operations fail closed.
     RefPtr<ImageBuffer> surfaceBufferToImageBuffer(SurfaceBuffer) final { return nullptr; }
     RefPtr<ImageBuffer> transferToImageBuffer() final { return nullptr; }
-    bool isOpaque() const final { return m_hasDisplayedFrame; }
+    bool isOpaque() const final { return m_hasDisplayedFrame && isConfiguredOpaque(); }
+    bool isConfiguredOpaque() const { return m_configuration && m_configuration->alphaMode == GPUCanvasAlphaMode::Opaque; }
 
     const Ref<GPUCompositorIntegration> m_compositor;
     const Ref<GPUPresentationContext> m_presentation;

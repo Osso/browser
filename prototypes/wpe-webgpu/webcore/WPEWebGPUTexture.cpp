@@ -4,90 +4,46 @@
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUStorageErrors.h"
 #include <WebCore/WebGPUImageCopyTexture.h>
-
+#include <WebCore/WebGPUImageDataLayout.h>
 #include <WebCore/WebGPUTextureDescriptor.h>
-#include <WebCore/WebGPUTextureView.h>
 #include <WebCore/WebGPUTextureViewDescriptor.h>
-#include <memory>
-#include <wpe_webgpu_texture.h>
 #include <wtf/Assertions.h>
 
 namespace WebCore::WebGPU {
 
-static std::optional<Extent3DDict> resolveExtent(const Extent3D& extent)
+std::optional<wpe_webgpu_extent> nativeExtent(const Extent3D& extent)
 {
-    return WTF::switchOn(extent, [](const Vector<IntegerCoordinate>& coordinates) -> std::optional<Extent3DDict> {
+    return WTF::switchOn(extent, [](const Vector<IntegerCoordinate>& coordinates) -> std::optional<wpe_webgpu_extent> {
         if (coordinates.isEmpty() || coordinates.size() > 3)
             return std::nullopt;
-        return Extent3DDict { coordinates[0], coordinates.size() > 1 ? coordinates[1] : 1, coordinates.size() > 2 ? coordinates[2] : 1 }; }, [](const Extent3DDict& dimensions) -> std::optional<Extent3DDict> { return dimensions; });
+        return wpe_webgpu_extent { coordinates[0], coordinates.size() > 1 ? coordinates[1] : 1, coordinates.size() > 2 ? coordinates[2] : 1 };
+    }, [](const Extent3DDict& dimensions) -> std::optional<wpe_webgpu_extent> {
+        return wpe_webgpu_extent { dimensions.width, dimensions.height, dimensions.depthOrArrayLayers };
+    });
 }
 
 static std::optional<Origin3DDict> resolveOrigin(const Origin3D& origin)
 {
-    return WTF::switchOn(origin, [](const Vector<IntegerCoordinate>& coords) -> std::optional<Origin3DDict> {
-        if (coords.size() > 3)
+    return WTF::switchOn(origin, [](const Vector<IntegerCoordinate>& coordinates) -> std::optional<Origin3DDict> {
+        if (coordinates.size() > 3)
             return std::nullopt;
-        return Origin3DDict { coords.size() ? coords[0] : 0, coords.size() > 1 ? coords[1] : 0, coords.size() > 2 ? coords[2] : 0 }; }, [](const Origin3DDict& coords) -> std::optional<Origin3DDict> { return coords; });
+        return Origin3DDict { coordinates.size() ? coordinates[0] : 0, coordinates.size() > 1 ? coordinates[1] : 0, coordinates.size() > 2 ? coordinates[2] : 0 };
+    }, [](const Origin3DDict& coordinates) -> std::optional<Origin3DDict> {
+        return coordinates;
+    });
 }
 
-std::optional<WPEPrototypeTextureRegion> resolveWPEPrototypeTextureRegion(const ImageCopyTexture& copy, const Extent3D& size)
+std::optional<wpe_webgpu_texture_copy> nativeTextureCopy(const WPEPrototypeDeviceState& state, const ImageCopyTexture& copy)
 {
-    auto extent = resolveExtent(size);
     auto origin = copy.origin ? resolveOrigin(*copy.origin) : Origin3DDict { };
-    if (copy.mipLevel || copy.aspect != TextureAspect::All || !origin || origin->z || !extent || extent->depthOrArrayLayers != 1)
+    if (!origin)
         return std::nullopt;
-    return WPEPrototypeTextureRegion { origin->x, origin->y, extent->width, extent->height };
+    return wpe_webgpu_texture_copy { state.nativeTexture(copy.texture.get()), copy.mipLevel, origin->x, origin->y, origin->z, wpeNative(copy.aspect) };
 }
 
-static std::optional<uint32_t> nativeFormat(TextureFormat format)
+wpe_webgpu_buffer_layout nativeBufferLayout(const ImageDataLayout& layout)
 {
-    switch (format) {
-    case TextureFormat::Rgba8unorm:
-        return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM;
-    case TextureFormat::Bgra8unorm:
-        return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM;
-    case TextureFormat::Rgba8unormSRGB:
-        return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM_SRGB;
-    case TextureFormat::Bgra8unormSRGB:
-        return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM_SRGB;
-    case TextureFormat::Rgba16float:
-        return WPE_WEBGPU_TEXTURE_FORMAT_RGBA16_FLOAT;
-    default:
-        return std::nullopt;
-    }
-}
-
-static std::optional<wpe_webgpu_texture_descriptor> resolveDescriptor(const TextureDescriptor& descriptor)
-{
-    constexpr TextureUsageFlags supportedUsage { TextureUsage::CopySource, TextureUsage::CopyDestination, TextureUsage::TextureBinding, TextureUsage::RenderAttachment };
-    static_assert(static_cast<uint32_t>(TextureUsage::CopySource) == WPE_WEBGPU_TEXTURE_COPY_SRC);
-    static_assert(static_cast<uint32_t>(TextureUsage::CopyDestination) == WPE_WEBGPU_TEXTURE_COPY_DST);
-    static_assert(static_cast<uint32_t>(TextureUsage::TextureBinding) == WPE_WEBGPU_TEXTURE_BINDING);
-    static_assert(static_cast<uint32_t>(TextureUsage::RenderAttachment) == WPE_WEBGPU_TEXTURE_RENDER_ATTACHMENT);
-
-    auto extent = resolveExtent(descriptor.size);
-    auto format = nativeFormat(descriptor.format);
-    if (!extent || !extent->width || !extent->height || extent->depthOrArrayLayers != 1 || !format)
-        return std::nullopt;
-    if (descriptor.dimension != TextureDimension::_2d || descriptor.mipLevelCount != 1 || descriptor.sampleCount != 1)
-        return std::nullopt;
-    if (!descriptor.usage || !descriptor.usage.containsOnly(supportedUsage) || !descriptor.viewFormats.isEmpty())
-        return std::nullopt;
-
-    return wpe_webgpu_texture_descriptor {
-        extent->width, extent->height, extent->depthOrArrayLayers,
-        descriptor.mipLevelCount, descriptor.sampleCount, WPE_WEBGPU_TEXTURE_DIMENSION_2D,
-        *format, descriptor.usage.toRaw()
-    };
-}
-
-static bool isFullTextureView(const TextureViewDescriptor& descriptor, TextureUsageFlags usage)
-{
-    return descriptor.dimension.value_or(TextureViewDimension::_2d) == TextureViewDimension::_2d
-        && (!descriptor.usage || descriptor.usage == usage)
-        && descriptor.aspect == TextureAspect::All
-        && !descriptor.baseMipLevel && descriptor.mipLevelCount.value_or(1) == 1
-        && !descriptor.baseArrayLayer && descriptor.arrayLayerCount.value_or(1) == 1;
+    return { layout.offset, wpeNative(layout.bytesPerRow), wpeNative(layout.rowsPerImage) };
 }
 
 using NativeTexture = std::unique_ptr<wpe_webgpu_texture, decltype(&wpe_webgpu_texture_release)>;
@@ -110,39 +66,49 @@ private:
 
 class WPEWebGPUTexture final : public Texture {
 public:
-    WPEWebGPUTexture(NativeTexture&& backing, TextureFormat format, TextureUsageFlags usage, WPEPrototypeDeviceState* owner, std::optional<TextureFormat> viewFormat = std::nullopt)
+    WPEWebGPUTexture(NativeTexture&& backing, WPEPrototypeDeviceState& owner)
         : m_backing(WTF::move(backing))
-        , m_format(format)
-        , m_viewFormat(viewFormat)
-        , m_usage(usage)
         , m_owner(owner)
     {
     }
 
     wpe_webgpu_texture* native() const { return m_backing.get(); }
 
+    wpe_webgpu_texture_view* defaultView() const
+    {
+        if (!m_defaultView)
+            m_defaultView = createNativeView({ });
+        return m_defaultView.get();
+    }
+
 private:
+    NativeTextureView createNativeView(const TextureViewDescriptor& descriptor) const
+    {
+        wpe_webgpu_texture_view_descriptor native {
+            .format = wpeNative(descriptor.format),
+            .dimension = wpeNative(descriptor.dimension),
+            .usage = descriptor.usage.toRaw(),
+            .aspect = wpeNative(descriptor.aspect),
+            .base_mip_level = descriptor.baseMipLevel,
+            .mip_level_count = wpeNative(descriptor.mipLevelCount),
+            .base_array_layer = descriptor.baseArrayLayer,
+            .array_layer_count = wpeNative(descriptor.arrayLayerCount),
+        };
+        return { wpe_webgpu_texture_create_view(m_backing.get(), &native), wpe_webgpu_texture_view_release };
+    }
+
     RefPtr<TextureView> createView(const std::optional<TextureViewDescriptor>& descriptor) final
     {
-        auto format = descriptor ? descriptor->format.value_or(m_format) : m_format;
-        if ((format != m_format && format != m_viewFormat) || (descriptor && !isFullTextureView(*descriptor, m_usage)))
-            return invalidView(descriptor);
-        NativeTextureView backing(wpe_webgpu_texture_create_view_with_format(m_backing.get(), *nativeFormat(format)), wpe_webgpu_texture_view_release);
-        if (!backing)
-            return invalidView(descriptor);
+        auto backing = createNativeView(descriptor.value_or(TextureViewDescriptor { }));
+        if (!backing) {
+            m_owner->reportNativeFailure("Texture view creation"_s);
+            return createWPEInvalidTextureView(descriptor);
+        }
         auto view = adoptRef(*new WPEWebGPUTextureView(WTF::move(backing)));
-        if (m_owner)
-            m_owner->m_views.add(view.get());
+        m_owner->m_views.add(view.get());
         if (descriptor)
             view->setLabel(String { descriptor->label });
         return view;
-    }
-
-    RefPtr<TextureView> invalidView(const std::optional<TextureViewDescriptor>& descriptor)
-    {
-        if (!m_owner)
-            return nullptr;
-        return createWPEInvalidTextureView(*m_owner, descriptor);
     }
 
     void destroy() final { wpe_webgpu_texture_destroy(m_backing.get()); }
@@ -150,10 +116,8 @@ private:
     void setLabelInternal(const String&) final { } // WebCore retains the label.
 
     NativeTexture m_backing;
-    TextureFormat m_format;
-    std::optional<TextureFormat> m_viewFormat;
-    TextureUsageFlags m_usage;
-    RefPtr<WPEPrototypeDeviceState> m_owner;
+    mutable NativeTextureView m_defaultView { nullptr, wpe_webgpu_texture_view_release };
+    const Ref<WPEPrototypeDeviceState> m_owner;
 };
 
 wpe_webgpu_texture* WPEPrototypeDeviceState::nativeTexture(const Texture& texture) const
@@ -170,16 +134,48 @@ wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const TextureView& 
     return static_cast<const WPEWebGPUTextureView&>(view).native();
 }
 
+wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const Texture& texture) const
+{
+    if (!native() || !m_textures.contains(texture))
+        return nullptr;
+    return static_cast<const WPEWebGPUTexture&>(texture).defaultView();
+}
+
+RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& descriptor)
+{
+    auto size = nativeExtent(descriptor.size);
+    if (!size) {
+        reportValidationError("Texture creation failed: the size needs one to three numbers"_s);
+        return nullptr;
+    }
+    auto viewFormats = descriptor.viewFormats.map([](auto format) { return wpeNative(format); });
+    wpe_webgpu_texture_descriptor resolved {
+        .size = *size,
+        .mip_level_count = descriptor.mipLevelCount,
+        .sample_count = descriptor.sampleCount,
+        .dimension = wpeNative(descriptor.dimension),
+        .format = wpeNative(descriptor.format),
+        .usage = descriptor.usage.toRaw(),
+        .view_formats = viewFormats.span().data(),
+        .view_format_count = viewFormats.size(),
+    };
+    NativeTexture backing(wpe_webgpu_texture_create(native(), &resolved), wpe_webgpu_texture_release);
+    if (!backing) {
+        reportNativeFailure("Texture creation"_s);
+        return nullptr;
+    }
+    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), *this));
+    texture->setLabel(String { descriptor.label });
+    m_textures.add(texture.get());
+    return texture;
+}
+
 RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage, TextureFormat format, std::optional<TextureFormat> viewFormat)
 {
-    if (!supportsWPEPresentTextureFormat(format, viewFormat))
-        return nullptr;
-    auto resolved = nativeFormat(format);
-    auto resolvedView = viewFormat ? *nativeFormat(*viewFormat) : 0;
-    NativeTexture backing(wpe_webgpu_dmabuf_texture_create_with_view_format(native(), width, height, usage.toRaw(), *resolved, resolvedView), wpe_webgpu_texture_release);
+    NativeTexture backing(wpe_webgpu_dmabuf_texture_create(native(), width, height, usage.toRaw(), wpeNative(format), wpeNative(viewFormat)), wpe_webgpu_texture_release);
     if (!backing)
         return nullptr;
-    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), format, usage, this, viewFormat));
+    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), *this));
     m_textures.add(texture.get());
     return texture;
 }
@@ -192,25 +188,6 @@ bool WPEPrototypeDeviceState::isPresentTextureLive(const Texture& texture) const
 bool WPEPrototypeDeviceState::exportSubmittedFrame(Texture& texture, wpe_webgpu_dmabuf_frame& frame)
 {
     return wpe_webgpu_dmabuf_texture_export_after_render(native(), nativeTexture(texture), &frame);
-}
-
-bool supportsWPEPrototypeTextureDescriptor(wpe_webgpu_device* device, const TextureDescriptor& descriptor)
-{
-    auto resolved = resolveDescriptor(descriptor);
-    return resolved && wpe_webgpu_texture_descriptor_supported(device, &*resolved);
-}
-
-RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device* device, const TextureDescriptor& descriptor, WPEPrototypeDeviceState* owner)
-{
-    auto resolved = resolveDescriptor(descriptor);
-    if (!resolved)
-        return nullptr;
-    NativeTexture backing(wpe_webgpu_texture_create(device, &*resolved), wpe_webgpu_texture_release);
-    if (!backing)
-        return nullptr;
-    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), descriptor.format, descriptor.usage, owner));
-    texture->setLabel(String { descriptor.label });
-    return texture;
 }
 
 } // namespace WebCore::WebGPU

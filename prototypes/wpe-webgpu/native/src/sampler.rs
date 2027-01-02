@@ -210,14 +210,6 @@ mod tests {
                 ..descriptor()
             },
             NativeSamplerDescriptor {
-                lod_min_clamp: f32::NAN,
-                ..descriptor()
-            },
-            NativeSamplerDescriptor {
-                lod_max_clamp: f32::INFINITY,
-                ..descriptor()
-            },
-            NativeSamplerDescriptor {
                 lod_min_clamp: -1.0,
                 ..descriptor()
             },

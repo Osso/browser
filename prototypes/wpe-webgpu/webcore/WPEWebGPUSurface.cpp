@@ -28,8 +28,7 @@ bool supportsConfiguration(const CanvasConfiguration& configuration, std::option
         && supportsWPEPresentTextureFormat(configuration.format, viewFormat)
         && (configuration.usage == TextureUsageFlags { TextureUsage::RenderAttachment } || configuration.usage == renderAndCopy)
         && configuration.colorSpace == PredefinedColorSpace::SRGB
-        && configuration.toneMappingMode == CanvasToneMappingMode::Standard
-        && configuration.compositingAlphaMode == CanvasAlphaMode::Opaque;
+        && configuration.toneMappingMode == CanvasToneMappingMode::Standard;
 }
 
 class WPECompositorIntegration final : public CompositorIntegration {

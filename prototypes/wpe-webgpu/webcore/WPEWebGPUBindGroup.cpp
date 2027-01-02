@@ -34,8 +34,11 @@ String convertResource(WPEPrototypeDeviceState& state, const BindingResource& re
                 return "WPE WebGPU bind group sampler is invalid or belongs to another device"_s;
             return { };
         },
-        [](const std::reference_wrapper<Texture>&) -> String {
-            return "WPE WebGPU bind groups require texture views, not textures"_s;
+        [&](const std::reference_wrapper<Texture>& texture) -> String {
+            entry.texture_view = state.nativeView(texture.get());
+            if (!entry.texture_view)
+                return "WPE WebGPU bind group texture is invalid or belongs to another device"_s;
+            return { };
         },
         [](const std::reference_wrapper<ExternalTexture>&) -> String {
             return "WPE WebGPU bind groups do not support external textures"_s;
@@ -76,13 +79,9 @@ RefPtr<BindGroup> WPEPrototypeDeviceState::createBindGroup(const BindGroupDescri
 
     // Native creation retains the layout and resources and validates their live
     // state, including destroyed buffers and views of destroyed textures.
-    bool descriptorRejected = false;
-    WPEWebGPUBindGroup::NativeBindGroup backing(wpe_webgpu_bind_group_create(native(), backingLayout, entries.span().data(), entries.size(), &descriptorRejected), wpe_webgpu_bind_group_release);
+    WPEWebGPUBindGroup::NativeBindGroup backing(wpe_webgpu_bind_group_create(native(), backingLayout, entries.span().data(), entries.size()), wpe_webgpu_bind_group_release);
     if (!backing) {
-        if (descriptorRejected)
-            reportValidationError("Native WPE WebGPU bind group descriptor was rejected"_s);
-        else
-            reportInternalError("Native WPE WebGPU bind group creation failed"_s);
+        reportNativeFailure("Bind group creation"_s);
         return nullptr;
     }
 
