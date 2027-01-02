@@ -1,0 +1,63 @@
+--- a/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
+@@ -34,6 +34,7 @@
+ #include "GPUImageCopyExternalImage.h"
+ #include "GPUTexture.h"
+ #include "GPUTextureDescriptor.h"
++#include "GraphicsContext.h"
+ #include "HTMLImageElement.h"
+ #include "HTMLVideoElement.h"
+ #include "ImageBuffer.h"
+@@ -628,7 +629,14 @@
+             }
+             callback(tempBuffer.span(), orientedWidth, orientedHeight);
+ #else
+-            return callback({ }, 0, 0);
++            RefPtr cachedImage = imageElement->cachedImage();
++            RefPtr image = cachedImage ? cachedImage->image() : nullptr;
++            if (!image)
++                return callback({ }, 0, 0);
++            auto imageBuffer = ImageBuffer::create(image->size(), RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, DestinationColorSpace::SRGB(), PixelFormat::BGRA8);
++            if (imageBuffer)
++                imageBuffer->context().drawImage(*image, FloatPoint { });
++            return getImageBytesFromImageBuffer(imageBuffer, needsPremultipliedAlpha, callback);
+ #endif
+         },
+         [&]([[maybe_unused]] const Ref<HTMLVideoElement>& videoElement) -> ResultType {
+@@ -1140,13 +1148,29 @@
+ 
+     return { };
+ #else
+-    UNUSED_PARAM(format);
+-    UNUSED_PARAM(rgbaBytes);
+-    UNUSED_PARAM(rows);
+-    UNUSED_PARAM(flipY);
+-    UNUSED_PARAM(premultiplyAlpha);
+-
+-    return { };
++    // Sources are unpremultiplied RGBA8. Other destination formats are reported as unsupported.
++    bool isBGRA = format == GPUTextureFormat::Bgra8unorm || format == GPUTextureFormat::Bgra8unormSRGB;
++    supportedFormat = isBGRA || format == GPUTextureFormat::Rgba8unorm || format == GPUTextureFormat::Rgba8unormSRGB;
++    if (!supportedFormat)
++        return { };
++
++    auto result = MallocSpan<uint8_t>::malloc(rgbaBytes.size());
++    auto destination = result.mutableSpan();
++    size_t rowBytes = rgbaBytes.size() / rows;
++    bool flipRows = flipY && !sourceX && !sourceY;
++    for (size_t y = 0; y < rows; ++y) {
++        auto sourceRow = rgbaBytes.subspan((flipRows ? rows - 1 - y : y) * rowBytes, rowBytes);
++        auto destinationRow = destination.subspan(y * rowBytes, rowBytes);
++        for (size_t x = 0; x < rowBytes; x += 4) {
++            uint8_t alpha = sourceRow[x + 3];
++            for (size_t c = 0; c < 3; ++c) {
++                uint8_t value = sourceRow[x + c];
++                destinationRow[x + (isBGRA ? 2 - c : c)] = premultiplyAlpha ? (value * alpha + 127) / 255 : value;
++            }
++            destinationRow[x + 3] = alpha;
++        }
++    }
++    return result;
+ #endif
+ }
+ 
