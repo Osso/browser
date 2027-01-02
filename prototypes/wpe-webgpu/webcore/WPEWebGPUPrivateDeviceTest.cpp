@@ -80,7 +80,7 @@ void drawAndRead(Device& device, RenderPipeline& pipeline, Texture& target, cons
 void testWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& request)
 {
     auto device = createWPEPrivateDevice(adapter, request);
-    RELEASE_ASSERT(device && device->features().features().isEmpty());
+    RELEASE_ASSERT(device && device->features().features() == Vector<String> { "core-features-and-limits"_s });
     RELEASE_ASSERT(device->limits().maxTextureDimension2D() == 8192 && device->limits().maxBufferSize() == 268435456);
     RELEASE_ASSERT(device->queue().ptr() == device->queue().ptr());
     checkBootstrapObjects(*device);
