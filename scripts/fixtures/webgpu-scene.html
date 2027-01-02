@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WebGPU Scene Acceptance</title>
+<style>
+  body { font: 24px sans-serif; margin: 20px; color: black; background: white; }
+  canvas { display: block; }
+  #status { font-weight: bold; margin: 12px 0; }
+  #detail { font: 18px monospace; }
+</style>
+</head>
+<body>
+<canvas id="frame" width="256" height="160"></canvas>
+<div id="status" role="status">STARTING WEBGPU</div>
+<div id="detail"></div>
+<script>
+  // One 4x MSAA pass with a depth buffer draws a grid of 4 x 2 cells. Each cell
+  // has the wrong color when its feature does not work.
+  const CELLS = [
+    // name, sample point in the 64 x 80 cell, expected RGBA
+    ["depth in a render bundle", [32, 40], [0, 255, 0, 255]],
+    ["back-face culling", [32, 40], [0, 255, 0, 255]],
+    ["alpha blending", [32, 40], [128, 128, 128, 255]],
+    ["cube texture", [32, 40], [0, 255, 0, 255]],
+    ["compute pass", [32, 40], [0, 0, 255, 255]],
+    ["flipped image upload", [32, 40], [255, 255, 0, 255]],
+    ["multisampled edge", [48, 60], [0, 255, 0, 255]],
+    ["premultiplied canvas", [32, 40], [0, 0, 128, 128]],
+  ];
+  const WIDTH = 256, HEIGHT = 160, SAMPLES = 4, DEPTH = "depth24plus";
+  const GREEN = [0, 1, 0, 1], RED = [1, 0, 0, 1], WHITE = [1, 1, 1, 1];
+
+  const WGSL = `
+    struct Vertex { @builtin(position) position: vec4f, @location(0) color: vec4f }
+    @group(0) @binding(0) var<storage, read> computed: array<vec4f>;
+    @group(0) @binding(0) var<storage, read_write> output: array<vec4f>;
+    @group(0) @binding(0) var nearest: sampler;
+    @group(0) @binding(1) var cube: texture_cube<f32>;
+    @group(0) @binding(1) var image: texture_2d<f32>;
+
+    fn corner(index: u32, rect: vec4f, z: f32) -> vec4f {
+      var corners = array<vec2f, 6>(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1),
+                                    vec2f(0, 0), vec2f(1, 1), vec2f(0, 1));
+      return vec4f(mix(rect.xy, rect.zw, corners[index]), z, 1);
+    }
+    @vertex fn colored(@builtin(vertex_index) index: u32, @location(0) rect: vec4f,
+                       @location(1) color: vec4f, @location(2) z: f32) -> Vertex {
+      return Vertex(corner(index, rect, z), color);
+    }
+    @vertex fn computed_color(@builtin(vertex_index) index: u32, @location(0) rect: vec4f,
+                              @location(1) color: vec4f, @location(2) z: f32) -> Vertex {
+      return Vertex(corner(index, rect, z), computed[3]);
+    }
+    @fragment fn flat_color(in: Vertex) -> @location(0) vec4f { return in.color; }
+    @fragment fn cube_color(in: Vertex) -> @location(0) vec4f {
+      return textureSample(cube, nearest, vec3f(0, -1, 0));
+    }
+    @fragment fn image_color(in: Vertex) -> @location(0) vec4f {
+      return textureSample(image, nearest, vec2f(0.5, 0.25));
+    }
+    @compute @workgroup_size(4) fn fill(@builtin(global_invocation_id) id: vec3u) {
+      output[id.x] = vec4f(0, 0, f32(id.x) / 3, 1);
+    }
+  `;
+
+  const show = (status, detail = "") => {
+    document.getElementById("status").textContent = status;
+    document.getElementById("detail").textContent = detail;
+  };
+
+  function instance(cell, color, { z = 0.5, clockwise = false } = {}) {
+    const left = -1 + (cell % 4) / 2, top = cell < 4 ? 1 : 0;
+    const [x0, x1] = clockwise ? [left + 0.5, left] : [left, left + 0.5];
+    return [x0, top - 1, x1, top, ...color, z];
+  }
+
+  const INSTANCES = [
+    instance(0, GREEN, { z: 0.3 }), instance(0, RED, { z: 0.7 }),
+    instance(1, GREEN), instance(1, RED, { z: 0.4, clockwise: true }),
+    instance(2, WHITE), instance(2, [0, 0, 0, 0.5], { z: 0.4 }),
+    instance(3, RED), instance(4, RED), instance(5, RED),
+    instance(6, GREEN), instance(7, [0, 0, 0.5, 0.5]),
+  ];
+
+  function bufferWith(device, usage, data) {
+    const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, data);
+    return buffer;
+  }
+
+  function pipelineFactory(device, module, format) {
+    const blend = {
+      color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+      alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+    };
+    return (vertex, fragment, { blended = false, count = SAMPLES } = {}) => device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module, entryPoint: vertex, buffers: [{
+        arrayStride: 36, stepMode: "instance",
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: "float32x4" },
+          { shaderLocation: 1, offset: 16, format: "float32x4" },
+          { shaderLocation: 2, offset: 32, format: "float32" },
+        ],
+      }] },
+      primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+      depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: "less" },
+      multisample: { count },
+      fragment: { module, entryPoint: fragment, targets: [{ format, ...(blended && { blend }) }] },
+    });
+  }
+
+  function createCube(device) {
+    const texture = device.createTexture({
+      size: [1, 1, 6], format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    for (let face = 0; face < 6; face++)
+      device.queue.writeTexture({ texture, origin: [0, 0, face] },
+        new Uint8Array(face === 3 ? [0, 255, 0, 255] : [255, 0, 0, 255]), { bytesPerRow: 4 }, [1, 1]);
+    return texture.createView({ dimension: "cube" });
+  }
+
+  async function createImage(device) {
+    const source = document.createElement("canvas");
+    source.width = source.height = 2;
+    const drawing = source.getContext("2d");
+    drawing.fillStyle = "#f0f";
+    drawing.fillRect(0, 0, 2, 1);
+    drawing.fillStyle = "#ff0";
+    drawing.fillRect(0, 1, 2, 1);
+    const image = new Image();
+    image.src = source.toDataURL();
+    await image.decode();
+    const texture = device.createTexture({
+      size: [2, 2], format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: image, flipY: true }, { texture }, [2, 2]);
+    return texture.createView();
+  }
+
+  async function drawScene(device, context, format) {
+    const module = device.createShaderModule({ code: WGSL });
+    const pipeline = pipelineFactory(device, module, format);
+    const bind = (target, ...resources) => device.createBindGroup({
+      layout: target.getBindGroupLayout(0),
+      entries: resources.map((resource, binding) => ({ binding, resource })),
+    });
+    const vertices = bufferWith(device, GPUBufferUsage.VERTEX, new Float32Array(INSTANCES.flat()));
+    const computed = bufferWith(device, GPUBufferUsage.STORAGE, new Float32Array(16));
+    const fill = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "fill" } });
+    const opaque = pipeline("colored", "flat_color");
+    const blended = pipeline("colored", "flat_color", { blended: true });
+    const cube = pipeline("colored", "cube_color");
+    const image = pipeline("colored", "image_color");
+    const fromCompute = pipeline("computed_color", "flat_color");
+    const sampler = device.createSampler();
+
+    const bundleEncoder = device.createRenderBundleEncoder({
+      colorFormats: [format], depthStencilFormat: DEPTH, sampleCount: SAMPLES });
+    bundleEncoder.setPipeline(opaque);
+    bundleEncoder.setVertexBuffer(0, vertices);
+    bundleEncoder.draw(6, 1, 0, 0);
+    bundleEncoder.draw(6, 1, 0, 1);
+    const bundle = bundleEncoder.finish();
+
+    const encoder = device.createCommandEncoder();
+    const compute = encoder.beginComputePass();
+    compute.setPipeline(fill);
+    compute.setBindGroup(0, bind(fill, { buffer: computed }));
+    compute.dispatchWorkgroups(1);
+    compute.end();
+
+    const target = context.getCurrentTexture();
+    const attachment = (attachmentFormat) => device.createTexture({
+      size: [WIDTH, HEIGHT], format: attachmentFormat, sampleCount: SAMPLES,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: attachment(format), resolveTarget: target.createView(),
+        clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" }],
+      depthStencilAttachment: { view: attachment(DEPTH),
+        depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+    });
+    pass.executeBundles([bundle]);
+    pass.setVertexBuffer(0, vertices);
+    const draw = (used, first, { count = 1, group, corners = 6 } = {}) => {
+      pass.setPipeline(used);
+      if (group) pass.setBindGroup(0, group);
+      pass.draw(corners, count, 0, first);
+    };
+    draw(opaque, 2, { count: 2 });
+    draw(blended, 4, { count: 2 });
+    draw(cube, 6, { group: bind(cube, sampler, createCube(device)) });
+    draw(fromCompute, 7, { group: bind(fromCompute, { buffer: computed }) });
+    draw(image, 8, { group: bind(image, sampler, await createImage(device)) });
+    draw(opaque, 9, { corners: 3 });
+    draw(opaque, 10);
+    pass.end();
+
+    const readback = device.createBuffer({
+      size: WIDTH * HEIGHT * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    encoder.copyTextureToBuffer({ texture: target }, { buffer: readback, bytesPerRow: WIDTH * 4 }, [WIDTH, HEIGHT]);
+    device.queue.submit([encoder.finish()]);
+    await readback.mapAsync(GPUMapMode.READ);
+    return new Uint8Array(readback.getMappedRange());
+  }
+
+  function pixelReader(bytes, format) {
+    return (x, y) => {
+      const [first, green, third, alpha] = bytes.subarray((y * WIDTH + x) * 4);
+      return format === "bgra8unorm" ? [third, green, first, alpha] : [first, green, third, alpha];
+    };
+  }
+
+  function verifyScene(pixel) {
+    const failures = [];
+    CELLS.forEach(([name, [x, y], expected], cell) => {
+      const actual = pixel((cell % 4) * 64 + x, (cell >> 2) * 80 + y);
+      if (actual.some((value, index) => Math.abs(value - expected[index]) > 1))
+        failures.push(`${name}: ${actual}`);
+    });
+    let edge = 0;
+    for (let y = 80; y < 160; y++)
+      for (let x = 128; x < 192; x++) {
+        const green = pixel(x, y)[1];
+        if (green > 0 && green < 255) edge++;
+      }
+    if (edge < 32) failures.push(`multisampled edge: ${edge} blended pixels`);
+    return failures;
+  }
+
+  async function verifyErrorText(device, format) {
+    const module = device.createShaderModule({ code: WGSL });
+    device.pushErrorScope("validation");
+    pipelineFactory(device, module, format)("colored", "flat_color", { count: 3 });
+    const error = await device.popErrorScope();
+    return /sample count/i.test(error?.message ?? "") ? [] : [`error text: ${error?.message}`];
+  }
+
+  async function run() {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) throw new Error("WEBGPU UNAVAILABLE");
+    const device = await adapter.requestDevice();
+    const errors = [];
+    device.addEventListener("uncapturederror", ({ error }) => errors.push(error.message));
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const context = document.getElementById("frame").getContext("webgpu");
+    context.configure({ device, format, alphaMode: "premultiplied",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const bytes = await drawScene(device, context, format);
+    const failures = verifyScene(pixelReader(bytes, format));
+    failures.push(...await verifyErrorText(device, format), ...errors);
+    if (failures.length) throw new Error(failures.join("; "));
+    show("PASS SCENE", `GPU readback of ${CELLS.length} cells`);
+  }
+
+  run().catch((error) => show(`FAIL ${error.message}`));
+</script>
+</body>
+</html>

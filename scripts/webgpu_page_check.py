@@ -15,12 +15,12 @@ import re
 import time
 from pathlib import Path
 
+from halcyon import ENGINE_ENV, add_engine_option, engine_command
 from layout import ROOT, page_point
 from perf import browser_executable
 from PIL import Image, ImageChops
 from seat import Seat, is_unused_tmp_directory, seat_processes
 
-ENGINE_PREFIX = Path.home() / ".local/libexec/browser/halcyon"
 TICKS = os.sysconf("SC_CLK_TCK")
 WEBGPU_ERROR = re.compile(r"CONSOLE.*(error|warn).*(GPU|shader|pipeline)", re.I)
 
@@ -82,8 +82,7 @@ def page_changed(before, after):
 
 
 def check(args, command):
-    env = {"LD_LIBRARY_PATH": str(ENGINE_PREFIX / "lib")}
-    with Seat(command, args.out, scale=1, env=env) as seat:
+    with Seat(command, args.out, scale=1, env=ENGINE_ENV) as seat:
         seat.wait_for_window("browser")
         seat.navigate(args.url)
         time.sleep(args.load)
@@ -122,19 +121,12 @@ def main():
     parser.add_argument("--minutes", type=float, default=1, help="time to sample")
     parser.add_argument("--interval", type=float, default=5, help="seconds per sample")
     parser.add_argument("--load", type=float, default=20, help="seconds to load")
-    parser.add_argument(
-        "--engine",
-        type=Path,
-        help=f"engine image to show to the browser at {ENGINE_PREFIX}",
-    )
+    add_engine_option(parser)
     args = parser.parse_args()
-    command = [browser_executable(parser, args.binary)]
+    command = engine_command(browser_executable(parser, args.binary), args.engine)
     if not is_unused_tmp_directory(args.out):
         parser.error("output must be a new or empty directory below /tmp")
     args.out = args.out.resolve()
-    if args.engine:
-        bind = ["--dev-bind", "/", "/", "--bind", args.engine.resolve(), ENGINE_PREFIX]
-        command = ["bwrap", *map(str, bind), "--", *command]
     check(args, command)
 
 
