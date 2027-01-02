@@ -263,6 +263,8 @@ When a normal window restores this page as its active tab, the list must appear 
 - [x] Halcyon must not thicken text on transparent page layers. Use grayscale antialiasing for these layers when LCD rendering is enabled (`scripts/page_text_check.py`: transparent and opaque text differed by 0.1% in green-channel coverage, down from 43.7%).
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [ ] With the Halcyon engine, `navigator.gpu` gives a hardware adapter and device. A page can draw with depth, 4x MSAA, culling, blending, cube textures, compute passes, image uploads and render bundles on an opaque or premultiplied canvas (`webgpu_render_check.py --scene`). A rejected call reports the validation text of wgpu to the page. See the [capability matrix](../../prototypes/wpe-webgpu/README.md#capability-matrix) for missing features.
+- [ ] `adapter.limits` reports the highest values that `requestDevice` accepts, so a page can copy them into `requiredLimits` (`webgpu_render_check.py --scene`).
+- **Limitation:** These values are the WebGPU defaults, also when the GPU supports more. `requestDevice` refuses a higher limit.
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py` checks playback and the corresponding decoder creation during each clip: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [x] A page stays responsive when a looping video moves into view while it starts (`video_loop_check.py`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)

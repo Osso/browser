@@ -67,8 +67,11 @@ pub struct NativeLimits {
 }
 
 impl NativeLimits {
+    /// The most that a device request accepts, which is less than the hardware
+    /// allows. Pages copy these values into `requiredLimits`.
     fn from_adapter(adapter: &wgpu::Adapter) -> Self {
-        Self::from_limits(adapter.limits(), adapter.get_downlevel_capabilities().flags)
+        let flags = adapter.get_downlevel_capabilities().flags;
+        Self::from_limits(wgpu::Limits::default(), flags)
     }
 
     fn from_limits(limits: wgpu::Limits, flags: wgpu::DownlevelFlags) -> Self {
@@ -648,17 +651,6 @@ mod tests {
         let name = unsafe { wpe_webgpu_adapter_name(handle) };
         assert_eq!(name, unsafe { wpe_webgpu_adapter_name(handle) });
         assert_eq!(unsafe { CStr::from_ptr(name) }.to_str().unwrap(), info.name);
-        let limits = unsafe { wpe_webgpu_adapter_limits(handle).as_ref() }.unwrap();
-        let actual_limits = adapter.adapter.limits();
-        assert_eq!(
-            limits.max_texture_dimension_2d,
-            actual_limits.max_texture_dimension_2d
-        );
-        assert_eq!(limits.max_buffer_size, actual_limits.max_buffer_size);
-        assert_eq!(
-            limits.max_inter_stage_shader_variables,
-            actual_limits.max_inter_stage_shader_variables
-        );
         println!("Vulkan adapter: {} ({:?})", info.name, info.device_type);
         // Transfer the owning handle back to the C ABI for destruction.
         unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
@@ -675,24 +667,14 @@ mod tests {
         let device = unsafe { Box::from_raw(device) };
         let device_handle = ptr::from_ref(device.as_ref());
         let flags = adapter.adapter.get_downlevel_capabilities().flags;
-        let adapter_limits = unsafe { &*wpe_webgpu_adapter_limits(adapter_handle) };
-        assert_eq!(
-            adapter_limits,
-            &NativeLimits::from_limits(adapter.adapter.limits(), flags)
-        );
-
         let granted = device.device.limits();
         assert_eq!(granted, wgpu::Limits::default());
         let expected = NativeLimits::from_limits(granted, flags);
         let snapshot = unsafe { wpe_webgpu_device_limits(device_handle) };
         assert!(!snapshot.is_null());
         assert_eq!(unsafe { &*snapshot }, &expected);
-        assert!(expected.max_buffer_size <= adapter_limits.max_buffer_size);
-        assert!(expected.max_texture_dimension_2d <= adapter_limits.max_texture_dimension_2d);
-        println!(
-            "Adapter/device max buffer size: {}/{}",
-            adapter_limits.max_buffer_size, expected.max_buffer_size
-        );
+        let adapter_limits = unsafe { &*wpe_webgpu_adapter_limits(adapter_handle) };
+        assert_eq!(adapter_limits, &expected);
 
         unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
         assert_eq!(unsafe { wpe_webgpu_device_limits(device_handle) }, snapshot);
